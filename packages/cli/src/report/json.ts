@@ -1,5 +1,5 @@
 import type { ScoredFinding, SkippedCheck, UncoveredProject } from "@readiness/core";
-import { computeReadinessScore } from "./printSummary.js";
+import { computeReadinessScore } from "@readiness/scoring";
 
 export function toJsonReport(
   findings: ScoredFinding[],

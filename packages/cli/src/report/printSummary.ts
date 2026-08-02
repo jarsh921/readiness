@@ -1,19 +1,6 @@
 import pc from "picocolors";
 import type { ScoredFinding, SkippedCheck, UncoveredProject } from "@readiness/core";
-
-/**
- * Simple v1 heuristic normalizing total risk against a worst-case ceiling
- * (every finding at severity 5 / confidence 1 / applicability 1). This is
- * intentionally rough — phase 2 replaces it with an empirically-derived
- * model once there's outcome data to calibrate against.
- */
-export function computeReadinessScore(findings: ScoredFinding[]): number {
-  if (findings.length === 0) return 100;
-  const worstCase = findings.length * 5;
-  const totalScore = findings.reduce((sum, f) => sum + f.score, 0);
-  const pct = 100 * (1 - Math.min(1, totalScore / worstCase));
-  return Math.round(pct);
-}
+import { computeReadinessScore } from "@readiness/scoring";
 
 export function printSummary(
   findings: ScoredFinding[],
