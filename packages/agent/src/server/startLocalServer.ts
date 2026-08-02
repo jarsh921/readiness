@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, exec, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -23,9 +23,9 @@ export interface LocalServer {
  * `npm install` step — too slow and too risky to run unattended.
  */
 export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
-  const hasNodeModules = await pathExists(path.join(repoRoot, "node_modules"));
+  const hasNodeModules = await hasNodeModulesAvailable(repoRoot);
   if (!hasNodeModules) {
-    throw new Error(`${repoRoot} has no node_modules — install dependencies before running --agent-test.`);
+    throw new Error(`${repoRoot} has no node_modules (checked it and its parent directories) — install dependencies before running --agent-test.`);
   }
 
   const port = await findFreePort();
@@ -45,6 +45,12 @@ export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
     env: { ...process.env, PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
     shell: process.platform === "win32",
+    // npm run <script> spawns the real server (next start) as a further
+    // child of npm itself — killing just the npm process leaves that real
+    // server orphaned and listening. detached:true gives the whole tree its
+    // own process group on POSIX so killProcessTree can take it out in one
+    // shot; on Windows, taskkill's /T (tree) flag does the equivalent.
+    detached: process.platform !== "win32",
   });
 
   let exited = false;
@@ -57,7 +63,7 @@ export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
   try {
     await waitForHealthy(baseUrl, () => exited);
   } catch (err) {
-    child.kill();
+    await killProcessTree(child);
     throw err;
   }
 
@@ -65,13 +71,39 @@ export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
     baseUrl,
     async stop() {
       if (exited) return;
-      child.kill();
+      await killProcessTree(child);
       await new Promise<void>((resolve) => {
         child.once("exit", () => resolve());
         setTimeout(resolve, 5_000);
       });
     },
   };
+}
+
+/**
+ * Cross-platform "kill the whole process tree", not just the immediate
+ * child. Verified necessary by dogfooding: on Windows, child.kill() on a
+ * shell:true-spawned npm process only kills the cmd.exe wrapper, leaving the
+ * actual `next start` server running and orphaned — which also kept the
+ * parent Node process's event loop alive indefinitely.
+ */
+function killProcessTree(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    if (child.pid === undefined) {
+      resolve();
+      return;
+    }
+    if (process.platform === "win32") {
+      exec(`taskkill /pid ${child.pid} /T /F`, () => resolve());
+    } else {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL"); // group kill failed — at least take out the direct child
+      }
+      resolve();
+    }
+  });
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -81,6 +113,26 @@ async function pathExists(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+const MAX_ANCESTOR_LEVELS = 6;
+
+/**
+ * npm/yarn/pnpm workspaces commonly hoist dependencies to an ancestor
+ * directory's node_modules rather than installing them locally in every
+ * workspace member — Node's own module resolution already walks up looking
+ * for node_modules, so this check has to as well, or every workspace-member
+ * app would be wrongly rejected as "not installed".
+ */
+export async function hasNodeModulesAvailable(repoRoot: string): Promise<boolean> {
+  let dir = repoRoot;
+  for (let i = 0; i < MAX_ANCESTOR_LEVELS; i++) {
+    if (await pathExists(path.join(dir, "node_modules"))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) break; // reached filesystem root
+    dir = parent;
+  }
+  return false;
 }
 
 async function hasNpmScript(repoRoot: string, script: string): Promise<boolean> {

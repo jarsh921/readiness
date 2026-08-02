@@ -7,6 +7,7 @@ import { PunchList } from "./components/PunchList";
 import { SkippedChecks } from "./components/SkippedChecks";
 import { UncoveredProjectsPanel } from "./components/UncoveredProjectsPanel";
 import { FixResultsPanel } from "./components/FixResultsPanel";
+import { AgentFlowResultsPanel } from "./components/AgentFlowResultsPanel";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 
@@ -35,6 +36,7 @@ export default function Home() {
           url: params.url || undefined,
           fix: params.fix,
           dryRun: params.dryRun,
+          agentTest: params.agentTest,
           intake: params.intake,
         }),
       });
@@ -108,6 +110,8 @@ export default function Home() {
           <UncoveredProjectsPanel uncoveredProjects={result.uncoveredProjects} />
 
           {result.fixResults && <FixResultsPanel fixResults={result.fixResults} dryRun={lastDryRun} />}
+
+          <AgentFlowResultsPanel flowResults={result.agentFlowResults} skippedReason={result.agentTestSkippedReason} />
 
           <PunchList findings={result.findings} />
 

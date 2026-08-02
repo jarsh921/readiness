@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { runScan, applyFixes, type FixResult } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
+import { runAgentTests, toFindings, type FlowResult } from "@readiness/agent";
 import type { IntakeAnswers } from "@readiness/core";
 
 // Playwright's chromium.launch() and node:fs need real Node — never let this
@@ -12,6 +13,7 @@ interface ScanRequestBody {
   url?: string;
   fix?: boolean;
   dryRun?: boolean;
+  agentTest?: boolean;
   intake?: Partial<IntakeAnswers>;
 }
 
@@ -46,6 +48,7 @@ export async function POST(request: Request) {
   const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
   const fix = Boolean(body.fix);
   const dryRun = Boolean(body.dryRun);
+  const agentTest = Boolean(body.agentTest);
   const intakeAnswers = parseIntake(body.intake);
 
   if (!repoPath && !url) {
@@ -70,7 +73,26 @@ export async function POST(request: Request) {
       sort: "risk",
     });
 
-    const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
+    let findings = result.findings;
+    let agentFlowResults: FlowResult[] | undefined;
+    let agentTestSkippedReason: string | undefined;
+
+    if (agentTest) {
+      if (!repoPath) {
+        agentTestSkippedReason = "requires a repo path — there's no local server to start for a URL-only scan.";
+      } else if (!process.env.ANTHROPIC_API_KEY) {
+        agentTestSkippedReason = "requires ANTHROPIC_API_KEY to be set on the server running this dashboard.";
+      } else {
+        try {
+          agentFlowResults = await runAgentTests({ repoRoot: repoPath });
+          findings = [...findings, ...toFindings(agentFlowResults)];
+        } catch (err) {
+          agentTestSkippedReason = err instanceof Error ? err.message : "Agent test pass did not complete.";
+        }
+      }
+    }
+
+    const ranked = rankByRiskReductionPerEffort(findings, { sort: "risk" });
     const readinessScore = computeReadinessScore(ranked);
 
     let fixResults: FixResult[] | undefined;
@@ -84,6 +106,8 @@ export async function POST(request: Request) {
       skipped: result.skipped,
       uncoveredProjects: result.uncoveredProjects,
       fixResults,
+      agentFlowResults,
+      agentTestSkippedReason,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Scan failed.";

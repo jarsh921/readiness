@@ -7,7 +7,7 @@ export async function fetchExternalStatus(): Promise<unknown> {
 // NOT a seeded issue: the timeout lives on a shared options object passed
 // by reference, not textually adjacent to the call itself. Proves the
 // timeout-heuristic's whole-file identifier-proximity check works.
-const REQUEST_OPTIONS = { timeout: 5000 };
+const REQUEST_OPTIONS = { signal: AbortSignal.timeout(5000) };
 
 export async function fetchExternalStatusWithSharedOptions(): Promise<unknown> {
   const response = await fetch("https://example.com/other-status", REQUEST_OPTIONS);

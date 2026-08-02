@@ -1,5 +1,6 @@
 import type { ScoredFinding, SkippedCheck, UncoveredProject } from "@readiness/core";
 import type { FixResult } from "@readiness/scanner";
+import type { FlowResult } from "@readiness/agent";
 
 export interface ScanResponse {
   readinessScore: number;
@@ -7,6 +8,8 @@ export interface ScanResponse {
   skipped: SkippedCheck[];
   uncoveredProjects: UncoveredProject[];
   fixResults?: FixResult[];
+  agentFlowResults?: FlowResult[];
+  agentTestSkippedReason?: string;
 }
 
 export interface HistoryEntry {

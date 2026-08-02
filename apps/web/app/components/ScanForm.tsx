@@ -8,6 +8,7 @@ export interface ScanParams {
   url: string;
   fix: boolean;
   dryRun: boolean;
+  agentTest: boolean;
   intake: IntakeAnswers;
 }
 
@@ -26,10 +27,11 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [url, setUrl] = useState("");
   const [fix, setFix] = useState(false);
   const [dryRun, setDryRun] = useState(true);
+  const [agentTest, setAgentTest] = useState(false);
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
   const [intakeTouched, setIntakeTouched] = useState(false);
 
-  const canSubmit = !loading && (repoPath.trim().length > 0 || url.trim().length > 0);
+  const canSubmit = !loading && (repoPath.trim().length > 0 || url.trim().length > 0) && (!agentTest || repoPath.trim().length > 0);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -39,12 +41,19 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       );
       if (!confirmed) return;
     }
+    if (agentTest) {
+      const confirmed = window.confirm(
+        "This starts a local build of the repo and has an LLM click through a few flows in a real browser. It costs real API spend and can take a couple of minutes. Continue?",
+      );
+      if (!confirmed) return;
+    }
     if (!canSubmit) return;
     onSubmit({
       repoPath: repoPath.trim(),
       url: url.trim(),
       fix,
       dryRun,
+      agentTest,
       intake: {
         ...intake,
         description: intake.description?.trim() || undefined,
@@ -166,12 +175,29 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
           />
           Preview only (dry run)
         </label>
+        <label className="flex items-center gap-2 text-ink-dim">
+          <input
+            type="checkbox"
+            checked={agentTest}
+            onChange={(e) => setAgentTest(e.target.checked)}
+            className="h-4 w-4 accent-tier-yellow"
+          />
+          Agent-test real user flows
+        </label>
       </div>
 
       {fix && !dryRun && (
         <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-3 py-2 text-xs text-tier-red">
           &quot;Preview only&quot; is off — scanning now will write fixes to the repo on disk. You&apos;ll get one more
           confirmation before that happens.
+        </p>
+      )}
+
+      {agentTest && (
+        <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-3 py-2 text-xs text-tier-yellow">
+          Requires a repo path and a server-side <code className="font-mono">ANTHROPIC_API_KEY</code>. Builds and starts
+          the repo locally, then has an LLM click through a few flows in a real browser — costs real API spend and can
+          take a couple of minutes. It only ever acts on the local server it starts, never against the URL above.
         </p>
       )}
 
