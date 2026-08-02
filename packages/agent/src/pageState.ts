@@ -1,0 +1,135 @@
+import type { Page } from "playwright";
+
+export interface PageElement {
+  ref: number;
+  role: string;
+  name: string;
+}
+
+export interface PageState {
+  url: string;
+  title: string;
+  elements: PageElement[];
+  /** "accessibility" when semantic roles/ARIA attributes covered the interactive surface; "dom-fallback" when we had to widen to non-semantic elements (onclick/tabindex divs) too */
+  source: "accessibility" | "dom-fallback";
+}
+
+export interface PageDriver {
+  getState(): Promise<PageState>;
+  click(ref: number): Promise<void>;
+  fill(ref: number, value: string): Promise<void>;
+  select(ref: number, value: string): Promise<void>;
+  isVisible(ref: number): Promise<boolean>;
+  currentUrl(): string;
+}
+
+const REF_ATTR = "data-agent-ref";
+
+const SEMANTIC_SELECTOR =
+  "button, a[href], input, textarea, select, [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitem'], [role='switch'], [role='combobox'], [role='searchbox']";
+const NON_SEMANTIC_SELECTOR = "[onclick], [tabindex]:not([tabindex='-1'])";
+
+/**
+ * Wraps a Playwright Page with a stable ref-index scheme: elements are
+ * tagged with a temporary data-attribute so the model can refer to "ref 3"
+ * instead of a free-text description, which is far more reliable to resolve
+ * back to a real element than fuzzy text matching. Screenshots are
+ * deliberately never used here — this stays text-only, both for cost and
+ * because a vision call isn't needed for structured, ARIA-described UI.
+ */
+export function createPlaywrightPageDriver(page: Page): PageDriver {
+  return {
+    currentUrl: () => page.url(),
+    async getState(): Promise<PageState> {
+      await page.evaluate((refAttr) => {
+        document.querySelectorAll(`[${refAttr}]`).forEach((el) => el.removeAttribute(refAttr));
+      }, REF_ATTR);
+
+      let elements = await extract(page, SEMANTIC_SELECTOR);
+      let source: PageState["source"] = "accessibility";
+      if (elements.length < 2) {
+        elements = await extract(page, `${SEMANTIC_SELECTOR}, ${NON_SEMANTIC_SELECTOR}`);
+        source = "dom-fallback";
+      }
+
+      return { url: page.url(), title: await page.title(), elements, source };
+    },
+    async click(ref) {
+      await locator(page, ref).click({ timeout: 5_000 });
+    },
+    async fill(ref, value) {
+      await locator(page, ref).fill(value, { timeout: 5_000 });
+    },
+    async select(ref, value) {
+      const target = locator(page, ref);
+      try {
+        await target.selectOption(value, { timeout: 5_000 });
+      } catch {
+        await target.selectOption({ label: value }, { timeout: 5_000 });
+      }
+    },
+    async isVisible(ref) {
+      return locator(page, ref).isVisible();
+    },
+  };
+}
+
+function locator(page: Page, ref: number) {
+  return page.locator(`[${REF_ATTR}="${ref}"]`);
+}
+
+async function extract(page: Page, selector: string): Promise<PageElement[]> {
+  return page.evaluate(
+    ({ selector, refAttr }) => {
+      function accessibleName(el: Element): string {
+        const aria = el.getAttribute("aria-label");
+        if (aria) return aria.trim();
+        const labelledBy = el.getAttribute("aria-labelledby");
+        if (labelledBy) {
+          const labelEl = document.getElementById(labelledBy);
+          if (labelEl?.textContent) return labelEl.textContent.trim();
+        }
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          if (el.placeholder) return el.placeholder.trim();
+          if (el.id) {
+            const label = document.querySelector(`label[for="${el.id}"]`);
+            if (label?.textContent) return label.textContent.trim();
+          }
+        }
+        const text = el.textContent?.trim();
+        if (text) return text.slice(0, 100);
+        return el.getAttribute("alt") ?? el.getAttribute("title") ?? "";
+      }
+
+      function role(el: Element): string {
+        const explicit = el.getAttribute("role");
+        if (explicit) return explicit;
+        const tag = el.tagName.toLowerCase();
+        if (tag === "a") return "link";
+        if (tag === "button") return "button";
+        if (tag === "select") return "combobox";
+        if (tag === "textarea") return "textbox";
+        if (tag === "input") {
+          const type = (el as HTMLInputElement).type;
+          if (type === "checkbox") return "checkbox";
+          if (type === "radio") return "radio";
+          return "textbox";
+        }
+        return "generic";
+      }
+
+      const nodes = Array.from(document.querySelectorAll(selector));
+      const out: { ref: number; role: string; name: string }[] = [];
+      let ref = 0;
+      for (const el of nodes) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue; // hidden/detached — not something the model can act on
+        el.setAttribute(refAttr, String(ref));
+        out.push({ ref, role: role(el), name: accessibleName(el) });
+        ref++;
+      }
+      return out;
+    },
+    { selector, refAttr: REF_ATTR },
+  );
+}

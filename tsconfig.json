@@ -4,6 +4,7 @@
     { "path": "packages/core" },
     { "path": "packages/scoring" },
     { "path": "packages/scanner" },
+    { "path": "packages/agent" },
     { "path": "packages/cli" }
   ]
 }

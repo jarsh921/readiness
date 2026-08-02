@@ -1,0 +1,158 @@
+import { describe, expect, it, vi } from "vitest";
+import { runFlow } from "./automator.js";
+import { CostTracker } from "./costTracker.js";
+import type { OriginGuardState } from "./originGuard.js";
+import type { LlmClient, DecideStepInput, DecideStepResult } from "./llmClient.js";
+import type { PageDriver, PageState } from "./pageState.js";
+import type { PlannedFlow, StepDecision } from "./types.js";
+
+const FLOW: PlannedFlow = {
+  name: "Sign up",
+  description: "A new user creates an account.",
+  startingPath: "/signup",
+  criticality: "high",
+};
+
+const EMPTY_PAGE_STATE: PageState = { url: "http://localhost/signup", title: "Sign up", elements: [], source: "accessibility" };
+
+function stubPageDriver(overrides: Partial<PageDriver> = {}): PageDriver {
+  return {
+    getState: vi.fn(async () => EMPTY_PAGE_STATE),
+    click: vi.fn(async () => {}),
+    fill: vi.fn(async () => {}),
+    select: vi.fn(async () => {}),
+    isVisible: vi.fn(async () => true),
+    currentUrl: () => EMPTY_PAGE_STATE.url,
+    ...overrides,
+  };
+}
+
+function llmClientReturning(decisions: (StepDecision | undefined)[]): LlmClient {
+  let call = 0;
+  return {
+    planFlows: vi.fn(),
+    decideStep: vi.fn(async (_input: DecideStepInput): Promise<DecideStepResult> => {
+      const decision = decisions[Math.min(call, decisions.length - 1)];
+      call++;
+      return { decision, usage: { model: "claude-haiku-4-5", inputTokens: 100, outputTokens: 20 } };
+    }),
+  };
+}
+
+function freshOriginGuardState(): OriginGuardState {
+  return { blocked: false };
+}
+
+describe("runFlow", () => {
+  it("returns inconclusive, not failed, when the step cap is hit without a finish decision", async () => {
+    const llmClient = llmClientReturning([{ action: "click", ref: 0 }]); // never finishes
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+      maxSteps: 3,
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("step cap");
+    expect(result.steps).toHaveLength(3);
+  });
+
+  it("returns inconclusive, not failed, when the origin guard has already blocked a navigation", async () => {
+    const state: OriginGuardState = { blocked: true, blockedUrl: "https://evil.example.com/" };
+    const llmClient = llmClientReturning([{ action: "click", ref: 0 }]);
+
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: state,
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("evil.example.com");
+    expect(llmClient.decideStep).not.toHaveBeenCalled();
+  });
+
+  it("returns inconclusive when a step applied mid-flow trips the origin guard", async () => {
+    const state = freshOriginGuardState();
+    const pageDriver = stubPageDriver({
+      click: vi.fn(async () => {
+        state.blocked = true;
+        state.blockedUrl = "https://oauth.example.com/authorize";
+      }),
+    });
+    const llmClient = llmClientReturning([{ action: "click", ref: 0 }]);
+
+    const result = await runFlow({ flow: FLOW, pageDriver, llmClient, costTracker: new CostTracker(100), originGuardState: state });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("oauth.example.com");
+    expect(result.steps).toHaveLength(1);
+  });
+
+  it("returns inconclusive immediately once the cost ceiling is already exhausted", async () => {
+    const costTracker = new CostTracker(0); // zero budget — hasBudget() is false from the start
+    const llmClient = llmClientReturning([{ action: "click", ref: 0 }]);
+
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker,
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("cost ceiling");
+    expect(llmClient.decideStep).not.toHaveBeenCalled();
+  });
+
+  it("passes through a model's finish(pass) decision as the flow outcome", async () => {
+    const llmClient = llmClientReturning([{ action: "finish", outcome: "pass", reason: "account created" }]);
+
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("pass");
+    expect(result.reason).toBe("account created");
+  });
+
+  it("passes through a model's finish(fail) decision as the flow outcome", async () => {
+    const llmClient = llmClientReturning([{ action: "finish", outcome: "fail", reason: "submit button did nothing" }]);
+
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("fail");
+    expect(result.reason).toBe("submit button did nothing");
+  });
+
+  it("returns inconclusive when the model returns no usable decision", async () => {
+    const llmClient = llmClientReturning([undefined]);
+
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("did not return a usable step decision");
+  });
+});
