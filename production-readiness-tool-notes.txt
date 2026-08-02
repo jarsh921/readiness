@@ -1,0 +1,282 @@
+PRODUCTION READINESS DIAGNOSTIC TOOL — NOTES
+(discussion summary, not a formal spec)
+
+===============================================================================
+THE PROBLEM
+===============================================================================
+AI coding tools ("vibe coding") let non-technical people build and ship real
+apps, but those builders often don't know what they don't know — they don't
+know what to ask the AI for, so apps go to production missing security,
+testing, reliability, and compliance basics. This shows up as "AI slop":
+low-quality, under-verified software shipped at scale.
+
+Data points found in research:
+- Georgia Tech "Vibe Security Radar": 35 CVEs in March 2026 attributed to
+  AI-generated code, up from 6 in January.
+- Veracode: 45% of AI-generated code samples introduce an OWASP Top 10
+  vulnerability; 86% failed to defend against XSS.
+- Escape.tech scanned 1,400+ vibe-coded production apps: 65% had security
+  issues, 58% had at least one critical vulnerability, 400+ exposed secrets,
+  175 exposed PII instances.
+- Moltbook (Jan 2026): founder said "didn't write a single line of code,"
+  shipped a social app that leaked 1.5M auth tokens + 35K emails within 3 days.
+- No-code/AI app builder market: ~$21B in 2026, growing ~70% CAGR. Lovable
+  alone: $400M ARR, $6.6B valuation, 25M+ active projects, ~100K new
+  projects/day (Feb 2026).
+
+===============================================================================
+COMPETITIVE LANDSCAPE (as researched, 2026-08)
+===============================================================================
+Security scanning for vibe-coded apps is already commoditizing:
+- Vibe App Scanner — paste URL, 150+ checks, $19-39/mo, MCP integration with
+  Claude Code/Cursor/Windsurf.
+- VibeEval / Vibe Code Scanner — similar, free surface scan + paid deep scan.
+- Replit Security Agent, Lovable's $100 AI pen testing, Vercel v0/Deepsec
+  (open-sourced, blocked 100k+ insecure deploys) — platforms building this
+  natively into their own generation loop.
+- Autonoma — open-source agentic E2E testing (planner agent infers critical
+  user flows, automator agent executes them against a preview deploy).
+  Engineering-team-focused, GitHub Actions only, one layer only (not bundled
+  with security/other checks). Pricing: free 100K credits/mo, then $100/150K
+  credits, or free self-hosted.
+- Traditional code review tools (SonarQube, Codacy, Qodo) — assume a CI
+  pipeline already exists, not built for non-technical users.
+
+Gap identified: nobody bundles security + functional/test coverage +
+performance + accessibility + compliance into ONE non-technical-friendly
+"are you ready to ship" diagnostic with remediation built in. That's the
+open lane — not "AI code scanner" (crowded), but "production readiness
+diagnostic" (open).
+
+Risk to note: the platforms themselves (Lovable, Replit, v0) are the most
+motivated competitor and own distribution — they're adding this natively
+because a public breach on their platform is their own reputational risk.
+A standalone product needs to stay ahead of what they'll ship for free, or
+plan to become an embedded/licensed partner to one of them later.
+
+===============================================================================
+PRODUCT CONCEPT
+===============================================================================
+Target customer: indie/solo builders first. Agencies and the platforms
+themselves (B2B2C) are a plausible later wedge, not the initial focus.
+
+Core mechanic — three parts:
+
+1) INTAKE / CONTEXT ROUTER (3 layers, weakest signal last)
+   - Layer 1 (passive, zero effort): dependency manifest fingerprinting
+     (Stripe, Supabase/Firebase, SendGrid/Twilio, NextAuth/Clerk), env var
+     names, DB schema introspection (PII-pattern columns), route enumeration,
+     live crawl if only a URL is given.
+   - Layer 2: combine passive signals with confidence weighting before
+     asking anything (e.g. Stripe keys + /checkout route + orders table =
+     high-confidence "this handles payments," no question needed).
+   - Layer 3: ask only what code can't reveal, capped ~5 questions in plain
+     outcome language, not technical language:
+       1. "What does this app let someone do, in one sentence?"
+       2. "Will strangers on the internet use this, or just you/your team?"
+       3. "Roughly how many people in month one — <100 / hundreds /
+          thousands+?"
+       4. "Any health, financial, government-ID, or children's data
+          involved?" (asked bluntly — gates a lot of compliance weight)
+       5. Confirmation of any ambiguous auto-detected signal.
+   - Principle: default to conservative / over-flag on ambiguity. A missed
+     critical finding is a breach; an irrelevant checklist item is a
+     one-click dismiss. Asymmetric cost.
+
+2) AUDIT DOMAINS (8 total, each conditional on intake context)
+   A. Security (universal) — authn/authz, secrets, injection, RLS/access
+      control, headers, dependency CVEs, HTTPS.
+   B. Data & Privacy (accounts/PII apps) — privacy policy matches actual
+      collection, delete-my-data path, backups, encryption at rest.
+   C. Functional correctness (universal, depth scales) — do critical flows
+      (signup/checkout/core action) actually work end to end; hardest domain
+      because it requires an agent to first infer intended behavior before
+      judging coverage. Most differentiated, least commoditized.
+   D. Reliability / failure handling (universal) — global error handling,
+      retries/timeouts on external calls, graceful degradation, logging.
+   E. Performance & scale (universal, severity scales with traffic) — load
+      test, N+1 queries, missing pagination/indexes.
+   F. Observability & ops (universal) — error monitoring wired up, uptime
+      monitoring, rollback capability, dev/prod separation.
+   G. Accessibility & discoverability (public consumer apps) — WCAG basics,
+      SEO basics, cookie consent if tracking present.
+   H. Payments & financial compliance (payment-handling apps only) — hosted
+      checkout vs. raw card handling (PCI scope), webhook signature
+      verification, idempotent charge endpoints, refund path.
+
+3) SCORING — hybrid, not pure hand-set or pure data-derived
+   Formula: risk_score(check) = Severity(1-5, borrowed scale) x
+   Confidence(detection certainty) x Applicability(0 if context doesn't
+   apply) x FailureLikelihood(phase 2: empirical, else 1)
+
+   Phase 1 (no proprietary data yet): anchor severity to borrowed authority
+   — CVSS/OWASP for security, WCAG conformance tiers for accessibility,
+   12-factor/SRE consensus for reliability — plus real incident base-rate
+   data (e.g. Escape.tech's scan showed exposed secrets/PII disproportionately
+   represented in critical findings — weight those above textbook-critical-
+   but-rare items).
+
+   Phase 2 (once there's scan volume): build a proprietary flywheel —
+   continue monitoring apps post-report, correlate unresolved findings with
+   actual later incidents. Becomes a moat static scanners can't claim.
+
+REMEDIATION TIERS (the key differentiator vs. report-only competitors):
+   - Green (auto-fix): one click, tool does it directly (repo write access
+     required — opens a PR).
+   - Yellow (guided): tool generates fix/template, user approves.
+   - Red (needs your decision): tool explains why + recommends, human must
+     choose (e.g. data retention period, whether a DPA is needed). Being
+     explicit about this bucket matters for trust — don't overpromise
+     automation.
+
+UX DECISION: default punch-list sort = risk-reduction-per-effort, NOT pure
+severity. Surface auto-fixable criticals ahead of decision-required items
+even if nominally lower severity, to maximize how many things actually get
+fixed by a non-technical user. Raw-severity view available as a toggle,
+not the default.
+
+===============================================================================
+BUSINESS MODEL & CHANNEL
+===============================================================================
+Two distinct purchase moments, price separately rather than one flat
+subscription:
+   - "Am I safe to launch" — one-time, high-urgency, low-friction entry
+     product (pre-publish anxiety moment, high willingness to pay).
+   - "Keep me safe as I keep shipping" — ongoing monitoring subscription,
+     the real recurring-revenue product, and the only way the
+     auto-remediation loop stays valuable as the app evolves.
+
+Pricing anchor: free surface scan (no card, matches competitor norm) + paid
+deep scan/monitoring around $19-40/mo (indie budget reality). Meter the
+agentic functional-testing layer usage-based on top (LLM + browser compute
+heavy) — mirrors Autonoma's credits model — rather than eating that cost
+in a flat subscription.
+
+Channel:
+   - Standard indie-hacker content grind: Reddit (r/vibecoding, r/SideProject,
+     r/indiehackers — converts 3-8x better than Product Hunt for this
+     audience), Twitter/X build-in-public, Product Hunt/Hacker News for
+     credibility more than first users.
+   - Higher-leverage channel: distribution INSIDE the builder platforms
+     themselves. Lovable has a first-party MCP server; Replit/Lovable/Cursor
+     share a 9,000+ connector integration layer with OAuth baked in. Shipping
+     as an MCP integration (like Vibe App Scanner/VibeEval already do) reaches
+     builders at the moment they hit "Publish" instead of requiring separate
+     discovery.
+   - Phase 2 (not v1): platform licensing/embed deal or acquisition path
+     once proven with indies — flips the "platforms are the biggest
+     competitive threat" risk into a potential exit/partnership.
+
+===============================================================================
+TECHNICAL ARCHITECTURE
+===============================================================================
+Principle: wrap best-in-class existing tools for commodity checks, save
+engineering investment for the differentiated agentic layer.
+
+1. Ingestion — GitHub App (OAuth) for deep-scan + write-access remediation
+   PRs; URL-only crawl for the free/top-of-funnel tier.
+2. Static analysis — orchestrate Semgrep (SAST), OSV (dependency CVEs),
+   axe-core (accessibility), Lighthouse (perf/SEO) rather than building
+   scanners from scratch.
+3. Live probing — Playwright against the deployed URL: auth flows,
+   RLS/access-control probing, headers, route/form crawl.
+4. Intake/context router — LLM classification pass over repo + schema +
+   the ~5 question Q&A, producing per-domain applicability weights.
+5. Agentic functional-testing layer (the hard, differentiated part, v2) —
+   planner agent infers critical user flows from codebase/diff; automator
+   agent (Playwright + LLM) executes flows against a preview deploy, flags
+   divergence from inferred intent. Architecturally similar to Autonoma.
+   Gate behind paid/metered tier for cost control.
+6. Remediation engine — three delivery paths matching green/yellow/red:
+   auto-fix opens a PR; guided generates a patch + explanation for approval;
+   decision-required produces a brief, no code touched. Fallback for users
+   without repo access: "copy this fix prompt into your AI tool" (matches
+   VibeEval/Vibe App Scanner pattern).
+7. Scoring/aggregation service.
+8. Distribution surface — web dashboard (primary UX for the non-technical
+   persona), MCP server + GitHub App for integration reach, eventual
+   pre-publish webhook partnership with a builder platform (phase 2).
+
+Flagged risk: agentic layer cost scales with app complexity and re-scan
+frequency, on an indie-cheap price point. Needs incremental/diff-aware
+re-scanning built in from the start, or the monitoring subscription's unit
+economics break on actively-developed apps.
+
+===============================================================================
+MVP SCOPE
+===============================================================================
+Goal: prove the core loop (scan -> score -> punch list -> at least one real
+fix taken) before investing in the expensive agentic layer.
+
+IN SCOPE — 4 domains, ~20 checks total, all statically or live-probe
+detectable (no flow-inference agent required):
+
+Security:
+   - Exposed secrets (frontend bundle or committed to repo)
+   - Missing RLS/access control on Supabase/Firebase-style tables
+   - Missing security headers (CSP, HSTS, X-Frame-Options)
+   - Dependencies with known CVEs (via OSV)
+   - Unauthenticated admin/debug routes reachable
+   - CORS misconfiguration
+
+Reliability:
+   - No global error boundary/handler
+   - Unhandled promise rejections in critical paths
+   - No timeout on external API calls
+   - No retry on critical third-party calls (payment/email providers)
+   - Errors thrown with nowhere logged
+
+Observability:
+   - No error-monitoring integration detected (Sentry-equivalent)
+   - No uptime monitoring
+   - No staging/prod environment separation
+   - No evident rollback path on deploy
+
+Functional-lite (crawl, not full agentic testing):
+   - Broken links / 404s on internal routes
+   - Forms with no client or server validation
+   - Forms that fail silently on submit (no error state shown)
+   - Orphan/debug routes reachable but not linked anywhere
+
+OUT OF SCOPE for v1:
+   - Agentic functional testing (planner/automator agents) — v2, needs real
+     usage data to justify compute cost first
+   - Performance/load testing — infra-heavy, defer
+   - Data & Privacy, Accessibility, Payments domains — conditional, wait
+     until intake router + core loop validated
+   - MCP server / platform-embedded distribution — start as a plain web app
+     first
+   - Usage-based billing — not needed until the agentic layer exists
+   - Continuous re-scanning/monitoring — MVP loop is "scan once -> act,"
+     not ongoing monitoring; that's the v1.5 subscription hook
+
+REMEDIATION SCOPE for v1: don't attempt auto-fix-everything. Short list of
+safely templatable green fixes: add security headers config, add an
+RLS policy skeleton, add a global error boundary, add a .env.example that
+excludes real secrets. Everything else degrades to yellow — a generated
+fix prompt formatted for the user's AI tool, not a real PR yet.
+
+ROUGH BUILD SEQUENCE (illustrative, solo/small team):
+   1. Intake: GitHub repo connect + URL-only fallback crawl
+   2. Security checks: wrap Semgrep + OSV + header checks
+   3. Reliability + Observability: static config checks
+   4. Functional-lite: Playwright crawler for links/forms
+   5. Scoring + punch list UI (risk-reduction-per-effort default sort)
+   6. Remediation: PR-based auto-fix for the ~4 templatable items +
+      fix-prompt fallback for the rest
+   7. Free/paid gating, beta with real users
+
+MVP SUCCESS BAR: real indie apps scanned in meaningful volume, a real
+fraction acting on at least one green fix, and some signal of willingness
+to pay (even a handful converting on the one-time launch-check product).
+That's the gate for whether the v2 agentic-layer investment is justified.
+
+===============================================================================
+OPEN THREADS / NOT YET DECIDED
+===============================================================================
+- Naming / positioning
+- Actual tech stack choices (framework, hosting, DB)
+- Fundraising vs. bootstrap
+- Legal entity / ToS considerations for a tool that scans third-party live
+  apps and, in the paid tier, writes code into someone else's repo
+- Exact pricing numbers (only anchored to comps, not tested)

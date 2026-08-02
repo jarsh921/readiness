@@ -1,0 +1,100 @@
+export interface SecretMatch {
+  type: string;
+  /** conventional env var name to scaffold into .env.example for the green fix */
+  envVarName: string;
+  /** redacted: first 4 / last 4 chars only — never the full secret */
+  redacted: string;
+  confidence: number;
+}
+
+interface KnownPattern {
+  type: string;
+  envVarName: string;
+  regex: RegExp;
+  confidence: number;
+}
+
+const KNOWN_PATTERNS: KnownPattern[] = [
+  { type: "stripe_live_secret_key", envVarName: "STRIPE_SECRET_KEY", regex: /sk_live_[A-Za-z0-9]{10,}/g, confidence: 0.97 },
+  { type: "stripe_live_publishable_key", envVarName: "STRIPE_PUBLISHABLE_KEY", regex: /pk_live_[A-Za-z0-9]{10,}/g, confidence: 0.7 },
+  { type: "aws_access_key_id", envVarName: "AWS_ACCESS_KEY_ID", regex: /AKIA[0-9A-Z]{16}/g, confidence: 0.95 },
+  { type: "google_api_key", envVarName: "GOOGLE_API_KEY", regex: /AIza[0-9A-Za-z\-_]{35}/g, confidence: 0.9 },
+];
+
+// Text containing any of these should never trip the generic high-entropy
+// fallback — build hashes, subresource-integrity hashes, and inline image
+// data are extremely common and are not secrets.
+const ALLOWLIST_CONTEXT = /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static)/i;
+
+const GENERIC_MIN_LENGTH = 32;
+const GENERIC_MIN_ENTROPY = 4.0;
+const GENERIC_TOKEN = /["'`]([A-Za-z0-9+/_-]{32,})["'`]/g;
+
+export function scanForSecrets(text: string): SecretMatch[] {
+  const matches: SecretMatch[] = [];
+  const seen = new Set<string>();
+
+  for (const pattern of KNOWN_PATTERNS) {
+    pattern.regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = pattern.regex.exec(text))) {
+      const value = m[0];
+      const key = `${pattern.type}:${value}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      matches.push({
+        type: pattern.type,
+        envVarName: pattern.envVarName,
+        redacted: redact(value),
+        confidence: pattern.confidence,
+      });
+    }
+  }
+
+  GENERIC_TOKEN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = GENERIC_TOKEN.exec(text))) {
+    const value = m[1];
+    if (value.length < GENERIC_MIN_LENGTH) continue;
+
+    const context = text.slice(Math.max(0, m.index - 40), m.index + value.length + 40);
+    if (ALLOWLIST_CONTEXT.test(context)) continue;
+
+    // Real tokens (base64/hex/JWT-style secrets) virtually always mix in
+    // digits. Minified JS is full of long, high-entropy-looking camelCase
+    // identifiers (e.g. "getDeploymentIdQueryOrEmptyString") that are pure
+    // alphabetic and would otherwise flood this with false positives.
+    if (!/\d/.test(value)) continue;
+
+    if (shannonEntropy(value) < GENERIC_MIN_ENTROPY) continue;
+
+    const key = `generic_high_entropy:${value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    matches.push({
+      type: "generic_high_entropy_string",
+      envVarName: `SECRET_${matches.length + 1}`,
+      redacted: redact(value),
+      confidence: 0.4,
+    });
+  }
+
+  return matches;
+}
+
+function redact(value: string): string {
+  if (value.length <= 8) return "*".repeat(value.length);
+  return `${value.slice(0, 4)}...${value.slice(-4)}`;
+}
+
+function shannonEntropy(value: string): number {
+  const counts = new Map<string, number>();
+  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}

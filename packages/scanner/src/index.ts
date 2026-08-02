@@ -1,0 +1,66 @@
+import type { Finding, LiveHandle, ScanContext, ScanResult, SkippedCheck } from "@readiness/core";
+import { readRepo } from "./repo/readRepo.js";
+import { makeFetchPage } from "./live/fetchPage.js";
+import { crawlSite } from "./live/crawler.js";
+import { runIntake, deriveIntakeFindings } from "./intake/index.js";
+import { CHECK_REGISTRY } from "./checks/registry.js";
+
+export * from "./fix/index.js";
+
+export interface RunScanOptions {
+  repoPath?: string;
+  url?: string;
+  yes: boolean;
+  fix: boolean;
+  dryRun: boolean;
+  format: "table" | "json";
+  sort: "risk" | "severity";
+}
+
+export async function runScan(options: RunScanOptions): Promise<ScanResult> {
+  if (!options.repoPath && !options.url) {
+    throw new Error("runScan requires at least one of repoPath or url");
+  }
+
+  const repo = options.repoPath ? await readRepo(options.repoPath) : undefined;
+
+  let live: LiveHandle | undefined;
+  if (options.url) {
+    const fetchPage = makeFetchPage(options.url);
+    const crawlResult = await crawlSite(options.url);
+    live = { baseUrl: options.url, fetchPage, crawlResult };
+  }
+
+  const { intake, passiveSignals } = await runIntake({
+    repo,
+    live: live ? { fetchPage: live.fetchPage } : undefined,
+    yes: options.yes,
+  });
+
+  const ctx: ScanContext = {
+    target: { repoPath: options.repoPath, url: options.url },
+    intake,
+    passiveSignals,
+    flags: { fix: options.fix, dryRun: options.dryRun, yes: options.yes, format: options.format, sort: options.sort },
+  };
+
+  const findings: Finding[] = [...deriveIntakeFindings(intake)];
+  const skipped: SkippedCheck[] = [];
+
+  for (const check of CHECK_REGISTRY) {
+    const missing = check.requires.filter((req) => (req === "repo" ? !repo : !live));
+    if (missing.length > 0) {
+      skipped.push({
+        checkId: check.id,
+        title: check.title,
+        reason: `skipped — no --${missing[0]} target provided`,
+      });
+      continue;
+    }
+
+    const results = await check.run({ ctx, repo, live });
+    findings.push(...results);
+  }
+
+  return { findings, skipped, intake, passiveSignals };
+}

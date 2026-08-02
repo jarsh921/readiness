@@ -1,0 +1,24 @@
+{
+  "name": "@readiness/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "readiness": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@readiness/core": "^0.1.0",
+    "@readiness/scanner": "^0.1.0",
+    "@readiness/scoring": "^0.1.0",
+    "commander": "^12.1.0",
+    "picocolors": "^1.1.1",
+    "cli-table3": "^0.6.5"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2"
+  }
+}

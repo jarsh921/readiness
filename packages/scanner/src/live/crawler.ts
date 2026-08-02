@@ -1,0 +1,113 @@
+import { chromium } from "playwright";
+import type { CrawlResult } from "@readiness/core";
+
+const DEFAULT_MAX_PAGES = 25;
+
+/**
+ * Same-origin crawl, run ONCE per scan and shared across every check that
+ * needs it (brokenLinks, formValidation). Never submits forms — only
+ * passive DOM inspection, since submitting a form on a live third-party app
+ * risks real side effects (signups, emails, charges).
+ */
+export async function crawlSite(baseUrl: string, opts: { maxPages?: number } = {}): Promise<CrawlResult> {
+  const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
+  const origin = new URL(baseUrl).origin;
+
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+
+    const pages: CrawlResult["pages"] = [];
+    const visited = new Set<string>();
+    const linkSources = new Map<string, Set<string>>();
+    const forms: CrawlResult["forms"] = [];
+
+    const queue: string[] = [normalize(baseUrl)];
+
+    while (queue.length > 0 && pages.length < maxPages) {
+      const url = queue.shift()!;
+      if (visited.has(url)) continue;
+      visited.add(url);
+
+      let status: number;
+      try {
+        const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        status = response?.status() ?? 0;
+      } catch {
+        status = 0; // navigation failure (timeout, connection refused, etc.)
+      }
+      pages.push({ url, status });
+
+      if (status >= 200 && status < 400) {
+        const links = await page
+          .$$eval("a[href]", (anchors) => anchors.map((a) => (a as HTMLAnchorElement).href))
+          .catch(() => [] as string[]);
+
+        for (const rawLink of links) {
+          let linkUrl: URL;
+          try {
+            linkUrl = new URL(rawLink);
+          } catch {
+            continue;
+          }
+          if (linkUrl.origin !== origin) continue;
+          const normalized = normalize(linkUrl.toString());
+
+          if (!linkSources.has(normalized)) linkSources.set(normalized, new Set());
+          linkSources.get(normalized)!.add(url);
+
+          if (!visited.has(normalized) && !queue.includes(normalized)) {
+            queue.push(normalized);
+          }
+        }
+
+        const pageForms = await page
+          .$$eval("form", (formEls) =>
+            formEls.map((form) => {
+              const fields = Array.from(form.querySelectorAll("input, textarea, select")).map((el) => ({
+                type: (el as HTMLInputElement).type ?? el.tagName.toLowerCase(),
+                hasRequired: el.hasAttribute("required"),
+                hasPattern: el.hasAttribute("pattern"),
+              }));
+              return {
+                hasNoValidate: form.hasAttribute("novalidate"),
+                fields,
+              };
+            }),
+          )
+          .catch(() => [] as Array<{ hasNoValidate: boolean; fields: CrawlResult["forms"][number]["fields"] }>);
+
+        pageForms.forEach((form, index) => {
+          forms.push({
+            pageUrl: url,
+            selector: `form:nth-of-type(${index + 1})`,
+            hasNoValidate: form.hasNoValidate,
+            fields: form.fields,
+          });
+        });
+      }
+    }
+
+    const brokenLinks: CrawlResult["brokenLinks"] = [];
+    for (const page of pages) {
+      if (page.status >= 400 || page.status === 0) {
+        const sources = linkSources.get(page.url);
+        if (sources) {
+          for (const fromUrl of sources) {
+            brokenLinks.push({ fromUrl, toUrl: page.url, status: page.status });
+          }
+        }
+      }
+    }
+
+    return { pages, brokenLinks, forms };
+  } finally {
+    await browser.close();
+  }
+}
+
+function normalize(url: string): string {
+  const u = new URL(url);
+  u.hash = "";
+  return u.toString();
+}

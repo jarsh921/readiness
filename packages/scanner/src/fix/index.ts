@@ -1,0 +1,47 @@
+import type { Finding } from "@readiness/core";
+import { applySecurityHeadersFix } from "./addSecurityHeaders.js";
+import { applyErrorBoundaryFix } from "./addErrorBoundary.js";
+import { applyEnvExampleFix } from "./addEnvExample.js";
+import { applySentryScaffoldFix } from "./addSentryScaffold.js";
+
+export interface FixResult {
+  checkId: string;
+  files: string[];
+  applied: boolean;
+  skipped: boolean;
+  reason?: string;
+  diffs?: Array<{ file: string; diff: string }>;
+}
+
+export interface ApplyFixesOptions {
+  repoRoot: string;
+  dryRun: boolean;
+}
+
+/**
+ * Only ever called against a local --repo target — there's no write target
+ * for a URL-only scan. Attempts the ~4 truly safe green fixes based on
+ * which checkIds are present in the findings; everything else (CORS
+ * tightening, CVE bumps, RLS policy content, timeout duration) has no fix
+ * function at all and stays yellow/red by design.
+ */
+export async function applyFixes(findings: Finding[], opts: ApplyFixesOptions): Promise<FixResult[]> {
+  const checkIds = new Set(findings.map((f) => f.checkId));
+  const results: FixResult[] = [];
+
+  if (checkIds.has("security.missing-headers")) {
+    results.push(await applySecurityHeadersFix(opts));
+  }
+  if (checkIds.has("reliability.missing-error-boundary")) {
+    results.push(await applyErrorBoundaryFix(opts));
+  }
+  if (checkIds.has("security.exposed-secrets")) {
+    const secretFindings = findings.filter((f) => f.checkId === "security.exposed-secrets");
+    results.push(await applyEnvExampleFix(opts, secretFindings));
+  }
+  if (checkIds.has("observability.no-error-monitoring")) {
+    results.push(await applySentryScaffoldFix(opts));
+  }
+
+  return results;
+}
