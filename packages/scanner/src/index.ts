@@ -1,4 +1,4 @@
-import type { Finding, LiveHandle, ScanContext, ScanResult, SkippedCheck } from "@readiness/core";
+import type { Finding, IntakeAnswers, LiveHandle, ScanContext, ScanResult, SkippedCheck } from "@readiness/core";
 import { readRepo } from "./repo/readRepo.js";
 import { makeFetchPage } from "./live/fetchPage.js";
 import { crawlSite } from "./live/crawler.js";
@@ -16,6 +16,8 @@ export interface RunScanOptions {
   dryRun: boolean;
   format: "table" | "json";
   sort: "risk" | "severity";
+  /** Skips both terminal prompts and --yes defaults — for callers (e.g. apps/web) that already collected answers another way. */
+  intakeAnswers?: IntakeAnswers;
 }
 
 export async function runScan(options: RunScanOptions): Promise<ScanResult> {
@@ -36,6 +38,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
     repo,
     live: live ? { fetchPage: live.fetchPage } : undefined,
     yes: options.yes,
+    providedAnswers: options.intakeAnswers,
   });
 
   const ctx: ScanContext = {

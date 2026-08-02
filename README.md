@@ -1,0 +1,84 @@
+# readiness
+
+A production-readiness diagnostic for apps built fast (often with AI help). Point it at a repo and/or a live URL — it scans for the security, reliability, and observability gaps that don't show up until something breaks in production, and gives you a prioritized punch list instead of a wall of noise.
+
+Available as a CLI and a local web dashboard. Both wrap the same scan engine, so results are identical either way.
+
+## Why
+
+AI coding tools make it easy to ship an app fast and easy to miss the things nobody thinks to ask for: security headers, dependency CVEs, timeout handling, error monitoring, RLS policies. This tool exists to catch that gap — not by replacing judgment, but by surfacing what's actually missing, ranked by how much it matters relative to how easy it is to fix.
+
+## Quickstart
+
+```bash
+npm install
+npx playwright install chromium   # one-time, needed for URL scans
+npm run build
+```
+
+**CLI:**
+
+```bash
+node packages/cli/dist/index.js --repo /path/to/your/app --yes
+```
+
+Add `--url https://your-app.example.com` for live checks (security headers, CORS, exposed secrets in shipped JS, broken links, form validation) alongside the repo checks. `--format json` for machine-readable output. `--fix` applies the safe auto-fixable findings — add `--dry-run` to preview without writing anything.
+
+**Web UI** (same scan engine, a form instead of flags):
+
+```bash
+npm run dev -w apps/web
+```
+
+Open `http://localhost:3000`. Local only — no auth, no hosting, same trust model as the CLI (it scans repos you point it at, on your machine).
+
+## What it checks
+
+Ten checks across four domains — Security, Reliability, Observability, Functional — each producing findings tagged by remediation tier:
+
+- 🟢 **auto-fix** — the tool can apply this directly (`--fix`)
+- 🟡 **guided** — the tool tells you exactly what to do; you do it
+- 🔴 **decision** — the tool explains why it matters and recommends something, but you have to choose
+
+Findings are ranked by **risk-reduction-per-effort**, not raw severity — a cheap, high-confidence fix outranks a nominally more severe but low-confidence, high-effort one. That's deliberate: the goal is maximizing how many things actually get fixed, not producing the most alarming-looking list.
+
+## Ecosystem support
+
+| Ecosystem | Dependency CVEs | Framework-specific checks |
+|---|---|---|
+| Node.js / npm | ✅ (via lockfile) | Next.js error boundary, security headers |
+| Python / pip | ✅ (`requirements*.txt`, exact pins only) | — |
+| Java / Maven | ✅ (partial — see below) | Spring missing-exception-handler |
+
+Everything else (Go, Ruby, Rust, PHP, .NET, browser extensions) is detected and labeled but not scanned — if you point `--repo` at one of these, or if a sibling directory in your repo uses one, the tool says so explicitly rather than staying silent about the gap.
+
+**Maven coverage is inherently partial.** Dependencies managed by a parent POM or an imported BOM (common with `spring-boot-starter-parent`) aren't visible without running Maven itself, which this tool deliberately doesn't shell out to. When this happens, a "Maven dependency scan has partial coverage" finding tells you how many of the declared dependencies were actually checked.
+
+## Known limitations
+
+- **Heuristic checks are heuristics.** `external-call-no-timeout`, `missing-rls`, and `missing-exception-handler-java` are pattern-based, not full static analysis — they're confidence-scored accordingly and worth a manual look before acting.
+- **`--fix` is narrow by design.** It only ever applies safe, mechanical changes (security headers, an error boundary, a `.env.example` scaffold, a Sentry config scaffold). It never rewrites application logic or removes a hardcoded secret from source — those stay guided, not automated.
+- **The intake questions default conservatively.** Running with `--yes` (CLI) skips the ~5 context questions (does this handle payments, is it public, etc.) in favor of defaults that bias toward flagging more, not less.
+- **No multi-project orchestration yet.** One `--repo` target per scan. A monorepo with a JS frontend and a Python backend needs two runs — the tool will tell you the other one exists, but won't scan it automatically.
+
+## Project structure
+
+npm workspaces monorepo:
+
+```
+apps/web/          # Next.js dashboard — wraps the scanner via a Node-runtime API route
+packages/core/      # shared types (Finding, Check, ScanResult, ...)
+packages/scanner/    # the actual scan engine — checks, repo/manifest parsers, fixes
+packages/scoring/    # ranking + readiness score
+packages/cli/        # CLI entrypoint
+fixtures/           # seeded test fixtures (sample-app, sample-python, sample-maven)
+```
+
+## Development
+
+```bash
+npm run build     # tsc -b across all packages
+npm test          # vitest — parser/scoring unit tests
+```
+
+Real-world verification for new checks: seed the relevant fixture under `fixtures/`, then run the CLI against it and against a real repo you have on hand — the fixtures alone won't catch everything (several bugs in this codebase were only found by testing against real code, not synthetic fixtures).

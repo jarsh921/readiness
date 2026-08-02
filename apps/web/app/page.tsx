@@ -1,28 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import type { ScoredFinding, SkippedCheck, UncoveredProject } from "@readiness/core";
-import type { FixResult } from "@readiness/scanner";
+import { useEffect, useState } from "react";
 import { ScanForm, type ScanParams } from "./components/ScanForm";
 import { ScoreBadge } from "./components/ScoreBadge";
 import { PunchList } from "./components/PunchList";
 import { SkippedChecks } from "./components/SkippedChecks";
 import { UncoveredProjectsPanel } from "./components/UncoveredProjectsPanel";
 import { FixResultsPanel } from "./components/FixResultsPanel";
-
-interface ScanResponse {
-  readinessScore: number;
-  findings: ScoredFinding[];
-  skipped: SkippedCheck[];
-  uncoveredProjects: UncoveredProject[];
-  fixResults?: FixResult[];
-}
+import { HistoryPanel } from "./components/HistoryPanel";
+import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 
 export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScanResponse | undefined>();
   const [lastDryRun, setLastDryRun] = useState(true);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+
+  useEffect(() => {
+    setHistory(loadHistory());
+  }, []);
 
   async function handleScan(params: ScanParams) {
     setLoading(true);
@@ -38,6 +35,7 @@ export default function Home() {
           url: params.url || undefined,
           fix: params.fix,
           dryRun: params.dryRun,
+          intake: params.intake,
         }),
       });
 
@@ -47,13 +45,27 @@ export default function Home() {
         setResult(undefined);
         return;
       }
-      setResult(data as ScanResponse);
+      const scanResponse = data as ScanResponse;
+      setResult(scanResponse);
+
+      const target = [params.repoPath, params.url].filter(Boolean).join(" + ") || "scan";
+      setHistory(saveHistoryEntry(target, scanResponse));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Scan failed.");
       setResult(undefined);
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleSelectHistory(entry: HistoryEntry) {
+    setError(undefined);
+    setResult(entry.response);
+  }
+
+  function handleClearHistory() {
+    clearHistory();
+    setHistory([]);
   }
 
   const tierCounts = result
@@ -74,6 +86,8 @@ export default function Home() {
       </header>
 
       <ScanForm loading={loading} onSubmit={handleScan} />
+
+      <HistoryPanel entries={history} onSelect={handleSelectHistory} onClear={handleClearHistory} />
 
       {error && <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red">{error}</p>}
 

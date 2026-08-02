@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { runScan, applyFixes, type FixResult } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
+import type { IntakeAnswers } from "@readiness/core";
 
 // Playwright's chromium.launch() and node:fs need real Node — never let this
 // route get pulled onto the edge runtime.
@@ -11,6 +12,26 @@ interface ScanRequestBody {
   url?: string;
   fix?: boolean;
   dryRun?: boolean;
+  intake?: Partial<IntakeAnswers>;
+}
+
+const USAGE_VALUES: IntakeAnswers["usage"][] = ["public", "private", "unknown"];
+const SCALE_VALUES: IntakeAnswers["monthOneScale"][] = ["<100", "hundreds", "thousands+", "unknown"];
+
+function parseIntake(raw: Partial<IntakeAnswers> | undefined): IntakeAnswers {
+  return {
+    description: typeof raw?.description === "string" && raw.description.trim() ? raw.description.trim() : undefined,
+    usage: USAGE_VALUES.includes(raw?.usage as IntakeAnswers["usage"]) ? (raw!.usage as IntakeAnswers["usage"]) : "public",
+    monthOneScale: SCALE_VALUES.includes(raw?.monthOneScale as IntakeAnswers["monthOneScale"])
+      ? (raw!.monthOneScale as IntakeAnswers["monthOneScale"])
+      : "unknown",
+    sensitiveData: raw?.sensitiveData === true || raw?.sensitiveData === false ? raw.sensitiveData : "unknown",
+    uptimeMonitoringConfigured:
+      raw?.uptimeMonitoringConfigured === true || raw?.uptimeMonitoringConfigured === false
+        ? raw.uptimeMonitoringConfigured
+        : false,
+    source: raw?.source === "interactive" ? "interactive" : "default-conservative",
+  };
 }
 
 export async function POST(request: Request) {
@@ -25,6 +46,7 @@ export async function POST(request: Request) {
   const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
   const fix = Boolean(body.fix);
   const dryRun = Boolean(body.dryRun);
+  const intakeAnswers = parseIntake(body.intake);
 
   if (!repoPath && !url) {
     return NextResponse.json({ error: "Provide at least a repo path or a URL." }, { status: 400 });
@@ -37,11 +59,11 @@ export async function POST(request: Request) {
     const result = await runScan({
       repoPath,
       url,
-      // The CLI's interactive intake (~5 questions) can't run in a browser
-      // request — always use the conservative defaults. Findings this
-      // affects (mainly the uptime-monitoring note) already account for
-      // that in their confidence.
+      // yes:true is the fallback path — intakeAnswers (always supplied by
+      // ScanForm) takes precedence and skips it entirely. Both ultimately
+      // avoid @clack/prompts, which can't run inside a browser request.
       yes: true,
+      intakeAnswers,
       fix,
       dryRun,
       format: "json",
