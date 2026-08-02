@@ -1,26 +1,31 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseModule, generateCode } from "magicast";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 import { unifiedDiff } from "./diffUtil.js";
+import { findObjectLiteralAfter } from "./braceMatch.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs"];
 
-const HEADERS_SNIPPET = `
-export default async function headers() {
-  return [
-    {
-      source: "/(.*)",
-      headers: [
-        { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" },
-        { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
-        { key: "X-Frame-Options", value: "DENY" },
-        { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-      ],
-    },
-  ];
-}
+// CJS `module.exports = {...}` and ESM `export default {...}` both need to
+// be recognized — a real repo could use either depending on package.json
+// "type". Order matters: check the more specific `export default` pattern
+// isn't accidentally matched by a broader CJS regex.
+const ASSIGNMENT_PATTERNS = [/module\.exports\s*=/, /export\s+default\s+/];
+
+const HEADERS_PROPERTY = `  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
+  },
 `;
 
 export async function applySecurityHeadersFix(opts: ApplyFixesOptions): Promise<FixResult> {
@@ -34,47 +39,63 @@ export async function applySecurityHeadersFix(opts: ApplyFixesOptions): Promise<
   const fullPath = join(opts.repoRoot, configFile);
   const originalContent = await readFile(fullPath, "utf-8");
 
-  let mod: ReturnType<typeof parseModule>;
-  try {
-    mod = parseModule(originalContent);
-  } catch {
-    return { checkId, files: [configFile], applied: false, skipped: true, reason: `could not parse ${configFile}` };
+  const computed = computeHeadersInsertion(originalContent);
+  if (!computed.applicable) {
+    return { checkId, files: [configFile], applied: false, skipped: true, reason: computed.reason };
   }
 
-  const exportsRecord = mod.exports as unknown as Record<string, unknown>;
-  const defaultExport = exportsRecord.default as Record<string, unknown> | undefined;
-  if (!defaultExport || typeof defaultExport !== "object") {
-    return {
-      checkId,
-      files: [configFile],
-      applied: false,
-      skipped: true,
-      reason: `${configFile} has no default-exported config object to modify`,
-    };
-  }
-
-  if ("headers" in defaultExport) {
-    return {
-      checkId,
-      files: [configFile],
-      applied: false,
-      skipped: true,
-      reason: `${configFile} already exports a headers() function — edit it manually instead of risking an unsafe merge`,
-    };
-  }
-
-  const snippetMod = parseModule(HEADERS_SNIPPET);
-  const snippetExports = snippetMod.exports as unknown as Record<string, unknown>;
-  defaultExport.headers = snippetExports.default;
-
-  const { code: newContent } = generateCode(mod);
-  const diff = unifiedDiff(configFile, originalContent, newContent);
+  const diff = unifiedDiff(configFile, originalContent, computed.newContent);
 
   if (!opts.dryRun) {
-    await writeFile(fullPath, newContent, "utf-8");
+    await writeFile(fullPath, computed.newContent, "utf-8");
   }
 
   return { checkId, files: [configFile], applied: !opts.dryRun, skipped: false, diffs: [{ file: configFile, diff }] };
+}
+
+interface ComputeResult {
+  applicable: boolean;
+  reason?: string;
+  newContent: string;
+}
+
+export function computeHeadersInsertion(content: string): ComputeResult {
+  let assignmentEnd: number | undefined;
+  for (const pattern of ASSIGNMENT_PATTERNS) {
+    const match = pattern.exec(content);
+    if (match) {
+      assignmentEnd = match.index + match[0].length;
+      break;
+    }
+  }
+  if (assignmentEnd === undefined) {
+    return { applicable: false, reason: "no module.exports/export default assignment found", newContent: content };
+  }
+
+  const span = findObjectLiteralAfter(content, assignmentEnd);
+  if (!span) {
+    return {
+      applicable: false,
+      reason: "config export isn't a plain object literal (e.g. wrapped in a function call) — edit manually",
+      newContent: content,
+    };
+  }
+
+  const objectBody = content.slice(span.openIndex + 1, span.closeIndex);
+  if (/\bheaders\s*[:(]/.test(objectBody)) {
+    return {
+      applicable: false,
+      reason: "a headers key/function already exists in the config — edit it manually instead of risking an unsafe merge",
+      newContent: content,
+    };
+  }
+
+  // Insert right after the opening brace regardless of whether the object
+  // was empty — HEADERS_PROPERTY already ends with a trailing comma, so
+  // this is valid whether or not other properties follow.
+  const newContent = content.slice(0, span.openIndex + 1) + `\n${HEADERS_PROPERTY}` + content.slice(span.openIndex + 1);
+
+  return { applicable: true, newContent };
 }
 
 async function findExistingFile(repoRoot: string, candidates: string[]): Promise<string | undefined> {
