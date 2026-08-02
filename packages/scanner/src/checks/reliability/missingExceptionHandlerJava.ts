@@ -1,4 +1,5 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
+import { stripCStyleComments } from "../../util/stripComments.js";
 
 const CONTROLLER_ADVICE = /@(RestControllerAdvice|ControllerAdvice)\b/;
 
@@ -19,7 +20,7 @@ export const missingExceptionHandlerJavaCheck: Check = {
     const javaFiles = await input.repo.glob(["**/*.java"]);
     for (const file of javaFiles) {
       const content = await input.repo.readFile(file);
-      if (content && CONTROLLER_ADVICE.test(stripComments(content))) return [];
+      if (content && CONTROLLER_ADVICE.test(stripCStyleComments(content))) return [];
     }
 
     return [
@@ -43,70 +44,3 @@ export const missingExceptionHandlerJavaCheck: Check = {
     ];
   },
 };
-
-/**
- * A comment merely mentioning @ControllerAdvice (e.g. a "TODO: add
- * @ControllerAdvice" note) would otherwise cause a false negative — the
- * check would think it's handled when it isn't. Strips // and /* *\/
- * comments while tracking string-literal state so an annotation name
- * inside a string constant doesn't get mangled either.
- */
-function stripComments(source: string): string {
-  let out = "";
-  let state: "code" | "string" | "char" | "lineComment" | "blockComment" = "code";
-
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    const next = source[i + 1];
-
-    if (state === "lineComment") {
-      if (ch === "\n") {
-        state = "code";
-        out += ch;
-      }
-      continue;
-    }
-    if (state === "blockComment") {
-      if (ch === "*" && next === "/") {
-        state = "code";
-        i++;
-      }
-      continue;
-    }
-    if (state === "string" || state === "char") {
-      out += ch;
-      if (ch === "\\") {
-        out += source[i + 1] ?? "";
-        i++;
-        continue;
-      }
-      if ((state === "string" && ch === '"') || (state === "char" && ch === "'")) state = "code";
-      continue;
-    }
-
-    // state === "code"
-    if (ch === "/" && next === "/") {
-      state = "lineComment";
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      state = "blockComment";
-      i++;
-      continue;
-    }
-    if (ch === '"') {
-      state = "string";
-      out += ch;
-      continue;
-    }
-    if (ch === "'") {
-      state = "char";
-      out += ch;
-      continue;
-    }
-    out += ch;
-  }
-
-  return out;
-}

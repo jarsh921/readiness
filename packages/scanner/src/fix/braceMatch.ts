@@ -88,6 +88,46 @@ export function findObjectLiteralAfter(text: string, fromIndex: number): ObjectL
   return undefined; // unbalanced braces — malformed file, bail out
 }
 
+/**
+ * Like findObjectLiteralAfter, but also handles ONE level of function-call
+ * wrapping — the common `export default withSentryConfig(nextConfig, {...})`
+ * / `withBundleAnalyzer({...})` pattern. If the wrapper's first argument is
+ * an inline object literal, targets that directly; if it's a bare
+ * identifier, resolves it to that identifier's own `const X = {...}`
+ * declaration earlier in the file. Does not chase nested wrapper calls
+ * (`withA(withB(x))`) — returns undefined for anything beyond one level,
+ * same "can't safely edit this, skip" contract as findObjectLiteralAfter.
+ */
+export function resolveConfigObjectLiteral(text: string, fromIndex: number): ObjectLiteralSpan | undefined {
+  const i = skipWhitespaceAndComments(text, fromIndex);
+  if (text[i] === "{") return findObjectLiteralAfter(text, i);
+
+  const callMatch = /^[A-Za-z_$][A-Za-z0-9_$]*\s*\(/.exec(text.slice(i));
+  if (!callMatch) return undefined;
+
+  const argStart = skipWhitespaceAndComments(text, i + callMatch[0].length);
+  if (text[argStart] === "{") return findObjectLiteralAfter(text, argStart);
+
+  const identMatch = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(text.slice(argStart));
+  if (!identMatch) return undefined;
+
+  return findDeclaredObjectLiteral(text, identMatch[0], fromIndex);
+}
+
+function findDeclaredObjectLiteral(text: string, identifier: string, beforeIndex: number): ObjectLiteralSpan | undefined {
+  const declPattern = new RegExp(`\\bconst\\s+${identifier}\\b[^=]*=`, "g");
+  const searchSpace = text.slice(0, beforeIndex);
+  let match: RegExpExecArray | null;
+  let lastSpan: ObjectLiteralSpan | undefined;
+
+  while ((match = declPattern.exec(searchSpace))) {
+    const span = findObjectLiteralAfter(text, match.index + match[0].length);
+    if (span) lastSpan = span; // closest-before-use wins over any earlier shadowed declaration
+  }
+
+  return lastSpan;
+}
+
 function skipWhitespaceAndComments(text: string, from: number): number {
   let i = from;
   while (i < text.length) {

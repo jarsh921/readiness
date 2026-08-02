@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 import { unifiedDiff } from "./diffUtil.js";
-import { findObjectLiteralAfter } from "./braceMatch.js";
+import { resolveConfigObjectLiteral } from "./braceMatch.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
@@ -72,11 +72,11 @@ export function computeHeadersInsertion(content: string): ComputeResult {
     return { applicable: false, reason: "no module.exports/export default assignment found", newContent: content };
   }
 
-  const span = findObjectLiteralAfter(content, assignmentEnd);
+  const span = resolveConfigObjectLiteral(content, assignmentEnd);
   if (!span) {
     return {
       applicable: false,
-      reason: "config export isn't a plain object literal (e.g. wrapped in a function call) — edit manually",
+      reason: "config export isn't a plain object literal, and isn't a recognizable one-level wrapper (e.g. withSentryConfig(nextConfig, ...)) either — edit manually",
       newContent: content,
     };
   }
