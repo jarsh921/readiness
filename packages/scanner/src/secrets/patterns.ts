@@ -22,9 +22,15 @@ const KNOWN_PATTERNS: KnownPattern[] = [
 ];
 
 // Text containing any of these should never trip the generic high-entropy
-// fallback — build hashes, subresource-integrity hashes, and inline image
-// data are extremely common and are not secrets.
-const ALLOWLIST_CONTEXT = /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static)/i;
+// fallback — build hashes, subresource-integrity hashes, inline image data,
+// and Sentry SDK internals (release IDs, trace/config constants it bundles
+// into the client) are extremely common and are not secrets.
+const ALLOWLIST_CONTEXT = /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry)/i;
+
+// Platform-issued resource IDs that are identifiers, not secrets: Vercel
+// deployment/project/team IDs (dpl_/prj_/team_), and similarly-shaped IDs
+// from other hosts. These are meant to be visible in client bundles.
+const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_)/;
 
 const GENERIC_MIN_LENGTH = 32;
 const GENERIC_MIN_ENTROPY = 4.0;
@@ -56,6 +62,7 @@ export function scanForSecrets(text: string): SecretMatch[] {
   while ((m = GENERIC_TOKEN.exec(text))) {
     const value = m[1];
     if (value.length < GENERIC_MIN_LENGTH) continue;
+    if (VALUE_PREFIX_ALLOWLIST.test(value)) continue;
 
     const context = text.slice(Math.max(0, m.index - 40), m.index + value.length + 40);
     if (ALLOWLIST_CONTEXT.test(context)) continue;

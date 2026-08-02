@@ -3,6 +3,10 @@ const OSV_VULN_URL = (id: string) => `https://api.osv.dev/v1/vulns/${id}`;
 const BATCH_CHUNK_SIZE = 100;
 const MAX_DETAIL_LOOKUPS = 50;
 
+/** OSV.dev's case-sensitive ecosystem identifiers. Maven package names are
+ * the composite "groupId:artifactId" string, not separate fields. */
+export type OsvEcosystem = "npm" | "PyPI" | "Maven";
+
 export interface OsvVulnerability {
   id: string;
   summary?: string;
@@ -23,6 +27,7 @@ export interface DependencyVulnResult {
  */
 export async function queryOsvForDependencies(
   resolvedVersions: Map<string, string>,
+  ecosystem: OsvEcosystem = "npm",
 ): Promise<DependencyVulnResult[]> {
   const entries = [...resolvedVersions.entries()];
   if (entries.length === 0) return [];
@@ -34,7 +39,7 @@ export async function queryOsvForDependencies(
       const chunk = entries.slice(i, i + BATCH_CHUNK_SIZE);
       const body = {
         queries: chunk.map(([name, version]) => ({
-          package: { name, ecosystem: "npm" },
+          package: { name, ecosystem },
           version,
         })),
       };

@@ -15,6 +15,7 @@ export const errorBoundaryCheck: Check = {
   title: "No global error boundary/handler",
   description: "Checks for a Next.js app/error.tsx (or a generic React ErrorBoundary) so unhandled render errors don't crash to a blank page.",
   requires: ["repo"],
+  applicableEcosystems: ["npm"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
 

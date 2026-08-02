@@ -10,6 +10,9 @@ export const errorMonitoringCheck: Check = {
     if (input.ctx.passiveSignals.hasSentryDep) return [];
 
     const confidence = input.ctx.target.repoPath ? 0.85 : 0.5;
+    // The scaffold fix only knows how to write Next.js/npm Sentry config —
+    // don't claim it's available (or green-tier) for other ecosystems.
+    const npmDetected = input.ctx.passiveSignals.detectedEcosystems.includes("npm");
 
     return [
       {
@@ -21,11 +24,13 @@ export const errorMonitoringCheck: Check = {
         severity: 3,
         confidence,
         applicability: 1,
-        remediationTier: "green",
+        remediationTier: npmDetected ? "green" : "yellow",
         remediation: {
           summary: "Add Sentry (or an equivalent error-monitoring service).",
-          fixAvailable: true,
-          guidance: "Run with --fix --repo <path> to scaffold Sentry config files and add @sentry/nextjs to package.json. You'll still need to run npm install and set a real DSN.",
+          fixAvailable: npmDetected,
+          guidance: npmDetected
+            ? "Run with --fix --repo <path> to scaffold Sentry config files and add @sentry/nextjs to package.json. You'll still need to run npm install and set a real DSN."
+            : "Add the Sentry SDK for your stack (sentry-sdk for Python, a Sentry Java/Spring starter for Maven) and configure a DSN.",
         },
       },
     ];

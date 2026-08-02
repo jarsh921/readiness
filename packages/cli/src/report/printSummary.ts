@@ -1,5 +1,5 @@
 import pc from "picocolors";
-import type { ScoredFinding, SkippedCheck } from "@readiness/core";
+import type { ScoredFinding, SkippedCheck, UncoveredProject } from "@readiness/core";
 
 /**
  * Simple v1 heuristic normalizing total risk against a worst-case ceiling
@@ -15,7 +15,29 @@ export function computeReadinessScore(findings: ScoredFinding[]): number {
   return Math.round(pct);
 }
 
-export function printSummary(findings: ScoredFinding[], skipped: SkippedCheck[]): void {
+export function printSummary(
+  findings: ScoredFinding[],
+  skipped: SkippedCheck[],
+  uncoveredProjects: UncoveredProject[] = [],
+): void {
+  // detectUncoveredProjects only ever surfaces a self-entry for ecosystems
+  // outside {npm, pip, maven} — npm/Python/Maven targets are real, checked
+  // cases and never reach here.
+  const selfUncovered = uncoveredProjects.find((p) => p.isTarget);
+  const siblingsNotThisRun = uncoveredProjects.filter((p) => !p.isTarget && p.supported);
+  const siblingsUnsupported = uncoveredProjects.filter((p) => !p.isTarget && !p.supported);
+
+  if (selfUncovered) {
+    console.log(
+      pc.bold(
+        pc.red(
+          `\n⚠ This looks like a ${selfUncovered.ecosystem} project — no checks exist for that ecosystem yet ` +
+            `(supported: Node.js/JS, Python, Java/Maven). The score below reflects almost no real coverage, not a clean bill of health.`,
+        ),
+      ),
+    );
+  }
+
   const score = computeReadinessScore(findings);
   const scoreColor = score >= 80 ? pc.green : score >= 50 ? pc.yellow : pc.red;
 
@@ -39,6 +61,24 @@ export function printSummary(findings: ScoredFinding[], skipped: SkippedCheck[])
     console.log(pc.dim(`\nSkipped ${skipped.length} check(s) (target not provided):`));
     for (const s of skipped) {
       console.log(pc.dim(`  - ${s.title} (${s.reason})`));
+    }
+  }
+
+  if (siblingsNotThisRun.length > 0) {
+    console.log(
+      pc.yellow(
+        `\n${siblingsNotThisRun.length} other project(s) in this repo were NOT scanned by this run (rerun with --repo pointed at each):`,
+      ),
+    );
+    for (const p of siblingsNotThisRun) {
+      console.log(pc.yellow(`  - ${p.path} (${p.ecosystem})`));
+    }
+  }
+
+  if (siblingsUnsupported.length > 0) {
+    console.log(pc.dim(`\n${siblingsUnsupported.length} other project(s) in this repo use an unsupported ecosystem (no checks exist yet):`));
+    for (const p of siblingsUnsupported) {
+      console.log(pc.dim(`  - ${p.path} (${p.ecosystem})`));
     }
   }
 }

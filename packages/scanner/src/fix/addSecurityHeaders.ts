@@ -4,7 +4,7 @@ import type { ApplyFixesOptions, FixResult } from "./index.js";
 import { unifiedDiff } from "./diffUtil.js";
 import { findObjectLiteralAfter } from "./braceMatch.js";
 
-const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs"];
+const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
 // CJS `module.exports = {...}` and ESM `export default {...}` both need to
 // be recognized — a real repo could use either depending on package.json

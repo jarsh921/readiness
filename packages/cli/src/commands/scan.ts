@@ -36,11 +36,11 @@ export async function runScanCommand(opts: ScanCommandOptions): Promise<void> {
   const ranked = rankByRiskReductionPerEffort(result.findings, { sort: opts.sort });
 
   if (opts.format === "json") {
-    console.log(toJsonReport(ranked, result.skipped));
+    console.log(toJsonReport(ranked, result.skipped, result.uncoveredProjects));
   } else {
     printPunchList(ranked);
     if (opts.details) printFindingDetails(ranked);
-    printSummary(ranked, result.skipped);
+    printSummary(ranked, result.skipped, result.uncoveredProjects);
   }
 
   if (opts.fix) {

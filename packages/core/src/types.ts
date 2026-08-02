@@ -1,6 +1,8 @@
 export type Severity = 1 | 2 | 3 | 4 | 5;
 export type Domain = "security" | "reliability" | "observability" | "functional";
 export type RemediationTier = "green" | "yellow" | "red";
+/** Ecosystems this scanner can actually parse dependencies/checks for */
+export type Ecosystem = "npm" | "pip" | "maven";
 
 export interface Finding {
   /** stable per-instance id: `${checkId}:${locatorHash}` */
@@ -61,6 +63,8 @@ export interface PassiveSignals {
   hasFirebaseClient?: boolean;
   hasStripeDep?: boolean;
   hasSentryDep?: boolean;
+  /** which ecosystems were actually detected at the scanned repo root */
+  detectedEcosystems: Ecosystem[];
 }
 
 export interface ScanContext {
@@ -97,6 +101,14 @@ export interface RepoHandle {
   packageJson: Record<string, unknown>;
   /** parsed from package-lock.json when present; name -> resolved version */
   resolvedDependencyVersions: Map<string, string>;
+  /** parsed from requirements*.txt exact `==` pins; package name -> version */
+  pythonRequirements: Map<string, string>;
+  /** parsed from pom.xml(s), resolved versions only; "groupId:artifactId" -> version */
+  mavenDependencies: Map<string, string>;
+  /** for Maven: how many declared dependencies had a resolvable literal version vs. total seen */
+  mavenResolutionCoverage?: { resolved: number; total: number };
+  /** ALL "groupId:artifactId" coordinates seen, resolved or not — for presence checks */
+  mavenAllCoordinates: Set<string>;
 }
 
 export interface LiveHandle {
@@ -120,6 +132,14 @@ export interface Check {
   description: string;
   /** scanner skips + emits an explicit "skipped, target not provided" note if unmet */
   requires: Array<"repo" | "live">;
+  /**
+   * Coarse ecosystem gating: skip (with an accurate reason) unless at least
+   * one of these was detected. Orthogonal to `requires` — that's about
+   * whether a target was provided, this is about what it turned out to be.
+   * Finer framework/library-level gating (e.g. "is this actually Spring")
+   * belongs inside `run()`, not here.
+   */
+  applicableEcosystems?: Ecosystem[];
   run(input: CheckInput): Promise<Finding[]>;
 }
 
@@ -129,9 +149,22 @@ export interface SkippedCheck {
   reason: string;
 }
 
+export interface UncoveredProject {
+  /** "." for the scanned target itself; a relative path for a sibling */
+  path: string;
+  /** e.g. "Python", "Java (Maven)", "Node.js/JS project" */
+  ecosystem: string;
+  /** true if this IS the --repo path itself (not a sibling directory) */
+  isTarget: boolean;
+  /** true if this ecosystem has real checks (npm/pip/maven) — just not scanned by THIS run; false = no checks exist for it at all */
+  supported: boolean;
+}
+
 export interface ScanResult {
   findings: Finding[];
   skipped: SkippedCheck[];
   intake: IntakeAnswers;
   passiveSignals: PassiveSignals;
+  /** Other projects (this one or siblings) this scan's checks can't meaningfully cover */
+  uncoveredProjects: UncoveredProject[];
 }

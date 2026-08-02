@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.example</groupId>
+    <artifactId>sample-maven</artifactId>
+    <version>1.0.0</version>
+  </parent>
+  <artifactId>module-b</artifactId>
+
+  <!-- Locally overrides the root's shared.version (2.0.0). -->
+  <properties>
+    <shared.version>3.0.0</shared.version>
+  </properties>
+
+  <dependencies>
+    <!-- Must resolve to 3.0.0 (this module's own property), NOT root's
+         2.0.0 — regression test for local-file-first property resolution.
+         A flat global merge would silently substitute the wrong version
+         here. -->
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>shared-lib</artifactId>
+      <version>${shared.version}</version>
+    </dependency>
+  </dependencies>
+</project>

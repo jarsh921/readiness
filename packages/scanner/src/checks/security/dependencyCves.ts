@@ -1,5 +1,5 @@
-import type { Check, CheckInput, Finding, Severity } from "@readiness/core";
-import { queryOsvForDependencies, type OsvVulnerability } from "../../osv/client.js";
+import type { Check, CheckInput, Finding, RepoHandle, Severity } from "@readiness/core";
+import { queryOsvForDependencies, type OsvEcosystem, type OsvVulnerability } from "../../osv/client.js";
 
 const SEVERITY_MAP: Record<OsvVulnerability["severity"], Severity> = {
   CRITICAL: 5,
@@ -13,43 +13,104 @@ export const dependencyCvesCheck: Check = {
   id: "security.dependency-cves",
   domain: "security",
   title: "Dependencies with known vulnerabilities",
-  description: "Queries the public OSV.dev API against resolved dependency versions from the lockfile.",
+  description: "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, or Maven pom.xml).",
   requires: ["repo"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
+    const repo = input.repo;
 
-    const hasLockfile = (await input.repo.readFile("package-lock.json")) !== undefined;
-    const confidence = hasLockfile ? 0.9 : 0.5;
+    const findings: Finding[] = [];
 
-    const results = await queryOsvForDependencies(input.repo.resolvedDependencyVersions);
-    if (results.length === 0) return [];
-
-    return results.map((result): Finding => {
-      const worst = result.vulnerabilities.reduce<Severity>(
-        (max, v) => (SEVERITY_MAP[v.severity] > max ? SEVERITY_MAP[v.severity] : max),
-        1,
+    if (repo.resolvedDependencyVersions.size > 0) {
+      const hasLockfile = (await repo.readFile("package-lock.json")) !== undefined;
+      findings.push(
+        ...(await findingsFor(repo.resolvedDependencyVersions, "npm", {
+          confidence: hasLockfile ? 0.9 : 0.5,
+          locatorFile: "package.json",
+          lowConfidenceNote: hasLockfile
+            ? undefined
+            : "No package-lock.json found — checked against the package.json version range, not the exact resolved version, so confidence is lower.",
+        })),
       );
-      const ids = result.vulnerabilities.map((v) => v.id).join(", ");
+    }
 
-      return {
-        id: `security.dependency-cves:${result.packageName}@${result.version}`,
-        checkId: "security.dependency-cves",
-        domain: "security",
-        title: `${result.packageName}@${result.version} has known vulnerabilities`,
-        detail: hasLockfile
-          ? `OSV.dev lists: ${ids}.`
-          : `OSV.dev lists: ${ids}. No package-lock.json found — this is checked against the package.json version range, not the exact resolved version, so confidence is lower.`,
-        severity: worst,
-        confidence,
-        applicability: 1,
-        remediationTier: "red",
-        remediation: {
-          summary: `Upgrade ${result.packageName} to a patched version.`,
-          fixAvailable: false,
-          guidance: `Check ${result.packageName}'s changelog for a patched release addressing ${ids}, and confirm the upgrade doesn't break existing usage before bumping.`,
-        },
-        locator: { file: "package.json" },
-      };
-    });
+    if (repo.pythonRequirements.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.pythonRequirements, "PyPI", {
+          confidence: 0.9,
+          locatorFile: "requirements.txt",
+        })),
+      );
+    }
+
+    if (repo.mavenDependencies.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.mavenDependencies, "Maven", {
+          confidence: 0.85,
+          locatorFile: "pom.xml",
+        })),
+      );
+      findings.push(...mavenCoverageNote(repo));
+    }
+
+    return findings;
   },
 };
+
+async function findingsFor(
+  versions: Map<string, string>,
+  ecosystem: OsvEcosystem,
+  opts: { confidence: number; locatorFile: string; lowConfidenceNote?: string },
+): Promise<Finding[]> {
+  const results = await queryOsvForDependencies(versions, ecosystem);
+
+  return results.map((result): Finding => {
+    const worst = result.vulnerabilities.reduce<Severity>(
+      (max, v) => (SEVERITY_MAP[v.severity] > max ? SEVERITY_MAP[v.severity] : max),
+      1,
+    );
+    const ids = result.vulnerabilities.map((v) => v.id).join(", ");
+
+    return {
+      id: `security.dependency-cves:${ecosystem}:${result.packageName}@${result.version}`,
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: `${result.packageName}@${result.version} has known vulnerabilities`,
+      detail: opts.lowConfidenceNote ? `OSV.dev lists: ${ids}. ${opts.lowConfidenceNote}` : `OSV.dev lists: ${ids}.`,
+      severity: worst,
+      confidence: opts.confidence,
+      applicability: 1,
+      remediationTier: "red",
+      remediation: {
+        summary: `Upgrade ${result.packageName} to a patched version.`,
+        fixAvailable: false,
+        guidance: `Check ${result.packageName}'s changelog for a patched release addressing ${ids}, and confirm the upgrade doesn't break existing usage before bumping.`,
+      },
+      locator: { file: opts.locatorFile },
+    };
+  });
+}
+
+function mavenCoverageNote(repo: RepoHandle): Finding[] {
+  const coverage = repo.mavenResolutionCoverage;
+  if (!coverage || coverage.total === 0 || coverage.resolved >= coverage.total) return [];
+
+  return [
+    {
+      id: "security.dependency-cves:maven-coverage-note",
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: "Maven dependency scan has partial coverage",
+      detail: `Resolved ${coverage.resolved} of ${coverage.total} declared Maven dependencies to a literal version. Versions managed by a parent POM or an imported BOM (common with spring-boot-starter-parent) aren't visible to this scan without running Maven itself, so those dependencies weren't checked against OSV.`,
+      severity: 1,
+      confidence: 1,
+      applicability: 1,
+      remediationTier: "yellow",
+      remediation: {
+        summary: "For full coverage, run a dedicated Java dependency scanner (e.g. OWASP Dependency-Check) that resolves the full Maven dependency tree.",
+        fixAvailable: false,
+      },
+      locator: { file: "pom.xml" },
+    },
+  ];
+}

@@ -3,8 +3,19 @@ import { join } from "node:path";
 import { globby } from "globby";
 import type { RepoHandle } from "@readiness/core";
 import { parseLockfileResolvedVersions } from "./lockfile.js";
+import { parsePythonRequirements } from "./pythonManifest.js";
+import { parseMavenDependencies } from "./mavenManifest.js";
 
-const HARD_EXCLUDES = ["!**/node_modules/**", "!**/.git/**"];
+const HARD_EXCLUDES = [
+  "!**/node_modules/**",
+  "!**/.git/**",
+  "!**/target/**", // Maven build output — can contain thousands of files incl. shaded pom.xml copies
+  "!**/venv/**",
+  "!**/.venv/**",
+  "!**/env/**",
+  "!**/__pycache__/**",
+  "!**/*.egg-info/**",
+];
 
 export async function readRepo(rootDir: string): Promise<RepoHandle> {
   const packageJsonRaw = await safeRead(join(rootDir, "package.json"));
@@ -15,10 +26,21 @@ export async function readRepo(rootDir: string): Promise<RepoHandle> {
     ? parseLockfileResolvedVersions(lockfileRaw)
     : fallbackVersionsFromPackageJson(packageJson);
 
+  const pythonRequirements = await parsePythonRequirements(rootDir);
+  const {
+    dependencies: mavenDependencies,
+    coverage: mavenResolutionCoverage,
+    allCoordinates: mavenAllCoordinates,
+  } = await parseMavenDependencies(rootDir);
+
   return {
     rootDir,
     packageJson,
     resolvedDependencyVersions,
+    pythonRequirements,
+    mavenDependencies,
+    mavenResolutionCoverage,
+    mavenAllCoordinates,
     async readFile(path: string) {
       return safeRead(join(rootDir, path));
     },

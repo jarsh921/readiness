@@ -24,6 +24,15 @@ Sentry.init({
 
 export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<FixResult> {
   const checkId = "observability.no-error-monitoring";
+
+  // This scaffold is Next.js/npm-specific. The check itself now only marks
+  // fixAvailable:true when npm is detected, but guard here too in case
+  // this is ever called directly against a Python/Java repo.
+  const hasPackageJson = await exists(join(opts.repoRoot, "package.json"));
+  if (!hasPackageJson) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no package.json found — this fix only supports Node.js/npm projects" };
+  }
+
   const files: string[] = [];
 
   const targets: Array<[string, string]> = [

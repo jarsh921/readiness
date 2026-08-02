@@ -3,6 +3,7 @@ import { readRepo } from "./repo/readRepo.js";
 import { makeFetchPage } from "./live/fetchPage.js";
 import { crawlSite } from "./live/crawler.js";
 import { runIntake, deriveIntakeFindings } from "./intake/index.js";
+import { detectUncoveredProjects } from "./intake/detectUncoveredProjects.js";
 import { CHECK_REGISTRY } from "./checks/registry.js";
 
 export * from "./fix/index.js";
@@ -58,9 +59,20 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
       continue;
     }
 
+    if (check.applicableEcosystems && !check.applicableEcosystems.some((e) => passiveSignals.detectedEcosystems.includes(e))) {
+      skipped.push({
+        checkId: check.id,
+        title: check.title,
+        reason: `skipped — no ${check.applicableEcosystems.join("/")} project detected`,
+      });
+      continue;
+    }
+
     const results = await check.run({ ctx, repo, live });
     findings.push(...results);
   }
 
-  return { findings, skipped, intake, passiveSignals };
+  const uncoveredProjects = options.repoPath ? await detectUncoveredProjects(options.repoPath) : [];
+
+  return { findings, skipped, intake, passiveSignals, uncoveredProjects };
 }

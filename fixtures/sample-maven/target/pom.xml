@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Decoy — simulates Maven build output (e.g. a shaded/relocated pom.xml
+     copy) landing in target/. Must be excluded by the **/target/** glob
+     exclude; if it leaks in, its decoy-group:decoy-artifact coordinate
+     would show up in results. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>decoy</groupId>
+  <artifactId>decoy-should-be-excluded</artifactId>
+  <version>9.9.9</version>
+  <dependencies>
+    <dependency>
+      <groupId>decoy.group</groupId>
+      <artifactId>decoy-artifact</artifactId>
+      <version>9.9.9</version>
+    </dependency>
+  </dependencies>
+</project>
