@@ -13,8 +13,12 @@ import type { IntakeAnswers, RepoHandle } from "@readiness/core";
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
 export const runtime = "nodejs";
-// A crawl + full check pass comfortably exceeds the default 10s limit —
-// requires at least a Pro-tier Vercel plan to actually take effect.
+// A cold Chromium launch + a multi-page crawl + the full check pass can
+// take a while — 60s gives headroom over Vercel's traditional serverless
+// default. Under Fluid Compute (on by default for new projects as of
+// mid-2026), Hobby's own ceiling is 300s, so this does NOT require Pro —
+// verify current limits at https://vercel.com/docs/functions/limitations
+// before assuming otherwise, since Vercel's tiers/defaults do change.
 export const maxDuration = 60;
 
 // Vercel's Serverless Functions / Next.js Route Handlers have a hard,
