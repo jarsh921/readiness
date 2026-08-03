@@ -6,12 +6,18 @@ import type { IntakeAnswers } from "@readiness/core";
 export interface ScanParams {
   url?: string;
   file?: File;
+  coverageReport?: File;
   intake: IntakeAnswers;
 }
 
 // Matches readRepoFromZip's own MAX_COMPRESSED_BYTES — checked here too so
 // an oversized file gets instant feedback instead of a round-trip 413.
 const MAX_ZIP_BYTES = 4 * 1024 * 1024;
+
+// Must match apps/hosted's own scan route (COVERAGE_REPORT_CONVENTIONAL_PATH)
+// — a filename-only upload has no directory info, so only these exact
+// conventional basenames can be mapped back to a real report path.
+const RECOGNIZED_COVERAGE_REPORT_NAMES = ["coverage-summary.json", "coverage-final.json", "coverage.json", "jacoco.xml"];
 
 // Same conservative defaults the CLI's --yes flag uses — biased toward
 // flagging more, not less, when a question is left unanswered.
@@ -27,10 +33,12 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | undefined>();
   const [fileError, setFileError] = useState<string | undefined>();
+  const [coverageReport, setCoverageReport] = useState<File | undefined>();
+  const [coverageReportError, setCoverageReportError] = useState<string | undefined>();
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
   const [intakeTouched, setIntakeTouched] = useState(false);
 
-  const canSubmit = !loading && !fileError && (url.trim().length > 0 || file !== undefined);
+  const canSubmit = !loading && !fileError && !coverageReportError && (url.trim().length > 0 || file !== undefined);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
@@ -53,12 +61,29 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     setFileError(undefined);
   }
 
+  function handleCoverageReportChange(e: ChangeEvent<HTMLInputElement>) {
+    const picked = e.target.files?.[0];
+    if (!picked) {
+      setCoverageReport(undefined);
+      setCoverageReportError(undefined);
+      return;
+    }
+    if (!RECOGNIZED_COVERAGE_REPORT_NAMES.includes(picked.name)) {
+      setCoverageReport(undefined);
+      setCoverageReportError(`Unrecognized filename — expected one of: ${RECOGNIZED_COVERAGE_REPORT_NAMES.join(", ")}.`);
+      return;
+    }
+    setCoverageReport(picked);
+    setCoverageReportError(undefined);
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
     onSubmit({
       url: url.trim() || undefined,
       file,
+      coverageReport,
       intake: {
         ...intake,
         description: intake.description?.trim() || undefined,
@@ -92,6 +117,23 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       </div>
 
       {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
+
+      <details className="rounded-lg border border-border">
+        <summary className="cursor-pointer list-none px-3 py-2 text-sm text-ink-dim">
+          Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your zip</span>
+        </summary>
+        <div className="flex flex-col gap-1.5 border-t border-border px-3 py-3 text-sm">
+          <span className="text-ink-dim">coverage-summary.json, coverage-final.json, coverage.json, or jacoco.xml</span>
+          <input
+            type="file"
+            accept=".json,.xml"
+            onChange={handleCoverageReportChange}
+            className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
+          />
+          {coverageReportError && <p className="text-xs text-tier-red">{coverageReportError}</p>}
+        </div>
+      </details>
+
       {!url && !file && (
         <p className="text-xs text-ink-faint">
           A URL gets you live checks (headers, broken links, forms); a zip gets you repo checks (dependency CVEs, missing error handling). Give us either

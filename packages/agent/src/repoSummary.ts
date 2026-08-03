@@ -25,7 +25,11 @@ export const NO_REPO_CONTEXT_SUMMARY =
 export async function buildRepoSummary(reader: RepoReader): Promise<string> {
   const pkg = await readPackageJson(reader);
 
-  let files = await reader.glob(ROUTE_GLOBS);
+  // Sorted for determinism — glob's underlying directory-traversal order
+  // isn't guaranteed stable across runs/platforms, and this listing feeds
+  // directly into the planner's prompt (and, before, a byte-exact test
+  // snapshot), so a stable order matters more than traversal-native order.
+  let files = (await reader.glob(ROUTE_GLOBS)).sort();
   let label = "Route files";
 
   if (files.length === 0) {
@@ -37,7 +41,7 @@ export async function buildRepoSummary(reader: RepoReader): Promise<string> {
     // "counter button" and "docs links" flows instead of what was actually
     // on the page.
     const isPython = (await reader.glob(["requirements*.txt"])).length > 0;
-    files = await reader.glob(isPython ? PYTHON_SOURCE_GLOBS : GENERIC_NODE_SOURCE_GLOBS);
+    files = (await reader.glob(isPython ? PYTHON_SOURCE_GLOBS : GENERIC_NODE_SOURCE_GLOBS)).sort();
     label = "Source files";
   }
 

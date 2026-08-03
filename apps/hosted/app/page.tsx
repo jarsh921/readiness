@@ -29,6 +29,7 @@ export default function Home() {
       const body = new FormData();
       if (params.url) body.append("url", params.url);
       if (params.file) body.append("file", params.file);
+      if (params.coverageReport) body.append("coverageReport", params.coverageReport);
       body.append("intake", JSON.stringify(params.intake));
 
       const response = await fetch("/api/scan", { method: "POST", body });

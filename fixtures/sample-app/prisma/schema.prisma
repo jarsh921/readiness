@@ -1,0 +1,22 @@
+// Seeded issue: no connection-pooling configuration on this datasource url
+// (nothing bounding how many connections a serverless invocation opens) —
+// should trip reliability.n-plus-one-query's connection-pooling sub-finding.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id    String @id @default(cuid())
+  posts Post[]
+}
+
+model Post {
+  id       String @id @default(cuid())
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id])
+}

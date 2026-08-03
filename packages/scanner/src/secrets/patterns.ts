@@ -19,6 +19,12 @@ const KNOWN_PATTERNS: KnownPattern[] = [
   { type: "stripe_live_publishable_key", envVarName: "STRIPE_PUBLISHABLE_KEY", regex: /pk_live_[A-Za-z0-9]{10,}/g, confidence: 0.7 },
   { type: "aws_access_key_id", envVarName: "AWS_ACCESS_KEY_ID", regex: /AKIA[0-9A-Z]{16}/g, confidence: 0.95 },
   { type: "google_api_key", envVarName: "GOOGLE_API_KEY", regex: /AIza[0-9A-Za-z\-_]{35}/g, confidence: 0.9 },
+  // Order matters: the more specific prefixes must be tried before the bare
+  // "sk-" fallback excludes them via negative lookahead, so a single key
+  // value only ever matches one pattern/type, never two.
+  { type: "openai_project_api_key", envVarName: "OPENAI_API_KEY", regex: /sk-proj-[A-Za-z0-9_-]{20,}/g, confidence: 0.9 },
+  { type: "anthropic_api_key", envVarName: "ANTHROPIC_API_KEY", regex: /sk-ant-[A-Za-z0-9_-]{20,}/g, confidence: 0.95 },
+  { type: "openai_api_key", envVarName: "OPENAI_API_KEY", regex: /sk-(?!proj-|ant-)[A-Za-z0-9]{20,}/g, confidence: 0.75 },
 ];
 
 // Text containing any of these should never trip the generic high-entropy

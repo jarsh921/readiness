@@ -12,6 +12,7 @@ export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
 export * from "./repo/readRepoFromZip.js";
 export * from "./repo/localRepoReader.js";
+export * from "./repo/overlayRepoHandle.js";
 
 export interface RunScanOptions {
   repoPath?: string;
@@ -80,7 +81,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
       continue;
     }
 
-    const results = await check.run({ ctx, repo, live });
+    const results = await check.run({ ctx, repo, live, priorFindings: findings });
     findings.push(...results);
   }
 

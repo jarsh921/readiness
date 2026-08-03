@@ -18,6 +18,12 @@ const MAX_ENTRY_UNCOMPRESSED_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_ENTRIES = 5000;
 
+// Conventional coverage-report filenames — allowed past HARD_EXCLUDE_PATTERNS even
+// though they normally sit under excluded coverage/**|target/** paths, so a zip that
+// already contains one (e.g. the user ran tests with coverage before zipping) is
+// automatically usable without a separate manual re-upload of the same file.
+const COVERAGE_REPORT_BASENAMES = new Set(["coverage-summary.json", "coverage-final.json", "coverage.json", "jacoco.xml"]);
+
 export interface ReadRepoFromZipResult {
   repo: RepoHandle;
   warnings: string[];
@@ -47,11 +53,13 @@ export async function readRepoFromZip(zipBuffer: Buffer | Uint8Array, sourceName
       filter(file) {
         if (file.name.endsWith("/")) return false; // directory marker, no content
 
-        if (normalizeEntryPath(file.name) === undefined) {
+        const normalized = normalizeEntryPath(file.name);
+        if (normalized === undefined) {
           skipCounts.unsafePath++;
           return false;
         }
-        if (isMatch(normalizeEntryPath(file.name)!, HARD_EXCLUDE_PATTERNS)) {
+        const isAllowlistedReport = COVERAGE_REPORT_BASENAMES.has(posix.basename(normalized));
+        if (!isAllowlistedReport && isMatch(normalized, HARD_EXCLUDE_PATTERNS)) {
           skipCounts.excluded++;
           return false;
         }

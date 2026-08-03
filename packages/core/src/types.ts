@@ -1,5 +1,5 @@
 export type Severity = 1 | 2 | 3 | 4 | 5;
-export type Domain = "security" | "reliability" | "observability" | "functional";
+export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
 export type Ecosystem = "npm" | "pip" | "maven";
@@ -94,6 +94,15 @@ export interface CrawlResult {
     hasNoValidate: boolean;
     fields: Array<{ type: string; hasRequired: boolean; hasPattern: boolean }>;
   }>;
+  /** Aggregated per rule per page (never one entry per DOM node) — computed inline during the same page visits as pages/forms, via axe-core. */
+  accessibilityViolations: Array<{
+    pageUrl: string;
+    ruleId: string;
+    impact: "critical" | "serious" | "moderate" | "minor";
+    help: string;
+    helpUrl: string;
+    nodeCount: number;
+  }>;
 }
 
 export interface RepoHandle {
@@ -127,6 +136,8 @@ export interface CheckInput {
   ctx: ScanContext;
   repo?: RepoHandle;
   live?: LiveHandle;
+  /** Findings already produced earlier in this same scan run — only populated for checks that need cross-check correlation. Order-dependent on CHECK_REGISTRY position. */
+  priorFindings?: Finding[];
 }
 
 export interface Check {

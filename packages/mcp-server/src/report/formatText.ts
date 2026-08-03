@@ -12,6 +12,7 @@ const DOMAIN_LABEL: Record<ScoredFinding["domain"], string> = {
   reliability: "Reliability",
   observability: "Observability",
   functional: "Functional",
+  accessibility: "Accessibility",
 };
 
 /**

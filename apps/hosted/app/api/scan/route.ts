@@ -6,6 +6,7 @@ import {
   serverlessLaunchOptions,
   readRepoFromZip,
   ZipRejectedError,
+  withOverlayFiles,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import type { IntakeAnswers, RepoHandle } from "@readiness/core";
@@ -27,6 +28,19 @@ export const maxDuration = 60;
 // real enforcement is inside readRepoFromZip itself (this header can be
 // absent or wrong), but rejecting early here avoids wasted work.
 const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
+
+// Fallback only — if the uploaded zip already contains one of these at its
+// conventional path, readRepoFromZip's own allowlist picks it up automatically
+// with no manual upload needed at all. This field is just for the cases that
+// can't cover: no zip at all, or a zip that deliberately excludes coverage/.
+// A filename-only upload has no directory info, so this can only recover the
+// conventional single-module path for each format.
+const COVERAGE_REPORT_CONVENTIONAL_PATH: Record<string, string> = {
+  "coverage-summary.json": "coverage/coverage-summary.json",
+  "coverage-final.json": "coverage/coverage-final.json",
+  "coverage.json": "coverage.json",
+  "jacoco.xml": "target/site/jacoco/jacoco.xml",
+};
 
 const USAGE_VALUES: IntakeAnswers["usage"][] = ["public", "private", "unknown"];
 const SCALE_VALUES: IntakeAnswers["monthOneScale"][] = ["<100", "hundreds", "thousands+", "unknown"];
@@ -95,6 +109,24 @@ export async function POST(request: Request) {
       }
       throw err;
     }
+  }
+
+  const coverageReportEntry = formData.get("coverageReport");
+  const coverageReportFile = coverageReportEntry instanceof File && coverageReportEntry.size > 0 ? coverageReportEntry : undefined;
+  if (coverageReportFile) {
+    const conventionalPath = COVERAGE_REPORT_CONVENTIONAL_PATH[coverageReportFile.name];
+    if (!conventionalPath) {
+      return NextResponse.json(
+        {
+          error: `Unrecognized coverage report filename "${coverageReportFile.name}" — expected one of: ${Object.keys(COVERAGE_REPORT_CONVENTIONAL_PATH).join(", ")}.`,
+        },
+        { status: 400 },
+      );
+    }
+    if (!repo) {
+      return NextResponse.json({ error: "A coverage report requires a project zip to cross-reference it against." }, { status: 400 });
+    }
+    repo = withOverlayFiles(repo, { [conventionalPath]: await coverageReportFile.text() });
   }
 
   if (url) {

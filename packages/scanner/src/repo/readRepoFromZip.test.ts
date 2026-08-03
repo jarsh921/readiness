@@ -47,6 +47,22 @@ describe("readRepoFromZip", () => {
     expect(warnings.some((w) => w.includes("excluded paths"))).toBe(true);
   });
 
+  it("allowlists conventional coverage-report basenames past the coverage/target hard-excludes", async () => {
+    const zip = buildZip({
+      "package.json": "{}",
+      "coverage/coverage-summary.json": '{"total":{"lines":{"pct":90}}}',
+      "coverage/lcov-report/index.html": "<html></html>",
+      "target/site/jacoco/jacoco.xml": "<report></report>",
+      "target/classes/Foo.class": "binary-ish",
+    });
+    const { repo } = await readRepoFromZip(zip);
+    expect(await repo.readFile("coverage/coverage-summary.json")).toBe('{"total":{"lines":{"pct":90}}}');
+    expect(await repo.readFile("target/site/jacoco/jacoco.xml")).toBe("<report></report>");
+    // only the exact allowlisted basenames survive — the rest of coverage/** and target/** stays excluded
+    expect(await repo.readFile("coverage/lcov-report/index.html")).toBeUndefined();
+    expect(await repo.readFile("target/classes/Foo.class")).toBeUndefined();
+  });
+
   it("drops zip-slip attempts (parent traversal and absolute paths) and never surfaces them as readable", async () => {
     const zip = buildZip({
       "package.json": "{}",

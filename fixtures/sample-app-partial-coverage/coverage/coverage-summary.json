@@ -1,0 +1,6 @@
+{
+  "total": { "lines": { "pct": 55 } },
+  "lib/externalApi.ts": { "lines": { "pct": 0 } },
+  "lib/webhooks/stripeWebhook.ts": { "lines": { "pct": 0 } },
+  "lib/utils/formatDate.ts": { "lines": { "pct": 100 } }
+}

@@ -1,0 +1,21 @@
+{
+  "meta": { "format": 3, "version": "7.4.0" },
+  "files": {
+    "app.py": {
+      "summary": {
+        "covered_lines": 4,
+        "num_statements": 8,
+        "percent_covered": 50.0,
+        "missing_lines": 4,
+        "excluded_lines": 0
+      }
+    }
+  },
+  "totals": {
+    "covered_lines": 4,
+    "num_statements": 8,
+    "percent_covered": 50.0,
+    "missing_lines": 4,
+    "excluded_lines": 0
+  }
+}

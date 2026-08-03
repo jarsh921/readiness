@@ -1,8 +1,33 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
 import type { CrawlResult } from "@readiness/core";
 import { localLaunchOptions, type ChromiumLaunch } from "./launchChromium.js";
 
 const DEFAULT_MAX_PAGES = 25;
+// Per-page axe-core run budget — bounds one slow/pathological page so it
+// can't blow past apps/hosted's Vercel maxDuration across a full crawl.
+const AXE_TIMEOUT_MS = 10_000;
+
+// Resolved once at module load via node_modules resolution (not a hardcoded
+// relative path), so this works regardless of monorepo hoisting depth.
+const require = createRequire(import.meta.url);
+const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf-8");
+
+interface AxeViolation {
+  id: string;
+  impact: "critical" | "serious" | "moderate" | "minor" | null;
+  help: string;
+  helpUrl: string;
+  nodes: unknown[];
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms)),
+  ]);
+}
 
 /**
  * Same-origin crawl, run ONCE per scan and shared across every check that
@@ -30,6 +55,7 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
     const visited = new Set<string>();
     const linkSources = new Map<string, Set<string>>();
     const forms: CrawlResult["forms"] = [];
+    const accessibilityViolations: CrawlResult["accessibilityViolations"] = [];
 
     const queue: string[] = [normalize(baseUrl)];
 
@@ -94,6 +120,33 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
             fields: form.fields,
           });
         });
+
+        try {
+          await page.addScriptTag({ content: axeSource });
+          const results = await withTimeout(
+            page.evaluate(() =>
+              (window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: AxeViolation[] }> } }).axe.run(
+                document,
+                { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } },
+              ),
+            ),
+            AXE_TIMEOUT_MS,
+          );
+          for (const violation of results.violations) {
+            accessibilityViolations.push({
+              pageUrl: url,
+              ruleId: violation.id,
+              impact: violation.impact ?? "minor",
+              help: violation.help,
+              helpUrl: violation.helpUrl,
+              nodeCount: violation.nodes.length,
+            });
+          }
+        } catch {
+          // axe injection/execution failure (or timeout) on this page — skip
+          // silently, matching the existing $$eval .catch(() => []) resilience
+          // pattern already used for links/forms in this same loop.
+        }
       }
     }
 
@@ -109,7 +162,7 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
       }
     }
 
-    return { pages, brokenLinks, forms };
+    return { pages, brokenLinks, forms, accessibilityViolations };
   } finally {
     await browser.close();
   }

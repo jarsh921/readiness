@@ -1,0 +1,113 @@
+import type { Check, CheckInput, CrawlResult, Finding, Severity } from "@readiness/core";
+
+const MAX_FINDINGS = 15;
+
+const IMPACT_TO_SEVERITY: Record<CrawlResult["accessibilityViolations"][number]["impact"], Severity> = {
+  critical: 5,
+  serious: 4,
+  moderate: 3,
+  minor: 2,
+};
+
+interface GroupedViolation {
+  ruleId: string;
+  impact: CrawlResult["accessibilityViolations"][number]["impact"];
+  help: string;
+  helpUrl: string;
+  firstPageUrl: string;
+  pageCount: number;
+  totalNodeCount: number;
+}
+
+export const axeViolationsCheck: Check = {
+  id: "accessibility.axe-violations",
+  domain: "accessibility",
+  title: "Accessibility violations (axe-core)",
+  description:
+    "Runs axe-core (the standard open-source accessibility rule engine, WCAG2A/AA rules only) against every crawled page. Never auto-fixable — axe identifies exactly which element/rule, but a human still has to write the actual fix.",
+  requires: ["live"],
+  async run(input: CheckInput): Promise<Finding[]> {
+    if (!input.live) return [];
+
+    const violations = input.live.crawlResult.accessibilityViolations;
+    if (violations.length === 0) return [];
+
+    const grouped = groupByRule(violations);
+    grouped.sort((a, b) => {
+      const bySeverity = IMPACT_TO_SEVERITY[b.impact] - IMPACT_TO_SEVERITY[a.impact];
+      if (bySeverity !== 0) return bySeverity;
+      return b.totalNodeCount - a.totalNodeCount;
+    });
+
+    const findings: Finding[] = grouped.slice(0, MAX_FINDINGS).map(toFinding);
+
+    if (grouped.length > MAX_FINDINGS) {
+      findings.push(rollupFinding(grouped.length - MAX_FINDINGS));
+    }
+
+    return findings;
+  },
+};
+
+function groupByRule(violations: CrawlResult["accessibilityViolations"]): GroupedViolation[] {
+  const byRule = new Map<string, GroupedViolation>();
+
+  for (const v of violations) {
+    const existing = byRule.get(v.ruleId);
+    if (existing) {
+      existing.pageCount += 1;
+      existing.totalNodeCount += v.nodeCount;
+      continue;
+    }
+    byRule.set(v.ruleId, {
+      ruleId: v.ruleId,
+      impact: v.impact,
+      help: v.help,
+      helpUrl: v.helpUrl,
+      firstPageUrl: v.pageUrl,
+      pageCount: 1,
+      totalNodeCount: v.nodeCount,
+    });
+  }
+
+  return [...byRule.values()];
+}
+
+function toFinding(g: GroupedViolation): Finding {
+  const pageNote = g.pageCount > 1 ? ` across ${g.pageCount} pages` : "";
+  return {
+    id: `accessibility.axe-violations:${g.ruleId}`,
+    checkId: "accessibility.axe-violations",
+    domain: "accessibility",
+    title: g.help,
+    detail: `axe-core rule "${g.ruleId}" (${g.impact} impact): ${g.totalNodeCount} element(s)${pageNote}. See ${g.helpUrl} for what this rule checks and how to fix it.`,
+    severity: IMPACT_TO_SEVERITY[g.impact],
+    confidence: 0.85,
+    applicability: 1,
+    remediationTier: "yellow",
+    remediation: {
+      summary: `Fix "${g.help}" — see axe-core's own guidance for this rule.`,
+      fixAvailable: false,
+      guidance: g.helpUrl,
+    },
+    locator: { url: g.firstPageUrl },
+  };
+}
+
+function rollupFinding(count: number): Finding {
+  return {
+    id: "accessibility.axe-violations:rollup",
+    checkId: "accessibility.axe-violations",
+    domain: "accessibility",
+    title: `${count} more accessibility rule(s) with violations`,
+    detail: `Beyond the ${MAX_FINDINGS} individual findings above, ${count} more axe-core rule(s) had at least one violation. Not itemized individually to avoid an undifferentiated list — a full re-scan or a direct axe-core/Lighthouse run will show the complete set.`,
+    severity: 2,
+    confidence: 0.85,
+    applicability: 1,
+    remediationTier: "yellow",
+    remediation: {
+      summary: "Review the remaining accessibility rule violations.",
+      fixAvailable: false,
+    },
+  };
+}

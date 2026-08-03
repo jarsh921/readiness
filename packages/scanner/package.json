@@ -12,6 +12,7 @@
     "@clack/prompts": "^0.9.1",
     "@readiness/core": "^0.1.0",
     "@sparticuz/chromium": "^149.0.0",
+    "axe-core": "^4.10.0",
     "diff": "^7.0.0",
     "fast-xml-parser": "^4.5.0",
     "fflate": "^0.8.3",

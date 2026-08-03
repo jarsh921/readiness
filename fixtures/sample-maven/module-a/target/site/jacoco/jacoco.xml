@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
+<report name="module-a">
+  <package name="com/example/modulea">
+    <sourcefile name="SomeController.java">
+      <line nr="9" mi="0" ci="0" mb="0" cb="0"/>
+      <line nr="10" mi="0" ci="0" mb="0" cb="0"/>
+      <line nr="11" mi="1" ci="0" mb="0" cb="0"/>
+      <counter type="INSTRUCTION" missed="6" covered="0"/>
+      <counter type="LINE" missed="3" covered="0"/>
+      <counter type="COMPLEXITY" missed="1" covered="0"/>
+      <counter type="METHOD" missed="1" covered="0"/>
+      <counter type="CLASS" missed="1" covered="0"/>
+    </sourcefile>
+    <counter type="INSTRUCTION" missed="6" covered="0"/>
+    <counter type="LINE" missed="3" covered="0"/>
+    <counter type="COMPLEXITY" missed="1" covered="0"/>
+    <counter type="METHOD" missed="1" covered="0"/>
+    <counter type="CLASS" missed="1" covered="0"/>
+  </package>
+  <counter type="INSTRUCTION" missed="6" covered="0"/>
+  <counter type="LINE" missed="3" covered="0"/>
+  <counter type="COMPLEXITY" missed="1" covered="0"/>
+  <counter type="METHOD" missed="1" covered="0"/>
+  <counter type="CLASS" missed="1" covered="0"/>
+</report>
