@@ -2,7 +2,7 @@
 
 A production-readiness diagnostic for apps built fast (often with AI help). Point it at a repo and/or a live URL — it scans for the security, reliability, and observability gaps that don't show up until something breaks in production, and gives you a prioritized punch list instead of a wall of noise.
 
-Available as a CLI and a local web dashboard. Both wrap the same scan engine, so results are identical either way.
+Available as a CLI, a local web dashboard, and an MCP server. All three wrap the same scan engine, so results are identical either way.
 
 ## Why
 
@@ -33,6 +33,14 @@ npm run dev -w apps/web
 ```
 
 Open `http://localhost:3000`. Local only — no auth, no hosting, same trust model as the CLI (it scans repos you point it at, on your machine).
+
+**MCP server** (for Claude Desktop, Cursor, or any MCP-compatible AI tool — see [`packages/mcp-server/README.md`](packages/mcp-server/README.md) for the config snippet):
+
+```bash
+npm run build -w packages/mcp-server
+```
+
+Exposes `scan_readiness` (read-only), `apply_fixes` (writes files when `dryRun: false`), and `agent_test_flows` (real browser actions + API spend, gated behind `ANTHROPIC_API_KEY`) as three separate tools, so a host shows each one's risk profile distinctly rather than burying it behind a flag.
 
 ## What it checks
 
@@ -85,6 +93,7 @@ packages/core/      # shared types (Finding, Check, ScanResult, ...)
 packages/scanner/    # the actual scan engine — checks, repo/manifest parsers, fixes
 packages/scoring/    # ranking + readiness score
 packages/agent/      # --agent-test: LLM flow planning + browser automation
+packages/mcp-server/ # MCP server exposing the scan engine as tools
 packages/cli/        # CLI entrypoint
 fixtures/           # seeded test fixtures (sample-app, sample-python, sample-maven)
 ```
