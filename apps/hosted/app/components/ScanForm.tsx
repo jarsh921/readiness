@@ -1,12 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type ChangeEvent, type FormEvent } from "react";
 import type { IntakeAnswers } from "@readiness/core";
 
 export interface ScanParams {
-  url: string;
+  url?: string;
+  file?: File;
   intake: IntakeAnswers;
 }
+
+// Matches readRepoFromZip's own MAX_COMPRESSED_BYTES — checked here too so
+// an oversized file gets instant feedback instead of a round-trip 413.
+const MAX_ZIP_BYTES = 4 * 1024 * 1024;
 
 // Same conservative defaults the CLI's --yes flag uses — biased toward
 // flagging more, not less, when a question is left unanswered.
@@ -20,16 +25,40 @@ const CONSERVATIVE_DEFAULTS: Omit<IntakeAnswers, "source"> = {
 
 export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (params: ScanParams) => void }) {
   const [url, setUrl] = useState("");
+  const [file, setFile] = useState<File | undefined>();
+  const [fileError, setFileError] = useState<string | undefined>();
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
   const [intakeTouched, setIntakeTouched] = useState(false);
 
-  const canSubmit = !loading && url.trim().length > 0;
+  const canSubmit = !loading && !fileError && (url.trim().length > 0 || file !== undefined);
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const picked = e.target.files?.[0];
+    if (!picked) {
+      setFile(undefined);
+      setFileError(undefined);
+      return;
+    }
+    if (!picked.name.toLowerCase().endsWith(".zip")) {
+      setFile(undefined);
+      setFileError("Please pick a .zip file.");
+      return;
+    }
+    if (picked.size > MAX_ZIP_BYTES) {
+      setFile(undefined);
+      setFileError(`That zip is ${(picked.size / 1024 / 1024).toFixed(1)}MB — must be under ${MAX_ZIP_BYTES / 1024 / 1024}MB.`);
+      return;
+    }
+    setFile(picked);
+    setFileError(undefined);
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
     onSubmit({
-      url: url.trim(),
+      url: url.trim() || undefined,
+      file,
       intake: {
         ...intake,
         description: intake.description?.trim() || undefined,
@@ -40,16 +69,35 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5">
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-ink-dim">Deployed URL</span>
-        <input
-          type="text"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://my-app.vercel.app"
-          className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
-        />
-      </label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-ink-dim">Deployed URL</span>
+          <input
+            type="text"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://my-app.vercel.app"
+            className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-ink-dim">Or upload your project (.zip, under 4MB)</span>
+          <input
+            type="file"
+            accept=".zip"
+            onChange={handleFileChange}
+            className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
+          />
+        </label>
+      </div>
+
+      {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
+      {!url && !file && (
+        <p className="text-xs text-ink-faint">
+          A URL gets you live checks (headers, broken links, forms); a zip gets you repo checks (dependency CVEs, missing error handling). Give us either
+          or both.
+        </p>
+      )}
 
       <details className="rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
         <summary className="cursor-pointer list-none px-3 py-2 text-sm text-ink-dim">

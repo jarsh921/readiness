@@ -71,6 +71,8 @@ export interface ScanContext {
   target: {
     repoPath?: string;
     url?: string;
+    /** true whenever a RepoHandle was built at all — local path, zip upload, or (future) GitHub — unlike repoPath, which is only set for the local-filesystem case */
+    hasRepo: boolean;
   };
   intake: IntakeAnswers;
   passiveSignals: PassiveSignals;
@@ -110,6 +112,9 @@ export interface RepoHandle {
   /** ALL "groupId:artifactId" coordinates seen, resolved or not — for presence checks */
   mavenAllCoordinates: Set<string>;
 }
+
+/** Minimal contract every repo parser (Python/Maven/ecosystem detection) needs — local-fs, zip-backed, and (future) GitHub-backed readers all implement just this. */
+export type RepoReader = Pick<RepoHandle, "readFile" | "glob">;
 
 export interface LiveHandle {
   baseUrl: string;

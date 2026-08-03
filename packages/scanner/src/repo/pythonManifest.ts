@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { join, dirname } from "node:path";
-import { globby } from "globby";
+import { join, dirname } from "node:path/posix";
+import type { RepoReader } from "@readiness/core";
 
 const PIN_PATTERN = /^([A-Za-z0-9][A-Za-z0-9_.\-]*)\s*==\s*([A-Za-z0-9_.\-]+)/;
 const INCLUDE_PATTERN = /^(?:-r|--requirement|-c|--constraint)\s+(.+)$/;
@@ -11,24 +10,25 @@ const INCLUDE_PATTERN = /^(?:-r|--requirement|-c|--constraint)\s+(.+)$/;
  * range can't be sensibly queried against OSV without picking a version.
  * Strips [extras] and `; env markers` before matching. Follows one level
  * of -r/-c includes (relative to the including file's own directory).
+ *
+ * Include-path math uses node:path/posix (not node:path) since relPaths
+ * here are always forward-slash — from globby's own convention for the
+ * local reader, and from an in-memory zip reader's Map keys — never real
+ * OS paths, so os-dependent join() would break on Windows.
  */
-export async function parsePythonRequirements(rootDir: string): Promise<Map<string, string>> {
+export async function parsePythonRequirements(reader: RepoReader): Promise<Map<string, string>> {
   const versions = new Map<string, string>();
-  const files = await globby(["requirements*.txt"], {
-    cwd: rootDir,
-    gitignore: true,
-    ignore: ["**/node_modules/**", "**/.git/**", "**/venv/**", "**/.venv/**", "**/env/**", "**/__pycache__/**"],
-  });
+  const files = await reader.glob(["requirements*.txt"]);
 
   for (const relPath of files) {
-    await parseFile(rootDir, relPath, versions, 0);
+    await parseFile(reader, relPath, versions, 0);
   }
 
   return versions;
 }
 
-async function parseFile(rootDir: string, relPath: string, versions: Map<string, string>, depth: number): Promise<void> {
-  const content = await readFile(join(rootDir, relPath), "utf-8").catch(() => undefined);
+async function parseFile(reader: RepoReader, relPath: string, versions: Map<string, string>, depth: number): Promise<void> {
+  const content = await reader.readFile(relPath);
   if (!content) return;
 
   const fileDir = dirname(relPath);
@@ -41,7 +41,7 @@ async function parseFile(rootDir: string, relPath: string, versions: Map<string,
     if (includeMatch) {
       if (depth === 0) {
         const includedRel = join(fileDir, includeMatch[1].trim());
-        await parseFile(rootDir, includedRel, versions, depth + 1);
+        await parseFile(reader, includedRel, versions, depth + 1);
       }
       continue;
     }

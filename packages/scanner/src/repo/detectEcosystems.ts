@@ -1,6 +1,4 @@
-import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import type { Ecosystem } from "@readiness/core";
+import type { Ecosystem, RepoReader } from "@readiness/core";
 
 /**
  * Cheap, bounded existence checks — NOT the deeper glob used for actual
@@ -8,46 +6,24 @@ import type { Ecosystem } from "@readiness/core";
  * pyproject.toml): detecting the ecosystem without being able to parse its
  * deps would make the CVE check silently read as "scanned, clean" when it
  * actually resolved zero dependencies.
+ *
+ * Root-only for npm/pip, root-or-one-level-down for maven — reproduces the
+ * previous readdir/stat-based bounded detection via pattern shape instead
+ * of manual directory walking, so it works identically over a real
+ * directory, a zip's in-memory file map, or (future) a GitHub tree.
  */
-export async function detectEcosystems(repoRoot: string): Promise<Ecosystem[]> {
+export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
-  const rootEntries = await safeReaddir(repoRoot);
-  const rootEntrySet = new Set(rootEntries);
+  const [npmMatch, pipMatch, mavenMatch] = await Promise.all([
+    reader.glob(["package.json"]),
+    reader.glob(["requirements*.txt"]),
+    reader.glob(["pom.xml", "*/pom.xml"]),
+  ]);
 
-  if (rootEntrySet.has("package.json")) ecosystems.push("npm");
-  if (rootEntries.some((e) => /^requirements.*\.txt$/i.test(e))) ecosystems.push("pip");
-
-  if (rootEntrySet.has("pom.xml")) {
-    ecosystems.push("maven");
-  } else {
-    // Root + one level down only — bounded, no recursion.
-    for (const entry of rootEntries) {
-      const entryPath = join(repoRoot, entry);
-      if (!(await isDirectory(entryPath))) continue;
-      const childEntries = await safeReaddir(entryPath);
-      if (childEntries.includes("pom.xml")) {
-        ecosystems.push("maven");
-        break;
-      }
-    }
-  }
+  if (npmMatch.length > 0) ecosystems.push("npm");
+  if (pipMatch.length > 0) ecosystems.push("pip");
+  if (mavenMatch.length > 0) ecosystems.push("maven");
 
   return ecosystems;
-}
-
-async function safeReaddir(dirPath: string): Promise<string[]> {
-  try {
-    return await readdir(dirPath);
-  } catch {
-    return [];
-  }
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
 }

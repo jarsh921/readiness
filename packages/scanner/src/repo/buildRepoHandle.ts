@@ -1,0 +1,59 @@
+import type { RepoHandle, RepoReader } from "@readiness/core";
+import { parseLockfileResolvedVersions } from "./lockfile.js";
+import { parsePythonRequirements } from "./pythonManifest.js";
+import { parseMavenDependencies } from "./mavenManifest.js";
+
+/** The one place that assembles a full RepoHandle from any RepoReader — local fs, zip upload, or (future) GitHub. */
+export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: string): Promise<RepoHandle> {
+  const packageJsonRaw = await reader.readFile("package.json");
+  const packageJson = packageJsonRaw ? safeJsonParse(packageJsonRaw) : {};
+
+  const lockfileRaw = await reader.readFile("package-lock.json");
+  const resolvedDependencyVersions = lockfileRaw
+    ? parseLockfileResolvedVersions(lockfileRaw)
+    : fallbackVersionsFromPackageJson(packageJson);
+
+  const pythonRequirements = await parsePythonRequirements(reader);
+  const {
+    dependencies: mavenDependencies,
+    coverage: mavenResolutionCoverage,
+    allCoordinates: mavenAllCoordinates,
+  } = await parseMavenDependencies(reader);
+
+  return {
+    ...reader,
+    rootDir,
+    packageJson,
+    resolvedDependencyVersions,
+    pythonRequirements,
+    mavenDependencies,
+    mavenResolutionCoverage,
+    mavenAllCoordinates,
+  };
+}
+
+function fallbackVersionsFromPackageJson(packageJson: Record<string, unknown>): Map<string, string> {
+  // No lockfile: fall back to package.json ranges. Findings derived from
+  // these should be marked lower-confidence by the calling check, since a
+  // range like "^4.17.15" is not the actually-installed version.
+  const versions = new Map<string, string>();
+  for (const field of ["dependencies", "devDependencies"]) {
+    const deps = packageJson[field];
+    if (deps && typeof deps === "object") {
+      for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
+        if (typeof range === "string") {
+          versions.set(name, range.replace(/^[\^~>=<]+/, ""));
+        }
+      }
+    }
+  }
+  return versions;
+}
+
+function safeJsonParse(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}

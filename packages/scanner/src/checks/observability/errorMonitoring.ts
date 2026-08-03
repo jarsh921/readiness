@@ -9,7 +9,7 @@ export const errorMonitoringCheck: Check = {
   async run(input: CheckInput): Promise<Finding[]> {
     if (input.ctx.passiveSignals.hasSentryDep) return [];
 
-    const confidence = input.ctx.target.repoPath ? 0.85 : 0.5;
+    const confidence = input.ctx.target.hasRepo ? 0.85 : 0.5;
     // The scaffold fix only knows how to write Next.js/npm Sentry config —
     // don't claim it's available (or green-tier) for other ecosystems.
     const npmDetected = input.ctx.passiveSignals.detectedEcosystems.includes("npm");

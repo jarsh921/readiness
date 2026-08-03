@@ -1,6 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { globby } from "globby";
+import type { RepoReader } from "@readiness/core";
 import { XMLParser } from "fast-xml-parser";
 
 interface RawDependency {
@@ -30,7 +28,7 @@ const PROPERTY_REF = /\$\{([^}]+)\}/;
 const MAX_SUBSTITUTION_PASSES = 5;
 
 /**
- * Parses all pom.xml files under rootDir (root + modules), resolving
+ * Parses all pom.xml files under the repo (root + modules), resolving
  * ${property} version references LOCAL-FILE-FIRST, falling back to a
  * cross-file merged map only when not declared in the dependency's own
  * POM. A flat global merge is unsafe: a module overriding a property for
@@ -42,12 +40,8 @@ const MAX_SUBSTITUTION_PASSES = 5;
  * build tool (no Maven/JDK shell-out, by design). Callers should surface
  * `coverage` rather than treat missing entries as "clean."
  */
-export async function parseMavenDependencies(rootDir: string): Promise<MavenParseResult> {
-  const pomFiles = await globby(["**/pom.xml"], {
-    cwd: rootDir,
-    gitignore: true,
-    ignore: ["**/node_modules/**", "**/.git/**", "**/target/**"],
-  });
+export async function parseMavenDependencies(reader: RepoReader): Promise<MavenParseResult> {
+  const pomFiles = await reader.glob(["**/pom.xml"]);
 
   // Root-first, deterministic — glob result order isn't a reliable proxy for this.
   pomFiles.sort((a, b) => pathDepth(a) - pathDepth(b));
@@ -56,7 +50,7 @@ export async function parseMavenDependencies(rootDir: string): Promise<MavenPars
   const parsedPoms: Array<{ properties: Record<string, string>; dependencies: RawDependency[] }> = [];
 
   for (const relPath of pomFiles) {
-    const content = await readFile(join(rootDir, relPath), "utf-8").catch(() => undefined);
+    const content = await reader.readFile(relPath);
     if (!content) continue;
 
     let parsed: unknown;

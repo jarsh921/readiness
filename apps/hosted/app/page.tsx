@@ -23,11 +23,12 @@ export default function Home() {
     setError(undefined);
 
     try {
-      const response = await fetch("/api/scan", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: params.url, intake: params.intake }),
-      });
+      const body = new FormData();
+      if (params.url) body.append("url", params.url);
+      if (params.file) body.append("file", params.file);
+      body.append("intake", JSON.stringify(params.intake));
+
+      const response = await fetch("/api/scan", { method: "POST", body });
 
       const data = await response.json();
       if (!response.ok) {
@@ -37,7 +38,8 @@ export default function Home() {
       }
       const scanResponse = data as ScanResponse;
       setResult(scanResponse);
-      setHistory(saveHistoryEntry(params.url, scanResponse));
+      const target = [params.url, params.file?.name].filter(Boolean).join(" + ") || "scan";
+      setHistory(saveHistoryEntry(target, scanResponse));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Scan failed.");
       setResult(undefined);
@@ -70,7 +72,7 @@ export default function Home() {
     <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-12">
       <header className="flex flex-col gap-1">
         <h1 className="font-mono text-lg font-semibold text-ink">readiness</h1>
-        <p className="text-sm text-ink-dim">Point it at your deployed app&apos;s URL. Get a prioritized punch list, not a wall of noise.</p>
+        <p className="text-sm text-ink-dim">Point it at a deployed URL and/or upload your project. Get a prioritized punch list, not a wall of noise.</p>
       </header>
 
       <ScanForm loading={loading} onSubmit={handleScan} />
@@ -92,6 +94,12 @@ export default function Home() {
               </p>
             )}
           </div>
+
+          {result.repoWarnings && result.repoWarnings.length > 0 && (
+            <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-4 py-3 text-xs text-tier-yellow">
+              {result.repoWarnings.join(" ")}
+            </p>
+          )}
 
           <PunchList findings={result.findings} />
 

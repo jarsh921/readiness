@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
-import { runScan, checkUrlIsSafeToCrawl, localLaunchOptions, serverlessLaunchOptions } from "@readiness/scanner";
+import {
+  runScan,
+  checkUrlIsSafeToCrawl,
+  localLaunchOptions,
+  serverlessLaunchOptions,
+  readRepoFromZip,
+  ZipRejectedError,
+} from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
-import type { IntakeAnswers } from "@readiness/core";
+import type { IntakeAnswers, RepoHandle } from "@readiness/core";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -10,10 +17,12 @@ export const runtime = "nodejs";
 // requires at least a Pro-tier Vercel plan to actually take effect.
 export const maxDuration = 60;
 
-interface ScanRequestBody {
-  url?: string;
-  intake?: Partial<IntakeAnswers>;
-}
+// Vercel's Serverless Functions / Next.js Route Handlers have a hard,
+// non-configurable 4.5MB request body limit — reject cheaply before even
+// parsing the body when the client is honest about content-length. The
+// real enforcement is inside readRepoFromZip itself (this header can be
+// absent or wrong), but rejecting early here avoids wasted work.
+const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
 
 const USAGE_VALUES: IntakeAnswers["usage"][] = ["public", "private", "unknown"];
 const SCALE_VALUES: IntakeAnswers["monthOneScale"][] = ["<100", "hundreds", "thousands+", "unknown"];
@@ -35,33 +44,71 @@ function parseIntake(raw: Partial<IntakeAnswers> | undefined): IntakeAnswers {
 }
 
 export async function POST(request: Request) {
-  let body: ScanRequestBody;
+  const contentLength = request.headers.get("content-length");
+  if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
+    return NextResponse.json({ error: "Upload too large." }, { status: 413 });
+  }
+
+  let formData: FormData;
   try {
-    body = await request.json();
+    formData = await request.formData();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid form data." }, { status: 400 });
   }
 
-  const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
-  if (!url) {
-    return NextResponse.json({ error: "Provide a URL to scan." }, { status: 400 });
+  const urlRaw = formData.get("url");
+  const url = typeof urlRaw === "string" && urlRaw.trim() ? urlRaw.trim() : undefined;
+
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File && fileEntry.size > 0 ? fileEntry : undefined;
+
+  if (!url && !file) {
+    return NextResponse.json({ error: "Provide a URL and/or a zipped project to scan." }, { status: 400 });
   }
 
-  // This is the untrusted, public-facing entry point — unlike apps/web
-  // (trusted operator, own machine), anyone can submit any URL here, so this
-  // is the one place in the whole codebase that must reject requests aimed
-  // at internal services or cloud metadata endpoints before ever launching a
-  // browser at the target.
-  const guard = await checkUrlIsSafeToCrawl(url);
-  if (!guard.allowed) {
-    return NextResponse.json({ error: `Can't scan that URL: ${guard.reason}` }, { status: 400 });
+  const intakeRaw = formData.get("intake");
+  let intakeParsed: Partial<IntakeAnswers> | undefined;
+  if (typeof intakeRaw === "string") {
+    try {
+      intakeParsed = JSON.parse(intakeRaw);
+    } catch {
+      intakeParsed = undefined;
+    }
+  }
+  const intakeAnswers = parseIntake(intakeParsed);
+
+  let repo: RepoHandle | undefined;
+  let repoWarnings: string[] | undefined;
+  if (file) {
+    const buf = Buffer.from(await file.arrayBuffer());
+    try {
+      const result = await readRepoFromZip(buf, file.name);
+      repo = result.repo;
+      if (result.warnings.length > 0) repoWarnings = result.warnings;
+    } catch (err) {
+      if (err instanceof ZipRejectedError) {
+        return NextResponse.json({ error: err.message }, { status: 400 });
+      }
+      throw err;
+    }
   }
 
-  const intakeAnswers = parseIntake(body.intake);
+  if (url) {
+    // This is the untrusted, public-facing entry point — unlike apps/web
+    // (trusted operator, own machine), anyone can submit any URL here, so
+    // this is the one place in the whole codebase that must reject requests
+    // aimed at internal services or cloud metadata endpoints before ever
+    // launching a browser at the target.
+    const guard = await checkUrlIsSafeToCrawl(url);
+    if (!guard.allowed) {
+      return NextResponse.json({ error: `Can't scan that URL: ${guard.reason}` }, { status: 400 });
+    }
+  }
 
   try {
     const result = await runScan({
       url,
+      repo,
       // yes:true is the fallback path — intakeAnswers (always supplied by
       // ScanForm) takes precedence and skips it entirely. Both ultimately
       // avoid @clack/prompts, which can't run inside a browser request.
@@ -71,12 +118,15 @@ export async function POST(request: Request) {
       dryRun: true,
       format: "json",
       sort: "risk",
-      // Vercel sets VERCEL=1 in every deployed function automatically — this
-      // isn't a trust boundary (it never changes what the route is allowed
-      // to read/do), just which Chromium binary to point at: @sparticuz's
-      // Linux-only build in production, a normally-installed local one for
-      // `next dev` on any platform (including this Windows dev machine).
-      chromiumLaunch: process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions(),
+      // Only needed when actually crawling a URL — skip the (async, and for
+      // the serverless branch, dynamic-import-driven) launch-options lookup
+      // entirely for a zip-only scan. Vercel sets VERCEL=1 in every deployed
+      // function automatically — this isn't a trust boundary (it never
+      // changes what the route is allowed to read/do), just which Chromium
+      // binary to point at: @sparticuz's Linux-only build in production, a
+      // normally-installed local one for `next dev` on any platform
+      // (including this Windows dev machine).
+      chromiumLaunch: url ? (process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions()) : undefined,
     });
 
     const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
@@ -86,6 +136,7 @@ export async function POST(request: Request) {
       readinessScore,
       findings: ranked,
       skipped: result.skipped,
+      repoWarnings,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Scan failed.";

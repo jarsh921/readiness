@@ -11,7 +11,7 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
   const signals: PassiveSignals = { detectedEcosystems: [] };
 
   if (input.repo) {
-    signals.detectedEcosystems = await detectEcosystems(input.repo.rootDir);
+    signals.detectedEcosystems = await detectEcosystems(input.repo);
 
     const deps = allDependencyNames(input.repo.packageJson);
     if (deps.has("next")) signals.detectedFramework = "next";

@@ -4,6 +4,7 @@ export interface ScanResponse {
   readinessScore: number;
   findings: ScoredFinding[];
   skipped: SkippedCheck[];
+  repoWarnings?: string[];
 }
 
 export interface HistoryEntry {

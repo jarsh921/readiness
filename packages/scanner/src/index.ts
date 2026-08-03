@@ -1,4 +1,4 @@
-import type { Finding, IntakeAnswers, LiveHandle, ScanContext, ScanResult, SkippedCheck } from "@readiness/core";
+import type { Finding, IntakeAnswers, LiveHandle, RepoHandle, ScanContext, ScanResult, SkippedCheck } from "@readiness/core";
 import { readRepo } from "./repo/readRepo.js";
 import { makeFetchPage } from "./live/fetchPage.js";
 import { crawlSite } from "./live/crawler.js";
@@ -10,6 +10,7 @@ import { CHECK_REGISTRY } from "./checks/registry.js";
 export * from "./fix/index.js";
 export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
+export * from "./repo/readRepoFromZip.js";
 
 export interface RunScanOptions {
   repoPath?: string;
@@ -23,14 +24,16 @@ export interface RunScanOptions {
   intakeAnswers?: IntakeAnswers;
   /** Browser launch options for the URL crawl. Defaults to localLaunchOptions() — hosted callers (apps/hosted) pass serverlessLaunchOptions() instead. */
   chromiumLaunch?: ChromiumLaunch;
+  /** A pre-built RepoHandle (e.g. from readRepoFromZip) — takes precedence over repoPath. For callers with no real filesystem path (apps/hosted's zip upload, future GitHub-backed scanning). */
+  repo?: RepoHandle;
 }
 
 export async function runScan(options: RunScanOptions): Promise<ScanResult> {
-  if (!options.repoPath && !options.url) {
-    throw new Error("runScan requires at least one of repoPath or url");
+  if (!options.repoPath && !options.url && !options.repo) {
+    throw new Error("runScan requires at least one of repoPath, repo, or url");
   }
 
-  const repo = options.repoPath ? await readRepo(options.repoPath) : undefined;
+  const repo = options.repo ?? (options.repoPath ? await readRepo(options.repoPath) : undefined);
 
   let live: LiveHandle | undefined;
   if (options.url) {
@@ -47,7 +50,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
   });
 
   const ctx: ScanContext = {
-    target: { repoPath: options.repoPath, url: options.url },
+    target: { repoPath: options.repoPath, url: options.url, hasRepo: !!repo },
     intake,
     passiveSignals,
     flags: { fix: options.fix, dryRun: options.dryRun, yes: options.yes, format: options.format, sort: options.sort },
