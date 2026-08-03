@@ -5,6 +5,7 @@
     { "path": "packages/scoring" },
     { "path": "packages/scanner" },
     { "path": "packages/agent" },
+    { "path": "packages/mcp-server" },
     { "path": "packages/cli" }
   ]
 }
