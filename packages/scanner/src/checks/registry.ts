@@ -10,6 +10,7 @@ import { missingExceptionHandlerJavaCheck } from "./reliability/missingException
 import { errorMonitoringCheck } from "./observability/errorMonitoring.js";
 import { brokenLinksCheck } from "./functional/brokenLinks.js";
 import { formValidationCheck } from "./functional/formValidation.js";
+import { missingTestCoverageCheck } from "./functional/missingTestCoverage.js";
 
 export const CHECK_REGISTRY: Check[] = [
   missingHeadersCheck,
@@ -23,4 +24,5 @@ export const CHECK_REGISTRY: Check[] = [
   errorMonitoringCheck,
   brokenLinksCheck,
   formValidationCheck,
+  missingTestCoverageCheck,
 ];

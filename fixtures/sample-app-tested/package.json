@@ -1,0 +1,13 @@
+{
+  "name": "sample-app-tested",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.4",
+    "@playwright/test": "^1.48.0"
+  }
+}
