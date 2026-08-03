@@ -6,6 +6,7 @@ import { ScoreBadge } from "./components/ScoreBadge";
 import { PunchList } from "./components/PunchList";
 import { SkippedChecks } from "./components/SkippedChecks";
 import { HistoryPanel } from "./components/HistoryPanel";
+import { AgentTestPanel } from "./components/AgentTestPanel";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 
 export default function Home() {
@@ -13,6 +14,7 @@ export default function Home() {
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScanResponse | undefined>();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [lastParams, setLastParams] = useState<ScanParams | undefined>();
 
   useEffect(() => {
     setHistory(loadHistory());
@@ -21,6 +23,7 @@ export default function Home() {
   async function handleScan(params: ScanParams) {
     setLoading(true);
     setError(undefined);
+    setLastParams(params);
 
     try {
       const body = new FormData();
@@ -104,6 +107,8 @@ export default function Home() {
           <PunchList findings={result.findings} />
 
           <SkippedChecks skipped={result.skipped} />
+
+          <AgentTestPanel url={lastParams?.url} file={lastParams?.file} />
         </div>
       )}
     </main>

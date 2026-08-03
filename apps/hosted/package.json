@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "cd ../.. && npx tsc -b packages/scanner packages/scoring && cd apps/hosted && next build",
+    "build": "cd ../.. && npx tsc -b packages/scanner packages/scoring packages/agent && cd apps/hosted && next build",
     "start": "next start"
   },
   "dependencies": {
     "@readiness/core": "^0.1.0",
     "@readiness/scanner": "^0.1.0",
     "@readiness/scoring": "^0.1.0",
+    "@readiness/agent": "^0.1.0",
     "next": "^15.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

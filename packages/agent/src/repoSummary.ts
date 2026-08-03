@@ -1,0 +1,84 @@
+import { basename } from "node:path/posix";
+import type { RepoReader } from "@readiness/core";
+
+const ROUTE_GLOBS = ["app/**/page.tsx", "app/**/route.ts", "pages/**/*.tsx", "src/app/**/page.tsx", "src/pages/**/*.tsx"];
+const GENERIC_NODE_SOURCE_GLOBS = ["src/**/*.{ts,tsx,js,jsx}", "*.{ts,tsx,js,jsx}"];
+const PYTHON_SOURCE_GLOBS = ["**/*.py"];
+const ENTRYPOINT_FILENAMES = new Set(["app.tsx", "app.jsx", "app.ts", "app.js", "main.py"]);
+
+const MAX_FILES_LISTED = 60;
+const MAX_ENTRYPOINT_FILES = 2;
+const MAX_ENTRYPOINT_CHARS = 3000;
+
+/** Used when there's no repo context at all — a URL-only hosted agent-test with no zip uploaded. */
+export const NO_REPO_CONTEXT_SUMMARY =
+  "No repo source is available for this scan — plan flows based on general knowledge of typical web apps, " +
+  "favoring broad, safe-to-guess flows (browsing main pages, using visible navigation) over anything requiring app-specific knowledge.";
+
+/**
+ * Builds the text summary fed into the planner's prompt. Takes a RepoReader
+ * rather than a raw path so it works identically over a real local
+ * directory, an in-memory zip upload, or (future) a GitHub tree — hard
+ * excludes (node_modules, build output, etc.) are the reader's own
+ * responsibility, not duplicated here.
+ */
+export async function buildRepoSummary(reader: RepoReader): Promise<string> {
+  const pkg = await readPackageJson(reader);
+
+  let files = await reader.glob(ROUTE_GLOBS);
+  let label = "Route files";
+
+  if (files.length === 0) {
+    // No Next.js-shaped route files — not necessarily a problem, just not a
+    // Next.js app (a Vite SPA, a FastAPI service, ...). Fall back to a
+    // broader source listing so the planner has SOME real signal instead of
+    // guessing generic boilerplate. Found live: without this, planning
+    // against a custom Vite app hallucinated a stock create-vite starter's
+    // "counter button" and "docs links" flows instead of what was actually
+    // on the page.
+    const isPython = (await reader.glob(["requirements*.txt"])).length > 0;
+    files = await reader.glob(isPython ? PYTHON_SOURCE_GLOBS : GENERIC_NODE_SOURCE_GLOBS);
+    label = "Source files";
+  }
+
+  const lines = [
+    `App name: ${pkg.name ?? "(unknown)"}`,
+    pkg.description ? `Description: ${pkg.description}` : undefined,
+    "",
+    `${label} (${files.length}${files.length > MAX_FILES_LISTED ? `, showing first ${MAX_FILES_LISTED}` : ""}):`,
+    ...files.slice(0, MAX_FILES_LISTED).map((f) => `  ${f}`),
+  ].filter((line): line is string => line !== undefined);
+
+  const entrypoints = await readEntrypointExcerpts(reader, files);
+  if (entrypoints.length > 0) {
+    lines.push("", "Key file contents (ground flow planning in what's actually there, not assumed boilerplate):");
+    for (const { file, content } of entrypoints) {
+      lines.push("", `--- ${file} ---`, content);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+async function readEntrypointExcerpts(reader: RepoReader, files: string[]): Promise<Array<{ file: string; content: string }>> {
+  const candidates = files.filter((f) => ENTRYPOINT_FILENAMES.has(basename(f).toLowerCase())).slice(0, MAX_ENTRYPOINT_FILES);
+
+  const results: Array<{ file: string; content: string }> = [];
+  for (const file of candidates) {
+    const raw = await reader.readFile(file);
+    if (raw === undefined) continue;
+    const content = raw.length > MAX_ENTRYPOINT_CHARS ? `${raw.slice(0, MAX_ENTRYPOINT_CHARS)}\n... (truncated)` : raw;
+    results.push({ file, content });
+  }
+  return results;
+}
+
+async function readPackageJson(reader: RepoReader): Promise<{ name?: string; description?: string }> {
+  const raw = await reader.readFile("package.json");
+  if (raw === undefined) return {};
+  try {
+    return JSON.parse(raw) as { name?: string; description?: string };
+  } catch {
+    return {};
+  }
+}

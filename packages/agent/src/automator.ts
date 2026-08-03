@@ -13,6 +13,8 @@ export interface RunFlowOptions {
   costTracker: CostTracker;
   originGuardState: OriginGuardState;
   maxSteps?: number;
+  /** when true, fill/select are structurally unavailable to the model — see ReadOnlyStepDecisionSchema */
+  readOnly?: boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
       pageState,
       rollingLog,
       stepsRemaining: maxSteps - stepIndex,
+      readOnly: options.readOnly,
     });
     costTracker.record(usage);
 

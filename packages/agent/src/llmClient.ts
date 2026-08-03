@@ -1,11 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { PlannedFlowsSchema, StepDecisionSchema, type PlannedFlow, type StepDecision } from "./types.js";
+import { PlannedFlowsSchema, StepDecisionSchema, ReadOnlyStepDecisionSchema, type PlannedFlow, type StepDecision } from "./types.js";
 import type { ModelUsage } from "./costTracker.js";
 import type { PageState } from "./pageState.js";
 
 export interface PlanFlowsInput {
   repoSummary: string;
+  /** steers the planner away from flows that need a form submission it won't be able to perform */
+  readOnly?: boolean;
 }
 
 export interface PlanFlowsResult {
@@ -21,6 +23,8 @@ export interface DecideStepInput {
   /** prior steps in this flow, one short note per step — not the full conversation */
   rollingLog: string[];
   stepsRemaining: number;
+  /** when true, fill/select are structurally unavailable — see ReadOnlyStepDecisionSchema */
+  readOnly?: boolean;
 }
 
 export interface DecideStepResult {
@@ -54,7 +58,7 @@ export class AnthropicLlmClient implements LlmClient {
       model: "claude-opus-5",
       max_tokens: 4096,
       output_config: { format: zodOutputFormat(PlannedFlowsSchema) },
-      messages: [{ role: "user", content: buildPlannerPrompt(input.repoSummary) }],
+      messages: [{ role: "user", content: buildPlannerPrompt(input.repoSummary, input.readOnly) }],
     });
 
     const usage: ModelUsage = {
@@ -74,6 +78,31 @@ export class AnthropicLlmClient implements LlmClient {
   }
 
   async decideStep(input: DecideStepInput): Promise<DecideStepResult> {
+    // Two explicit branches rather than a shared variable holding either
+    // schema's zodOutputFormat() — keeps parsed_output's inferred type tied
+    // directly to the schema actually used in that branch, rather than
+    // collapsing to a union TypeScript can't narrow from a runtime check.
+    if (input.readOnly) {
+      const response = await this.client.messages.parse({
+        model: "claude-haiku-4-5",
+        max_tokens: 1024,
+        output_config: { format: zodOutputFormat(ReadOnlyStepDecisionSchema) },
+        messages: [{ role: "user", content: buildStepPrompt(input) }],
+      });
+
+      const usage: ModelUsage = {
+        model: "claude-haiku-4-5",
+        inputTokens: response.usage.input_tokens,
+        outputTokens: response.usage.output_tokens,
+      };
+
+      if (response.stop_reason === "refusal" || !response.parsed_output) {
+        return { decision: undefined, usage };
+      }
+
+      return { decision: response.parsed_output, usage };
+    }
+
     const response = await this.client.messages.parse({
       model: "claude-haiku-4-5",
       max_tokens: 1024,
@@ -95,14 +124,17 @@ export class AnthropicLlmClient implements LlmClient {
   }
 }
 
-function buildPlannerPrompt(repoSummary: string): string {
+function buildPlannerPrompt(repoSummary: string, readOnly?: boolean): string {
   return [
     "You are planning a small number of realistic user flows to functionally test a web app, based on the repo structure below.",
     "Pick at most 5 flows that a real user would actually take, favoring the most important/central ones over edge cases.",
     "For each flow, give a short name, a one-sentence description of what the user does, the path to start the flow at, and how critical that flow is to the app working at all (low/medium/high).",
+    readOnly
+      ? "This test run is READ-ONLY: it can navigate and click, but cannot fill out or submit any form. Favor flows achievable through browsing and clicking alone (viewing pages, following navigation, opening menus) — avoid flows whose goal requires completing a signup, checkout, contact, or other form-submission step, since those cannot be verified this run."
+      : undefined,
     "",
     repoSummary,
-  ].join("\n");
+  ].filter((line): line is string => line !== undefined).join("\n");
 }
 
 function buildStepPrompt(input: DecideStepInput): string {
@@ -112,6 +144,9 @@ function buildStepPrompt(input: DecideStepInput): string {
   return [
     `You are testing this user flow: "${input.flow.name}" — ${input.flow.description}`,
     `You have ${input.stepsRemaining} step(s) left before this flow times out.`,
+    input.readOnly
+      ? "This test run is READ-ONLY: you cannot fill out or submit forms, only click and assert visibility. If this flow's stated goal genuinely requires submitting a form, judge only what's visibly verifiable instead (the right fields/controls are present, the page renders with no errors) and finish \"pass\" on that basis — do not finish \"fail\" just because the read-only restriction stopped you from completing a step that needed a form submission."
+      : undefined,
     "",
     "Steps so far:",
     log,
@@ -121,5 +156,5 @@ function buildStepPrompt(input: DecideStepInput): string {
     elementsList || "  (none found)",
     "",
     'Decide the next single action. Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" if the app is clearly broken (an error message, a dead end, a control that doesn\'t do what it claims). Refer to elements only by their [ref] number.',
-  ].join("\n");
+  ].filter((line): line is string => line !== undefined).join("\n");
 }

@@ -1,16 +1,21 @@
 import { chromium } from "playwright";
+import { createLocalRepoReader } from "@readiness/scanner";
 import { startLocalServer } from "./server/startLocalServer.js";
 import { installOriginGuard } from "./originGuard.js";
 import { createPlaywrightPageDriver } from "./pageState.js";
 import { planFlows } from "./planner.js";
+import { buildRepoSummary } from "./repoSummary.js";
 import { runFlow } from "./automator.js";
 import { CostTracker } from "./costTracker.js";
 import { AnthropicLlmClient, type LlmClient } from "./llmClient.js";
+import { isHtmlContentType } from "./httpUtils.js";
 import type { FlowResult } from "./types.js";
 
 export * from "./types.js";
 export * from "./toFindings.js";
 export type { LlmClient } from "./llmClient.js";
+export { isHtmlContentType } from "./httpUtils.js";
+export * from "./runAgainstUrl.js";
 
 const DEFAULT_COST_CEILING_USD = 1.0;
 
@@ -33,7 +38,9 @@ export async function runAgentTests(options: RunAgentTestsOptions): Promise<Flow
 
   const server = await startLocalServer(options.repoRoot);
   try {
-    const planResult = await planFlows(options.repoRoot, llmClient, costTracker);
+    const reader = createLocalRepoReader(options.repoRoot);
+    const repoSummary = await buildRepoSummary(reader);
+    const planResult = await planFlows(repoSummary, llmClient, costTracker);
     if (planResult.refused || planResult.flows.length === 0) {
       return [];
     }
@@ -105,9 +112,4 @@ export async function runAgentTests(options: RunAgentTestsOptions): Promise<Flow
   } finally {
     await server.stop();
   }
-}
-
-/** Extracted for unit testing — see the inconclusive-on-non-HTML branch above. */
-export function isHtmlContentType(contentType: string): boolean {
-  return contentType.includes("text/html");
 }

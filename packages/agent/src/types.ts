@@ -35,6 +35,19 @@ export const StepDecisionSchema = z.discriminatedUnion("action", [
 ]);
 export type StepDecision = z.infer<typeof StepDecisionSchema>;
 
+/**
+ * A strict subset of StepDecisionSchema, missing fill/select entirely — used
+ * for hosted agent-testing against a live, user-submitted URL that may not
+ * even belong to whoever submitted it. Passed to Anthropic's structured-output
+ * constraint (zodOutputFormat), so this makes fill/select actually impossible
+ * for the model to return, not just discouraged in the prompt. click alone
+ * isn't a full mutation-proof guarantee (a bare "delete"/"unsubscribe" button
+ * with no form has no fill/select step to block), but it removes the primary
+ * vector: filling out and submitting a form (signups, checkout, contact).
+ */
+export const ReadOnlyStepDecisionSchema = z.discriminatedUnion("action", [ClickStepSchema, AssertVisibleStepSchema, FinishStepSchema]);
+export type ReadOnlyStepDecision = z.infer<typeof ReadOnlyStepDecisionSchema>;
+
 export type FlowOutcome = "pass" | "fail" | "inconclusive";
 
 export interface StepLogEntry {

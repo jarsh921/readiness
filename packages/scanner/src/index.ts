@@ -11,6 +11,7 @@ export * from "./fix/index.js";
 export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
 export * from "./repo/readRepoFromZip.js";
+export * from "./repo/localRepoReader.js";
 
 export interface RunScanOptions {
   repoPath?: string;
