@@ -19,13 +19,8 @@ const nextConfig = {
   // since npm workspaces hoists this package to the monorepo root's
   // node_modules (confirmed locally: apps/hosted/node_modules has no
   // @sparticuz/chromium of its own), the path must reach up two levels.
-  //
-  // axe-core's axe.min.js hits the exact same gap: crawler.ts reads it via
-  // createRequire(...).resolve("axe-core/axe.min.js") — a runtime-computed
-  // path, not a static import — so tracing misses it too. Confirmed via a
-  // real failed Vercel deploy: "Cannot find module 'axe-core/axe.min.js'".
   outputFileTracingIncludes: {
-    "/api/**/*": ["../../node_modules/@sparticuz/chromium/bin/**", "../../node_modules/axe-core/axe.min.js"],
+    "/api/**/*": ["../../node_modules/@sparticuz/chromium/bin/**"],
   },
 };
 

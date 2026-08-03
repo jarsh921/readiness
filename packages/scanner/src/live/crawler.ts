@@ -1,18 +1,12 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
 import type { CrawlResult } from "@readiness/core";
 import { localLaunchOptions, type ChromiumLaunch } from "./launchChromium.js";
+import { axeSource } from "./axeSource.js";
 
 const DEFAULT_MAX_PAGES = 25;
 // Per-page axe-core run budget — bounds one slow/pathological page so it
 // can't blow past apps/hosted's Vercel maxDuration across a full crawl.
 const AXE_TIMEOUT_MS = 10_000;
-
-// Resolved once at module load via node_modules resolution (not a hardcoded
-// relative path), so this works regardless of monorepo hoisting depth.
-const require = createRequire(import.meta.url);
-const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf-8");
 
 interface AxeViolation {
   id: string;
