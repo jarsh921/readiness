@@ -57,10 +57,32 @@ export async function runAgentTests(options: RunAgentTestsOptions): Promise<Flow
 
         const page = await context.newPage();
         try {
-          await page.goto(new URL(flow.startingPath, server.baseUrl).toString(), {
+          const response = await page.goto(new URL(flow.startingPath, server.baseUrl).toString(), {
             waitUntil: "domcontentloaded",
             timeout: 15_000,
           });
+
+          // Found live against a pure JSON API backend (FastAPI with no
+          // HTML templates): the planner can still invent browser-shaped
+          // flows for endpoints that only ever return JSON, and the
+          // automator would then correctly report "no interactive
+          // elements" — technically accurate, but that's a category
+          // mismatch (no browsable UI here at all), not an app bug. Catch
+          // it deterministically before spending automator calls on a
+          // flow that can never succeed.
+          const contentType = response?.headers()["content-type"] ?? "";
+          if (!isHtmlContentType(contentType)) {
+            results.push({
+              flow,
+              outcome: "inconclusive",
+              reason:
+                `${flow.startingPath} returned "${contentType || "an unrecognized content type"}", not HTML — ` +
+                "this looks like a JSON/API endpoint with no browsable UI to test, not an app bug.",
+              steps: [],
+            });
+            continue;
+          }
+
           const pageDriver = createPlaywrightPageDriver(page);
           results.push(await runFlow({ flow, pageDriver, llmClient, costTracker, originGuardState }));
         } catch (err) {
@@ -83,4 +105,9 @@ export async function runAgentTests(options: RunAgentTestsOptions): Promise<Flow
   } finally {
     await server.stop();
   }
+}
+
+/** Extracted for unit testing — see the inconclusive-on-non-HTML branch above. */
+export function isHtmlContentType(contentType: string): boolean {
+  return contentType.includes("text/html");
 }

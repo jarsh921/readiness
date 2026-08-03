@@ -3,7 +3,13 @@ import { runAgentTests, toFindings } from "@readiness/agent";
 import { errorResult } from "./shared.js";
 
 export const agentTestFlowsInputSchema = z.object({
-  repoPath: z.string().describe("Absolute path to the local repo. Must already have node_modules installed (npm/Next.js only for now)."),
+  repoPath: z
+    .string()
+    .describe(
+      "Absolute path to the local repo. Must already have dependencies installed: node_modules for npm apps " +
+        "(Next.js, Vite, or anything with a start/preview/dev script), or a local venv (.venv/venv/env) for a " +
+        "Python/FastAPI app. Flask and Django aren't supported yet.",
+    ),
   costCeilingUsd: z.number().positive().optional().describe("Hard dollar ceiling for this pass. Defaults to $1.00."),
 });
 

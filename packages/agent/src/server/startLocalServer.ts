@@ -1,7 +1,6 @@
 import { spawn, exec, type ChildProcess } from "node:child_process";
-import fs from "node:fs/promises";
 import net from "node:net";
-import path from "node:path";
+import { detectAppStartPlan, type AppStartPlan } from "./detectAppKind.js";
 
 const PORT_RANGE_START = 39_100;
 const PORT_RANGE_END = 39_200;
@@ -19,42 +18,24 @@ export interface LocalServer {
  * class of bug (a stray already-running dev server silently answering on the
  * chosen port instead of the app we meant to test).
  *
- * v1 scope: npm/Next.js only, requires node_modules already installed. No
- * `npm install` step — too slow and too risky to run unattended.
+ * How to start the app (npm script vs Python/FastAPI, build-first or not) is
+ * entirely detectAppKind.ts's job — this function only owns what's the same
+ * regardless of ecosystem: port selection, health-checking, and guaranteed
+ * cleanup. No install step for either ecosystem — requires node_modules or a
+ * venv to already exist; too slow and too risky to install unattended.
  */
 export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
-  if (!(await pathExists(path.join(repoRoot, "package.json")))) {
-    throw new Error(`${repoRoot} has no package.json — --agent-test only supports npm-based apps (v1: npm/Next.js) for now.`);
-  }
-  const hasNodeModules = await hasNodeModulesAvailable(repoRoot);
-  if (!hasNodeModules) {
-    throw new Error(`${repoRoot} has no node_modules (checked it and its parent directories) — install dependencies before running --agent-test.`);
-  }
-
+  const plan = await detectAppStartPlan(repoRoot);
   const port = await findFreePort();
-  const hasStartScript = await hasNpmScript(repoRoot, "start");
 
-  let startScript = "dev";
-  if (hasStartScript) {
-    const buildOk = await runNpmScriptToCompletion(repoRoot, "build");
+  if (plan.kind === "node" && plan.buildFirst) {
+    const buildOk = await runToCompletion("npm", ["run", "build"], repoRoot);
     if (!buildOk) {
       throw new Error(`"npm run build" failed in ${repoRoot} — fix the build before running --agent-test.`);
     }
-    startScript = "start";
   }
 
-  const child = spawn("npm", ["run", startScript], {
-    cwd: repoRoot,
-    env: { ...process.env, PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"],
-    shell: process.platform === "win32",
-    // npm run <script> spawns the real server (next start) as a further
-    // child of npm itself — killing just the npm process leaves that real
-    // server orphaned and listening. detached:true gives the whole tree its
-    // own process group on POSIX so killProcessTree can take it out in one
-    // shot; on Windows, taskkill's /T (tree) flag does the equivalent.
-    detached: process.platform !== "win32",
-  });
+  const child = spawnServer(plan, repoRoot, port);
 
   let exited = false;
   child.once("exit", () => {
@@ -83,12 +64,39 @@ export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
   };
 }
 
+function spawnServer(plan: AppStartPlan, repoRoot: string, port: number): ChildProcess {
+  if (plan.kind === "node") {
+    return spawn("npm", ["run", plan.script], {
+      cwd: repoRoot,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: process.platform === "win32",
+      // npm run <script> spawns the real server as a further child of npm
+      // itself — killing just the npm process leaves that real server
+      // orphaned and listening. detached:true gives the whole tree its own
+      // process group on POSIX so killProcessTree can take it out in one
+      // shot; on Windows, taskkill's /T (tree) flag does the equivalent.
+      detached: process.platform !== "win32",
+    });
+  }
+
+  // python-fastapi — deliberately no --reload, ever: uvicorn's reload flag
+  // forks a file-watcher subprocess, which is exactly the orphaned-process
+  // bug class already found and fixed for the Node path (see killProcessTree
+  // below). The same discipline applies to any future Python framework
+  // adapter (Django's --noreload, Flask without FLASK_DEBUG).
+  return spawn(plan.pythonExecutable, ["-m", "uvicorn", plan.moduleApp, "--host", "127.0.0.1", "--port", String(port)], {
+    cwd: plan.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
 /**
  * Cross-platform "kill the whole process tree", not just the immediate
  * child. Verified necessary by dogfooding: on Windows, child.kill() on a
  * shell:true-spawned npm process only kills the cmd.exe wrapper, leaving the
- * actual `next start` server running and orphaned — which also kept the
- * parent Node process's event loop alive indefinitely.
+ * actual server running and orphaned — which also kept the parent Node
+ * process's event loop alive indefinitely.
  */
 function killProcessTree(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
@@ -109,49 +117,10 @@ function killProcessTree(child: ChildProcess): Promise<void> {
   });
 }
 
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const MAX_ANCESTOR_LEVELS = 6;
-
-/**
- * npm/yarn/pnpm workspaces commonly hoist dependencies to an ancestor
- * directory's node_modules rather than installing them locally in every
- * workspace member — Node's own module resolution already walks up looking
- * for node_modules, so this check has to as well, or every workspace-member
- * app would be wrongly rejected as "not installed".
- */
-export async function hasNodeModulesAvailable(repoRoot: string): Promise<boolean> {
-  let dir = repoRoot;
-  for (let i = 0; i < MAX_ANCESTOR_LEVELS; i++) {
-    if (await pathExists(path.join(dir, "node_modules"))) return true;
-    const parent = path.dirname(dir);
-    if (parent === dir) break; // reached filesystem root
-    dir = parent;
-  }
-  return false;
-}
-
-async function hasNpmScript(repoRoot: string, script: string): Promise<boolean> {
-  try {
-    const raw = await fs.readFile(path.join(repoRoot, "package.json"), "utf8");
-    const pkg = JSON.parse(raw) as { scripts?: Record<string, string> };
-    return Boolean(pkg.scripts?.[script]);
-  } catch {
-    return false;
-  }
-}
-
-function runNpmScriptToCompletion(repoRoot: string, script: string): Promise<boolean> {
+function runToCompletion(command: string, args: string[], cwd: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn("npm", ["run", script], {
-      cwd: repoRoot,
+    const child = spawn(command, args, {
+      cwd,
       stdio: "ignore",
       shell: process.platform === "win32",
     });
