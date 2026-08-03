@@ -21,7 +21,7 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
   const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
   const origin = new URL(baseUrl).origin;
 
-  const { launchOptions, cleanup } = opts.chromiumLaunch ?? (await localLaunchOptions());
+  const { launchOptions } = opts.chromiumLaunch ?? (await localLaunchOptions());
   const browser = await chromium.launch(launchOptions);
   try {
     const page = await browser.newPage();

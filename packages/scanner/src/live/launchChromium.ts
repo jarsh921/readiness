@@ -1,13 +1,7 @@
-import { randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import type { LaunchOptions } from "playwright-core";
 
 export interface ChromiumLaunch {
   launchOptions: LaunchOptions;
-  /** call after browser.close() — only the serverless launch needs this */
-  cleanup?: () => Promise<void>;
 }
 
 /**
@@ -28,25 +22,24 @@ export async function localLaunchOptions(): Promise<ChromiumLaunch> {
  * module at all, only a real serverless (Linux) deployment calls this
  * function in the first place.
  *
- * Gives each invocation its own --user-data-dir and cleans it up
- * afterward: on a warm (reused) serverless instance, Playwright doesn't
- * clean this up itself, and /tmp fills up over repeated invocations until
- * it throws ERR_INSUFFICIENT_RESOURCES — a documented gotcha in
- * @sparticuz/chromium's own README, not something discovered the hard way
- * here.
+ * Deliberately matches @sparticuz/chromium's own documented Playwright
+ * example exactly — no custom --user-data-dir. An earlier version of this
+ * function added one defensively (to avoid /tmp filling up on a warm
+ * instance), but that was never verified against a real deploy: Playwright's
+ * plain launch() (not launchPersistentContext) rejects a manually-passed
+ * --user-data-dir outright and already manages its own ephemeral profile
+ * directory per launch, cleaned up on browser.close() — confirmed by a real
+ * "browserType.launch: Pass userDataDir parameter to
+ * launchPersistentContext(...) instead" error on an actual Vercel deploy.
  */
 export async function serverlessLaunchOptions(): Promise<ChromiumLaunch> {
   const { default: chromium } = await import("@sparticuz/chromium");
-  const userDataDir = path.join(os.tmpdir(), `pw-${randomUUID()}`);
 
   return {
     launchOptions: {
       headless: true,
       executablePath: await chromium.executablePath(),
-      args: [...chromium.args, `--user-data-dir=${userDataDir}`],
-    },
-    cleanup: async () => {
-      await fs.rm(userDataDir, { recursive: true, force: true });
+      args: chromium.args,
     },
   };
 }
