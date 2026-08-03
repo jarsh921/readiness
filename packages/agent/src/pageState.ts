@@ -29,6 +29,16 @@ const SEMANTIC_SELECTOR =
   "button, a[href], input, textarea, select, [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitem'], [role='switch'], [role='combobox'], [role='searchbox']";
 const NON_SEMANTIC_SELECTOR = "[onclick], [tabindex]:not([tabindex='-1'])";
 
+// Client-hydration race, found while dogfooding against a real app: a
+// heavily client-rendered page's initial server HTML can be almost entirely
+// empty (a shell + font preloads) until React hydrates and renders the
+// actual interactive content — which happens after `page.goto()` resolves.
+// Snapshotting immediately reads "no interactive elements" on a page that's
+// just still loading. Retry with a short backoff before accepting an empty
+// result; a page that's genuinely empty just pays a bit of extra latency.
+const HYDRATION_RETRY_ATTEMPTS = 4;
+const HYDRATION_RETRY_DELAY_MS = 500;
+
 /**
  * Wraps a Playwright Page with a stable ref-index scheme: elements are
  * tagged with a temporary data-attribute so the model can refer to "ref 3"
@@ -46,6 +56,11 @@ export function createPlaywrightPageDriver(page: Page): PageDriver {
       }, REF_ATTR);
 
       let elements = await extract(page, SEMANTIC_SELECTOR);
+      for (let attempt = 0; elements.length === 0 && attempt < HYDRATION_RETRY_ATTEMPTS; attempt++) {
+        await sleep(HYDRATION_RETRY_DELAY_MS);
+        elements = await extract(page, SEMANTIC_SELECTOR);
+      }
+
       let source: PageState["source"] = "accessibility";
       if (elements.length < 2) {
         elements = await extract(page, `${SEMANTIC_SELECTOR}, ${NON_SEMANTIC_SELECTOR}`);
@@ -72,6 +87,10 @@ export function createPlaywrightPageDriver(page: Page): PageDriver {
       return locator(page, ref).isVisible();
     },
   };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function locator(page: Page, ref: number) {

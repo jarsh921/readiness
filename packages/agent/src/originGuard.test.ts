@@ -65,4 +65,43 @@ describe("createOriginGuardHandler", () => {
     expect(route.continue).toHaveBeenCalledOnce();
     expect(state.blocked).toBe(false);
   });
+
+  // Regression test: found live against a real app. Playwright's
+  // request.frame() can throw for the very first navigation of a freshly
+  // created page ("Frame for this navigation request is not available") —
+  // this crashed the whole CLI process and left an orphaned server behind,
+  // because the throw happens inside Playwright's own event dispatch, not
+  // this process's normal await chain.
+  it("treats a cross-origin navigation as main-frame (and blocks it) when request.frame() throws", async () => {
+    const state: OriginGuardState = { blocked: false };
+    const handler = createOriginGuardHandler(ALLOWED_ORIGIN, state);
+    const request = {
+      isNavigationRequest: () => true,
+      frame: () => {
+        throw new Error("Frame for this navigation request is not available, because the request was issued before the frame is created.");
+      },
+      url: () => "https://evil.example.com/steal",
+    };
+    const route = { request: () => request, continue: vi.fn(async () => {}), abort: vi.fn(async () => {}) };
+
+    await handler(route as never);
+
+    expect(route.abort).toHaveBeenCalledOnce();
+    expect(route.continue).not.toHaveBeenCalled();
+    expect(state.blocked).toBe(true);
+  });
+
+  it("never lets an unexpected error escape the handler unhandled", async () => {
+    const state: OriginGuardState = { blocked: false };
+    const handler = createOriginGuardHandler(ALLOWED_ORIGIN, state);
+    const request = {
+      isNavigationRequest: () => {
+        throw new Error("something Playwright-internal went wrong");
+      },
+    };
+    const route = { request: () => request, continue: vi.fn(async () => {}), abort: vi.fn(async () => {}) };
+
+    await expect(handler(route as never)).resolves.toBeUndefined();
+    expect(route.abort).toHaveBeenCalledOnce();
+  });
 });

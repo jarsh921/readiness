@@ -73,6 +73,7 @@ Everything else (Go, Ruby, Rust, PHP, .NET, browser extensions) is detected and 
 - **The intake questions default conservatively.** Running with `--yes` (CLI) skips the ~5 context questions (does this handle payments, is it public, etc.) in favor of defaults that bias toward flagging more, not less.
 - **No multi-project orchestration yet.** One `--repo` target per scan. A monorepo with a JS frontend and a Python backend needs two runs — the tool will tell you the other one exists, but won't scan it automatically.
 - **`--agent-test` is npm/Next.js-only for now**, costs real API spend (small — a handful of Opus 5 + Haiku 4.5 calls, capped by a per-pass dollar ceiling), and judges pass/fail with an LLM rather than deterministic assertions — treat its findings as a strong signal worth a manual look, not ground truth.
+- **`--agent-test` doesn't work well on multi-tenant, hostname-routed apps.** It always serves the local build on bare `127.0.0.1:<port>`; an app whose middleware resolves the requested page by hostname (e.g. per-tenant custom domains) won't recognize that as a connected domain and will show its own fallback for every route. Found live dogfooding against exactly this shape of app — every flow "failed" identically because the app itself, correctly, showed a "domain not connected" page.
 
 ## Project structure
 

@@ -23,6 +23,9 @@ export interface LocalServer {
  * `npm install` step — too slow and too risky to run unattended.
  */
 export async function startLocalServer(repoRoot: string): Promise<LocalServer> {
+  if (!(await pathExists(path.join(repoRoot, "package.json")))) {
+    throw new Error(`${repoRoot} has no package.json — --agent-test only supports npm-based apps (v1: npm/Next.js) for now.`);
+  }
   const hasNodeModules = await hasNodeModulesAvailable(repoRoot);
   if (!hasNodeModules) {
     throw new Error(`${repoRoot} has no node_modules (checked it and its parent directories) — install dependencies before running --agent-test.`);
