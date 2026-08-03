@@ -2,6 +2,11 @@ import type { Check, CheckInput, Finding } from "@readiness/core";
 import { stripCStyleComments } from "../../util/stripComments.js";
 
 const CONTROLLER_ADVICE = /@(RestControllerAdvice|ControllerAdvice)\b/;
+// Best-effort locator, not part of the core detection above: a controller
+// with no centralized handler is exactly the file where an unhandled
+// exception would actually surface, so it's a genuinely meaningful place to
+// point at — not just a manifest/entrypoint file for consistency's sake.
+const CONTROLLER_ANNOTATION = /@(RestController|Controller)\b/;
 
 export const missingExceptionHandlerJavaCheck: Check = {
   id: "reliability.missing-exception-handler-java",
@@ -18,9 +23,14 @@ export const missingExceptionHandlerJavaCheck: Check = {
     if (!isSpring) return [];
 
     const javaFiles = await input.repo.glob(["**/*.java"]);
+    let firstControllerFile: string | undefined;
+
     for (const file of javaFiles) {
       const content = await input.repo.readFile(file);
-      if (content && CONTROLLER_ADVICE.test(stripCStyleComments(content))) return [];
+      if (!content) continue;
+      const stripped = stripCStyleComments(content);
+      if (CONTROLLER_ADVICE.test(stripped)) return [];
+      if (!firstControllerFile && CONTROLLER_ANNOTATION.test(stripped)) firstControllerFile = file;
     }
 
     return [
@@ -40,6 +50,7 @@ export const missingExceptionHandlerJavaCheck: Check = {
           fixAvailable: false,
           guidance: "A single @RestControllerAdvice class centralizing @ExceptionHandler methods gives you consistent error responses and a place to log unhandled exceptions.",
         },
+        locator: firstControllerFile ? { file: firstControllerFile } : undefined,
       },
     ];
   },
