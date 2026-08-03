@@ -1,5 +1,6 @@
-import { chromium } from "playwright";
+import { chromium } from "playwright-core";
 import type { CrawlResult } from "@readiness/core";
+import { localLaunchOptions, type ChromiumLaunch } from "./launchChromium.js";
 
 const DEFAULT_MAX_PAGES = 25;
 
@@ -8,12 +9,20 @@ const DEFAULT_MAX_PAGES = 25;
  * needs it (brokenLinks, formValidation). Never submits forms — only
  * passive DOM inspection, since submitting a form on a live third-party app
  * risks real side effects (signups, emails, charges).
+ *
+ * Deliberately does NOT enforce the SSRF guard (urlGuard.ts) here — this
+ * function is shared by the trusted local CLI/dashboard, where scanning
+ * your own localhost dev server or an internal staging URL is completely
+ * legitimate. The guard is the hosted app's job: apps/hosted's API route
+ * calls checkUrlIsSafeToCrawl() before ever reaching runScan, since that's
+ * the only caller with an untrusted, public-facing input.
  */
-export async function crawlSite(baseUrl: string, opts: { maxPages?: number } = {}): Promise<CrawlResult> {
+export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chromiumLaunch?: ChromiumLaunch } = {}): Promise<CrawlResult> {
   const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
   const origin = new URL(baseUrl).origin;
 
-  const browser = await chromium.launch({ headless: true });
+  const { launchOptions, cleanup } = opts.chromiumLaunch ?? (await localLaunchOptions());
+  const browser = await chromium.launch(launchOptions);
   try {
     const page = await browser.newPage();
 

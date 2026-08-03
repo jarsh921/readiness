@@ -2,11 +2,14 @@ import type { Finding, IntakeAnswers, LiveHandle, ScanContext, ScanResult, Skipp
 import { readRepo } from "./repo/readRepo.js";
 import { makeFetchPage } from "./live/fetchPage.js";
 import { crawlSite } from "./live/crawler.js";
+import type { ChromiumLaunch } from "./live/launchChromium.js";
 import { runIntake, deriveIntakeFindings } from "./intake/index.js";
 import { detectUncoveredProjects } from "./intake/detectUncoveredProjects.js";
 import { CHECK_REGISTRY } from "./checks/registry.js";
 
 export * from "./fix/index.js";
+export * from "./live/urlGuard.js";
+export * from "./live/launchChromium.js";
 
 export interface RunScanOptions {
   repoPath?: string;
@@ -18,6 +21,8 @@ export interface RunScanOptions {
   sort: "risk" | "severity";
   /** Skips both terminal prompts and --yes defaults — for callers (e.g. apps/web) that already collected answers another way. */
   intakeAnswers?: IntakeAnswers;
+  /** Browser launch options for the URL crawl. Defaults to localLaunchOptions() — hosted callers (apps/hosted) pass serverlessLaunchOptions() instead. */
+  chromiumLaunch?: ChromiumLaunch;
 }
 
 export async function runScan(options: RunScanOptions): Promise<ScanResult> {
@@ -30,7 +35,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
   let live: LiveHandle | undefined;
   if (options.url) {
     const fetchPage = makeFetchPage(options.url);
-    const crawlResult = await crawlSite(options.url);
+    const crawlResult = await crawlSite(options.url, { chromiumLaunch: options.chromiumLaunch });
     live = { baseUrl: options.url, fetchPage, crawlResult };
   }
 
