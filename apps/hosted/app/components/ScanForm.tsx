@@ -1,13 +1,25 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { IntakeAnswers } from "@readiness/core";
 
 export interface ScanParams {
   url?: string;
   file?: File;
   coverageReport?: File;
+  githubRepo?: string;
   intake: IntakeAnswers;
+}
+
+interface GithubRepoInfo {
+  fullName: string;
+  private: boolean;
+}
+
+interface GithubStatus {
+  connected: boolean;
+  repos?: GithubRepoInfo[];
+  error?: string;
 }
 
 // Matches readRepoFromZip's own MAX_COMPRESSED_BYTES — checked here too so
@@ -37,8 +49,23 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [coverageReportError, setCoverageReportError] = useState<string | undefined>();
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
   const [intakeTouched, setIntakeTouched] = useState(false);
+  const [githubStatus, setGithubStatus] = useState<GithubStatus | undefined>();
+  const [selectedGithubRepo, setSelectedGithubRepo] = useState<string | undefined>();
 
-  const canSubmit = !loading && !fileError && !coverageReportError && (url.trim().length > 0 || file !== undefined);
+  useEffect(() => {
+    fetch("/api/github/repos")
+      .then((res) => res.json())
+      .then((data: GithubStatus) => {
+        setGithubStatus(data);
+        if (data.connected && data.repos && data.repos.length > 0) {
+          setSelectedGithubRepo((prev) => prev ?? data.repos![0].fullName);
+        }
+      })
+      .catch(() => setGithubStatus({ connected: false }));
+  }, []);
+
+  const canSubmit =
+    !loading && !fileError && !coverageReportError && (url.trim().length > 0 || file !== undefined || selectedGithubRepo !== undefined);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
@@ -84,6 +111,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       url: url.trim() || undefined,
       file,
       coverageReport,
+      githubRepo: selectedGithubRepo,
       intake: {
         ...intake,
         description: intake.description?.trim() || undefined,
@@ -118,6 +146,38 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
 
       {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
 
+      <div className="flex flex-col gap-1.5 text-sm">
+        <span className="text-ink-dim">Or connect a GitHub repo</span>
+        {!githubStatus && <p className="text-xs text-ink-faint">Checking connection…</p>}
+        {githubStatus && !githubStatus.connected && (
+          <a
+            href="/api/github/connect"
+            className="self-start rounded-lg border border-border bg-bg px-3 py-2 text-sm text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
+          >
+            Connect GitHub
+          </a>
+        )}
+        {githubStatus && githubStatus.connected && githubStatus.repos && githubStatus.repos.length > 0 && (
+          <select
+            value={selectedGithubRepo ?? ""}
+            onChange={(e) => setSelectedGithubRepo(e.target.value || undefined)}
+            className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
+          >
+            <option value="">— none —</option>
+            {githubStatus.repos.map((r) => (
+              <option key={r.fullName} value={r.fullName}>
+                {r.fullName}
+                {r.private ? " (private)" : ""}
+              </option>
+            ))}
+          </select>
+        )}
+        {githubStatus && githubStatus.connected && (!githubStatus.repos || githubStatus.repos.length === 0) && (
+          <p className="text-xs text-ink-faint">Connected, but no repositories are accessible — check the app's installation settings on GitHub.</p>
+        )}
+        {githubStatus?.error && <p className="text-xs text-tier-red">{githubStatus.error}</p>}
+      </div>
+
       <details className="rounded-lg border border-border">
         <summary className="cursor-pointer list-none px-3 py-2 text-sm text-ink-dim">
           Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your zip</span>
@@ -134,10 +194,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         </div>
       </details>
 
-      {!url && !file && (
+      {!url && !file && !selectedGithubRepo && (
         <p className="text-xs text-ink-faint">
-          A URL gets you live checks (headers, broken links, forms); a zip gets you repo checks (dependency CVEs, missing error handling). Give us either
-          or both.
+          A URL gets you live checks (headers, broken links, forms); a zip or connected GitHub repo gets you repo checks (dependency CVEs, missing error
+          handling). Give us any combination.
         </p>
       )}
 

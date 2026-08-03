@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import {
   runScan,
   checkUrlIsSafeToCrawl,
@@ -7,9 +7,13 @@ import {
   readRepoFromZip,
   ZipRejectedError,
   withOverlayFiles,
+  readRepoFromGitHub,
+  GitHubRepoFetchError,
+  mintInstallationToken,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import type { IntakeAnswers, RepoHandle } from "@readiness/core";
+import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../lib/githubInstallCookie";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -61,7 +65,7 @@ function parseIntake(raw: Partial<IntakeAnswers> | undefined): IntakeAnswers {
   };
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const contentLength = request.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
     return NextResponse.json({ error: "Upload too large." }, { status: 413 });
@@ -80,8 +84,11 @@ export async function POST(request: Request) {
   const fileEntry = formData.get("file");
   const file = fileEntry instanceof File && fileEntry.size > 0 ? fileEntry : undefined;
 
-  if (!url && !file) {
-    return NextResponse.json({ error: "Provide a URL and/or a zipped project to scan." }, { status: 400 });
+  const githubRepoRaw = formData.get("githubRepo");
+  const githubRepo = typeof githubRepoRaw === "string" && githubRepoRaw.trim() ? githubRepoRaw.trim() : undefined;
+
+  if (!url && !file && !githubRepo) {
+    return NextResponse.json({ error: "Provide a URL, a zipped project, and/or a connected GitHub repo to scan." }, { status: 400 });
   }
 
   const intakeRaw = formData.get("intake");
@@ -105,6 +112,36 @@ export async function POST(request: Request) {
       if (result.warnings.length > 0) repoWarnings = result.warnings;
     } catch (err) {
       if (err instanceof ZipRejectedError) {
+        return NextResponse.json({ error: err.message }, { status: 400 });
+      }
+      throw err;
+    }
+  }
+
+  if (githubRepo) {
+    const [owner, repoName] = githubRepo.split("/");
+    if (!owner || !repoName) {
+      return NextResponse.json({ error: `Invalid GitHub repo "${githubRepo}" — expected "owner/repo".` }, { status: 400 });
+    }
+
+    const installState = parseGithubInstall(request.cookies.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
+    if (!installState) {
+      return NextResponse.json({ error: "GitHub isn't connected (or the connection expired) — reconnect and try again." }, { status: 400 });
+    }
+
+    const appId = process.env.GITHUB_APP_ID;
+    const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+    if (!appId || !privateKey) {
+      return NextResponse.json({ error: "GitHub scanning isn't configured on this deployment." }, { status: 503 });
+    }
+
+    try {
+      const { token } = await mintInstallationToken({ appId, privateKey, installationId: installState.installationId });
+      const result = await readRepoFromGitHub(token, owner, repoName);
+      repo = result.repo;
+      if (result.warnings.length > 0) repoWarnings = result.warnings;
+    } catch (err) {
+      if (err instanceof GitHubRepoFetchError) {
         return NextResponse.json({ error: err.message }, { status: 400 });
       }
       throw err;

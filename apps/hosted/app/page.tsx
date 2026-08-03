@@ -15,9 +15,26 @@ export default function Home() {
   const [result, setResult] = useState<ScanResponse | undefined>();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lastParams, setLastParams] = useState<ScanParams | undefined>();
+  const [githubConnectNotice, setGithubConnectNotice] = useState<{ kind: "success" | "error"; message: string } | undefined>();
 
   useEffect(() => {
     setHistory(loadHistory());
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("connected")) {
+      setGithubConnectNotice({ kind: "success", message: "GitHub connected." });
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.has("connectError")) {
+      const reason = params.get("connectError");
+      const message =
+        reason === "not-yours"
+          ? "That installation doesn't belong to your GitHub account."
+          : reason === "expired"
+            ? "That connection attempt expired — try again."
+            : "Couldn't connect GitHub — try again.";
+      setGithubConnectNotice({ kind: "error", message });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
   }, []);
 
   async function handleScan(params: ScanParams) {
@@ -30,6 +47,7 @@ export default function Home() {
       if (params.url) body.append("url", params.url);
       if (params.file) body.append("file", params.file);
       if (params.coverageReport) body.append("coverageReport", params.coverageReport);
+      if (params.githubRepo) body.append("githubRepo", params.githubRepo);
       body.append("intake", JSON.stringify(params.intake));
 
       const response = await fetch("/api/scan", { method: "POST", body });
@@ -42,7 +60,7 @@ export default function Home() {
       }
       const scanResponse = data as ScanResponse;
       setResult(scanResponse);
-      const target = [params.url, params.file?.name].filter(Boolean).join(" + ") || "scan";
+      const target = [params.url, params.file?.name, params.githubRepo].filter(Boolean).join(" + ") || "scan";
       setHistory(saveHistoryEntry(target, scanResponse));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Scan failed.");
@@ -78,6 +96,18 @@ export default function Home() {
         <h1 className="font-mono text-lg font-semibold text-ink">readiness</h1>
         <p className="text-sm text-ink-dim">Point it at a deployed URL and/or upload your project. Get a prioritized punch list, not a wall of noise.</p>
       </header>
+
+      {githubConnectNotice && (
+        <p
+          className={
+            githubConnectNotice.kind === "success"
+              ? "rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-3 text-sm text-tier-green"
+              : "rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red"
+          }
+        >
+          {githubConnectNotice.message}
+        </p>
+      )}
 
       <ScanForm loading={loading} onSubmit={handleScan} />
 
