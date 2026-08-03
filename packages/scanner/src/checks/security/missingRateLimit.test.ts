@@ -26,12 +26,12 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
   };
 }
 
-function baseInput(repo: RepoHandle): CheckInput {
+function baseInput(repo: RepoHandle, ecosystems: Array<"npm" | "pip" | "maven"> = ["npm"]): CheckInput {
   return {
     ctx: {
       target: { hasRepo: true },
       intake: { usage: "unknown", monthOneScale: "unknown", sensitiveData: "unknown", uptimeMonitoringConfigured: "unknown", source: "default-conservative" },
-      passiveSignals: { detectedEcosystems: ["npm"] },
+      passiveSignals: { detectedEcosystems: ecosystems },
       flags: { fix: false, dryRun: false, yes: true, format: "table", sort: "risk" },
     },
     repo,
@@ -69,5 +69,53 @@ describe("missingRateLimitCheck", () => {
       baseInput(fakeRepo({ "pages/api/submit.ts": "export default function handler(req, res) { res.json({ok:true}); }" })),
     );
     expect(findings).toHaveLength(1);
+  });
+});
+
+describe("missingRateLimitCheck — Python", () => {
+  it("flags a FastAPI POST route with no rate-limit marker", async () => {
+    const content = '@app.post("/submit")\ndef submit(payload: dict):\n    return {"ok": True}\n';
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("main.py");
+  });
+
+  it("flags a Flask route declared via methods=[\"POST\"]", async () => {
+    const content = '@app.route("/submit", methods=["POST"])\ndef submit():\n    return jsonify(ok=True)\n';
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "app.py": content }), ["pip"]));
+    expect(findings).toHaveLength(1);
+  });
+
+  it("does not flag a Python route that already imports slowapi", async () => {
+    const content = 'from slowapi import Limiter\n@app.post("/submit")\ndef submit():\n    return {"ok": True}\n';
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
+    expect(findings).toEqual([]);
+  });
+
+  it("does not flag a GET-only FastAPI route", async () => {
+    const content = '@app.get("/status")\ndef status():\n    return {"ok": True}\n';
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
+    expect(findings).toEqual([]);
+  });
+});
+
+describe("missingRateLimitCheck — Java/Spring", () => {
+  it("flags a @PostMapping method with no rate-limit marker", async () => {
+    const content = "@RestController\npublic class SomeController {\n  @PostMapping(\"/submit\")\n  public String submit() { return \"ok\"; }\n}\n";
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "SomeController.java": content }), ["maven"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("SomeController.java");
+  });
+
+  it("does not flag a controller with only @GetMapping", async () => {
+    const content = "@RestController\npublic class SomeController {\n  @GetMapping(\"/hello\")\n  public String hello() { return \"hello\"; }\n}\n";
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "SomeController.java": content }), ["maven"]));
+    expect(findings).toEqual([]);
+  });
+
+  it("does not flag when a rate-limit library is already referenced", async () => {
+    const content = "import io.github.bucket4j.Bucket4j;\n@PostMapping(\"/submit\")\npublic String submit() { return \"ok\"; }\n";
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "SomeController.java": content }), ["maven"]));
+    expect(findings).toEqual([]);
   });
 });

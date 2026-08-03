@@ -1,5 +1,5 @@
-import type { Check, CheckInput, Finding } from "@readiness/core";
-import { stripCStyleComments } from "../../util/stripComments.js";
+import type { Check, CheckInput, Finding, RepoHandle } from "@readiness/core";
+import { stripCStyleComments, stripPythonComments } from "../../util/stripComments.js";
 
 const APP_ROUTER_GLOBS = ["app/api/**/route.ts", "app/api/**/route.js"];
 // Pages Router API routes commonly handle multiple HTTP methods through a
@@ -11,6 +11,18 @@ const PAGES_ROUTER_GLOBS = ["pages/api/**/*.ts", "pages/api/**/*.js"];
 const MUTATING_EXPORT = /export\s+(async\s+)?function\s+(POST|PUT|DELETE|PATCH)\b/;
 const RATE_LIMIT_MARKER = /rate-limiter-flexible|express-rate-limit|@upstash\/ratelimit|@vercel\/firewall|ratelimit|rateLimit/i;
 
+const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py"];
+// Covers both FastAPI's @app.post(...)/@router.post(...) and Flask's
+// methods=["POST"] shape in one pattern.
+const MUTATING_ROUTE_PY = /@(?:app|router)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
+const RATE_LIMIT_MARKER_PY = /slowapi|flask[-_]limiter|django[-_]ratelimit|rate_limit|ratelimit|Limiter/i;
+
+const JAVA_GLOBS = ["**/*.java", "!**/target/**"];
+// Self-gating — these annotations only exist in Spring code, no separate
+// "is this Spring" check needed the way missingExceptionHandlerJava.ts does.
+const MUTATING_MAPPING_JAVA = /@(?:Post|Put|Delete|Patch)Mapping\s*\(|@RequestMapping\s*\([^)]*RequestMethod\.(POST|PUT|DELETE|PATCH)/;
+const RATE_LIMIT_MARKER_JAVA = /bucket4j|resilience4j|RateLimiter|rateLimit/i;
+
 export const missingRateLimitCheck: Check = {
   id: "security.missing-rate-limit",
   domain: "security",
@@ -18,38 +30,69 @@ export const missingRateLimitCheck: Check = {
   description:
     "Heuristic grep for mutating API route handlers (Next.js App/Pages Router) with no rate-limiting library or identifier found anywhere in the file. Can't see infrastructure/CDN-level rate limiting (e.g. a provider's own edge rate limit) — verify manually.",
   requires: ["repo"],
-  applicableEcosystems: ["npm"],
+  applicableEcosystems: ["npm", "pip", "maven"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
     const repo = input.repo;
+    const ecosystems = input.ctx.passiveSignals.detectedEcosystems;
 
     const findings: Finding[] = [];
 
     // Comments must be stripped before marker-matching — a comment merely
     // mentioning rate limiting (e.g. "// TODO: add rate limiting") would
     // otherwise read as it already being present.
-    const appRouterFiles = await repo.glob(APP_ROUTER_GLOBS);
-    for (const file of appRouterFiles) {
-      const raw = await repo.readFile(file);
-      if (!raw) continue;
-      const content = stripCStyleComments(raw);
-      if (!MUTATING_EXPORT.test(content)) continue;
-      if (RATE_LIMIT_MARKER.test(content)) continue;
-      findings.push(rateLimitFinding(file));
+    if (ecosystems.includes("npm")) {
+      const appRouterFiles = await repo.glob(APP_ROUTER_GLOBS);
+      for (const file of appRouterFiles) {
+        const raw = await repo.readFile(file);
+        if (!raw) continue;
+        const content = stripCStyleComments(raw);
+        if (!MUTATING_EXPORT.test(content)) continue;
+        if (RATE_LIMIT_MARKER.test(content)) continue;
+        findings.push(rateLimitFinding(file));
+      }
+
+      const pagesRouterFiles = await repo.glob(PAGES_ROUTER_GLOBS);
+      for (const file of pagesRouterFiles) {
+        const raw = await repo.readFile(file);
+        if (!raw) continue;
+        const content = stripCStyleComments(raw);
+        if (RATE_LIMIT_MARKER.test(content)) continue;
+        findings.push(rateLimitFinding(file));
+      }
     }
 
-    const pagesRouterFiles = await repo.glob(PAGES_ROUTER_GLOBS);
-    for (const file of pagesRouterFiles) {
-      const raw = await repo.readFile(file);
-      if (!raw) continue;
-      const content = stripCStyleComments(raw);
-      if (RATE_LIMIT_MARKER.test(content)) continue;
-      findings.push(rateLimitFinding(file));
+    if (ecosystems.includes("pip")) {
+      findings.push(...(await findRateLimitFindings(repo, PY_GLOBS, stripPythonComments, MUTATING_ROUTE_PY, RATE_LIMIT_MARKER_PY)));
+    }
+
+    if (ecosystems.includes("maven")) {
+      findings.push(...(await findRateLimitFindings(repo, JAVA_GLOBS, stripCStyleComments, MUTATING_MAPPING_JAVA, RATE_LIMIT_MARKER_JAVA)));
     }
 
     return findings;
   },
 };
+
+async function findRateLimitFindings(
+  repo: RepoHandle,
+  globs: string[],
+  stripComments: (source: string) => string,
+  mutatingRoute: RegExp,
+  rateLimitMarker: RegExp,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const files = await repo.glob(globs);
+  for (const file of files) {
+    const raw = await repo.readFile(file);
+    if (!raw) continue;
+    const content = stripComments(raw);
+    if (!mutatingRoute.test(content)) continue;
+    if (rateLimitMarker.test(content)) continue;
+    findings.push(rateLimitFinding(file));
+  }
+  return findings;
+}
 
 function rateLimitFinding(file: string): Finding {
   return {

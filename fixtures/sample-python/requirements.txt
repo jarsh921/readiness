@@ -4,4 +4,6 @@ Flask>=2.0.0
 django[bcrypt]==4.2.7; python_version >= "3.8"
 some-git-dep @ git+https://github.com/example/some-git-dep.git
 sentry-sdk==1.40.0
+fastapi==0.115.0
+sqlalchemy==2.0.35
 # a comment line, should be ignored

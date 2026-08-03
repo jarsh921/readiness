@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { CheckInput, RepoHandle } from "@readiness/core";
 import { missingCsrfProtectionCheck } from "./missingCsrfProtection.js";
 
-function fakeRepo(files: Record<string, string>): RepoHandle {
+function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string> = new Set()): RepoHandle {
   return {
     rootDir: "/repo",
     async readFile(path: string) {
@@ -22,16 +22,16 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     resolvedDependencyVersions: new Map(),
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
-    mavenAllCoordinates: new Set(),
+    mavenAllCoordinates,
   };
 }
 
-function baseInput(repo: RepoHandle): CheckInput {
+function baseInput(repo: RepoHandle, ecosystems: Array<"npm" | "pip" | "maven"> = ["npm"]): CheckInput {
   return {
     ctx: {
       target: { hasRepo: true },
       intake: { usage: "unknown", monthOneScale: "unknown", sensitiveData: "unknown", uptimeMonitoringConfigured: "unknown", source: "default-conservative" },
-      passiveSignals: { detectedEcosystems: ["npm"] },
+      passiveSignals: { detectedEcosystems: ecosystems },
       flags: { fix: false, dryRun: false, yes: true, format: "table", sort: "risk" },
     },
     repo,
@@ -87,6 +87,50 @@ describe("missingCsrfProtectionCheck", () => {
     const findings = await missingCsrfProtectionCheck.run(
       baseInput(fakeRepo({ "app/api/contact/route.ts": content, "middleware.ts": "import { csrfMiddleware } from 'edge-csrf';" })),
     );
+    expect(findings).toEqual([]);
+  });
+});
+
+describe("missingCsrfProtectionCheck — Python (absence-based, same shape as npm)", () => {
+  it("flags a session-authenticated FastAPI route with no CSRF marker", async () => {
+    const content = '@app.post("/submit")\ndef submit(request: Request):\n    user_id = request.session["user_id"]\n    return {"ok": True}\n';
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("main.py");
+  });
+
+  it("does not flag a Python route with no session-based auth", async () => {
+    const content = '@app.post("/submit")\ndef submit(token: str = Header(...)):\n    return {"ok": True}\n';
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
+    expect(findings).toEqual([]);
+  });
+});
+
+describe("missingCsrfProtectionCheck — Java/Spring (explicit-disable, inverted shape)", () => {
+  const SPRING_SECURITY = new Set(["org.springframework.boot:spring-boot-starter-security"]);
+
+  it("flags .csrf().disable() when spring-security is a real dependency", async () => {
+    const content = "@Configuration\npublic class SecurityConfig {\n  http.csrf().disable();\n}\n";
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "SecurityConfig.java": content }, SPRING_SECURITY), ["maven"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("SecurityConfig.java");
+  });
+
+  it("flags the lambda-DSL form (.csrf(csrf -> csrf.disable()))", async () => {
+    const content = "http.csrf(csrf -> csrf.disable());\n";
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "SecurityConfig.java": content }, SPRING_SECURITY), ["maven"]));
+    expect(findings).toHaveLength(1);
+  });
+
+  it("does not fire when spring-security isn't a dependency at all, even with a .csrf() call present", async () => {
+    const content = "http.csrf().disable();\n";
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "SecurityConfig.java": content }, new Set()), ["maven"]));
+    expect(findings).toEqual([]);
+  });
+
+  it("does not flag when csrf is configured but not disabled", async () => {
+    const content = "http.csrf(csrf -> csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()));\n";
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "SecurityConfig.java": content }, SPRING_SECURITY), ["maven"]));
     expect(findings).toEqual([]);
   });
 });

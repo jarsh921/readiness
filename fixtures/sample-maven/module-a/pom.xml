@@ -17,6 +17,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
+    <!-- gates security.missing-csrf-protection's Spring branch: that check
+         only has an opinion once Spring Security is actually present. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
     <!-- resolved via a ROOT-declared property (cross-file fallback path) -->
     <dependency>
       <groupId>org.apache.httpcomponents</groupId>

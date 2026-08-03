@@ -1,48 +1,85 @@
 import type { Check, CheckInput, Finding, RepoHandle } from "@readiness/core";
-import { stripCStyleComments } from "../../util/stripComments.js";
+import { stripCStyleComments, stripPythonComments } from "../../util/stripComments.js";
 
-const SOURCE_GLOBS = ["**/*.{ts,tsx,js,jsx}", "!**/*.test.*", "!**/*.spec.*", "!dist/**", "!.next/**"];
-const CALL_SITE = /\.(findUnique|findFirst|findMany|create|update|delete)\s*\(|\.query\s*\(/;
+const NPM_GLOBS = ["**/*.{ts,tsx,js,jsx}", "!**/*.test.*", "!**/*.spec.*", "!dist/**", "!.next/**"];
+const NPM_CALL_SITE = /\.(findUnique|findFirst|findMany|create|update|delete)\s*\(|\.query\s*\(/;
 // Inverted proximity check vs. externalCallTimeouts.ts: there, a marker
 // nearby SUPPRESSES a finding; here, a loop marker nearby TRIGGERS one.
-const LOOP_MARKER = /\bfor\s*\(|\bwhile\s*\(|\.map\s*\(\s*async|\.forEach\s*\(\s*async/;
+const NPM_LOOP_MARKER = /\bfor\s*\(|\bwhile\s*\(|\.map\s*\(\s*async|\.forEach\s*\(\s*async/;
+
+// SQLAlchemy (session.query(...), Model.query.filter(...)) and Django ORM
+// (Model.objects.filter(...)/.get(...)) call shapes in one pattern.
+const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py"];
+const PY_CALL_SITE = /\.query\s*\(|\.filter(_by)?\s*\(|\.objects\.(filter|get|all|filter_by)\s*\(/i;
+const PY_LOOP_MARKER = /\bfor\s+\w+\s+in\s+|\bwhile\s*:/;
+
+// Spring Data JPA derived-query convention (findById/findByX/findAll/findOne)
+// plus EntityManager.find(...).
+const JAVA_GLOBS = ["**/*.java", "!**/target/**"];
+const JAVA_CALL_SITE = /\.find(ById|By\w+|All|One)?\s*\(|entityManager\.find\s*\(/;
+const JAVA_LOOP_MARKER = /\bfor\s*\(|\bwhile\s*\(|\.forEach\s*\(|\.stream\s*\(\)\.\w+\(/;
+
 const LOOKBACK_LINES = 5;
 const MAX_FINDINGS = 15;
 
 const POOLING_MARKER = /pgbouncer|connection_limit=|pool_timeout=/i;
+const SQLALCHEMY_POOLING_MARKER = /pool_size|pool_pre_ping|NullPool|poolclass|pgbouncer|QueuePool/i;
 
 export const nPlusOneQueriesCheck: Check = {
   id: "reliability.n-plus-one-query",
   domain: "reliability",
   title: "Possible N+1 database query pattern",
   description:
-    "Heuristic grep for a database/ORM call site sitting inside a loop construct (for/while/.map(async/.forEach(async)), plus a separate check for Prisma on a serverless-shaped deploy with no visible connection-pooling config. Regex-only — verify manually.",
+    "Heuristic grep for a database/ORM call site sitting inside a loop construct, plus a connection-pooling check for Prisma (npm) and SQLAlchemy (pip) on serverless-shaped deploys. Regex-only — verify manually. No Java pooling equivalent: Spring Boot auto-configures HikariCP with sane pooling defaults out of the box, unlike Prisma/SQLAlchemy, so 'missing pooling' isn't a common real failure mode there.",
   requires: ["repo"],
-  applicableEcosystems: ["npm"],
+  applicableEcosystems: ["npm", "pip", "maven"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
     const repo = input.repo;
-    return [...(await findNPlusOne(repo)), ...(await findMissingConnectionPooling(repo))];
+    const ecosystems = input.ctx.passiveSignals.detectedEcosystems;
+
+    const findings: Finding[] = [];
+
+    if (ecosystems.includes("npm")) {
+      findings.push(...(await findNPlusOne(repo, NPM_GLOBS, stripCStyleComments, NPM_CALL_SITE, NPM_LOOP_MARKER, findings.length)));
+      findings.push(...(await findMissingConnectionPooling(repo)));
+    }
+    if (ecosystems.includes("pip")) {
+      findings.push(...(await findNPlusOne(repo, PY_GLOBS, stripPythonComments, PY_CALL_SITE, PY_LOOP_MARKER, findings.length)));
+      findings.push(...(await findMissingSqlAlchemyPooling(repo)));
+    }
+    if (ecosystems.includes("maven")) {
+      findings.push(...(await findNPlusOne(repo, JAVA_GLOBS, stripCStyleComments, JAVA_CALL_SITE, JAVA_LOOP_MARKER, findings.length)));
+    }
+
+    return findings;
   },
 };
 
-async function findNPlusOne(repo: RepoHandle): Promise<Finding[]> {
-  const files = await repo.glob(SOURCE_GLOBS);
+async function findNPlusOne(
+  repo: RepoHandle,
+  globs: string[],
+  stripComments: (source: string) => string,
+  callSite: RegExp,
+  loopMarker: RegExp,
+  alreadyFound: number,
+): Promise<Finding[]> {
+  const files = await repo.glob(globs);
   const findings: Finding[] = [];
 
   for (const file of files) {
-    if (findings.length >= MAX_FINDINGS) break;
+    if (alreadyFound + findings.length >= MAX_FINDINGS) break;
     const raw = await repo.readFile(file);
     if (!raw) continue;
-    const lines = stripCStyleComments(raw).split("\n");
+    const lines = stripComments(raw).split("\n");
 
     for (let i = 0; i < lines.length; i++) {
-      if (findings.length >= MAX_FINDINGS) break;
-      if (!CALL_SITE.test(lines[i])) continue;
+      if (alreadyFound + findings.length >= MAX_FINDINGS) break;
+      if (!callSite.test(lines[i])) continue;
 
       const windowStart = Math.max(0, i - LOOKBACK_LINES);
       const window = lines.slice(windowStart, i).join("\n");
-      if (!LOOP_MARKER.test(window)) continue;
+      if (!loopMarker.test(window)) continue;
 
       findings.push({
         id: `reliability.n-plus-one-query:${file}:${i + 1}`,
@@ -107,6 +144,51 @@ async function findMissingConnectionPooling(repo: RepoHandle): Promise<Finding[]
         fixAvailable: false,
         guidance:
           "See Prisma's own docs on connection pooling for serverless/edge deployments — add ?pgbouncer=true&connection_limit=1 to your pooled connection string, or use Prisma Accelerate.",
+      },
+    },
+  ];
+}
+
+async function findMissingSqlAlchemyPooling(repo: RepoHandle): Promise<Finding[]> {
+  if (!repo.pythonRequirements.has("sqlalchemy")) return [];
+
+  const files = await repo.glob(["**/*.py", "!**/test_*.py", "!**/*_test.py"]);
+  const engineFiles: string[] = [];
+  for (const file of files) {
+    const raw = await repo.readFile(file);
+    if (raw && /create_engine\s*\(/.test(stripPythonComments(raw))) engineFiles.push(file);
+  }
+  if (engineFiles.length === 0) return [];
+
+  // Comments must be stripped before marker-matching — a comment merely
+  // mentioning pooling would otherwise read as it already being configured.
+  let hasPoolingMarker = false;
+  for (const file of engineFiles) {
+    const content = await repo.readFile(file);
+    if (content && SQLALCHEMY_POOLING_MARKER.test(stripPythonComments(content))) {
+      hasPoolingMarker = true;
+      break;
+    }
+  }
+  if (hasPoolingMarker) return [];
+
+  return [
+    {
+      id: "reliability.n-plus-one-query:missing-sqlalchemy-pooling",
+      checkId: "reliability.n-plus-one-query",
+      domain: "reliability",
+      title: "SQLAlchemy with no visible connection-pooling configuration",
+      detail:
+        "This repo uses SQLAlchemy's create_engine() with no pool_size/pool_pre_ping/NullPool/pgbouncer marker found nearby. On a serverless deploy, each function invocation can open its own DB connection — without pooling, real traffic can exhaust your database's connection limit. This can't be fully verified from a repo scan alone — confirm your actual deploy target and connection settings.",
+      severity: 3,
+      confidence: 0.3,
+      applicability: 1,
+      remediationTier: "red",
+      remediation: {
+        summary: "Confirm connection pooling is configured for your deploy target (e.g. PgBouncer, or a small pool_size with pool_pre_ping for serverless).",
+        fixAvailable: false,
+        guidance:
+          "For a serverless deploy, pass pool_size/max_overflow tuned to your concurrency, or use NullPool with an external pooler like PgBouncer/RDS Proxy so short-lived function invocations don't each hold their own connection.",
       },
     },
   ];

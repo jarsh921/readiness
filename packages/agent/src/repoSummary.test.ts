@@ -21,7 +21,7 @@ describe("buildRepoSummary", () => {
 
   it("matches the pre-refactor snapshot for a Python app (Python-fallback branch)", async () => {
     const summary = await buildRepoSummary(createLocalRepoReader(join(FIXTURES, "sample-python")));
-    expect(summary).toBe("App name: (unknown)\n\nSource files (1):\n  app.py");
+    expect(summary).toBe("App name: (unknown)\n\nSource files (2):\n  app.py\n  service.py");
   });
 
   it("matches the pre-refactor snapshot for a Vite app (generic-JS-fallback + entrypoint-excerpt branch)", async () => {
