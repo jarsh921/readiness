@@ -13,10 +13,14 @@ const nextConfig = {
   // @sparticuz/chromium's .br binary blobs are loaded via a runtime-computed
   // fs path (not a statically-analyzable require), which output file tracing
   // can miss on its own — force-include them for the scan route explicitly.
-  // Unverified against a real Vercel deploy yet; that's exactly what Phase 1
-  // deployment (next task) is for.
+  // Confirmed via a real failed Vercel deploy + Next.js's own docs: in a
+  // monorepo, outputFileTracingIncludes paths always resolve relative to
+  // THIS file's directory (apps/hosted), never outputFileTracingRoot — and
+  // since npm workspaces hoists this package to the monorepo root's
+  // node_modules (confirmed locally: apps/hosted/node_modules has no
+  // @sparticuz/chromium of its own), the path must reach up two levels.
   outputFileTracingIncludes: {
-    "/api/**/*": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/**/*": ["../../node_modules/@sparticuz/chromium/bin/**"],
   },
 };
 
