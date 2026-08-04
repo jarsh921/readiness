@@ -1,22 +1,11 @@
 {
-  "name": "production-readiness-diagnostic",
+  "name": "sample-app-partial-coverage",
+  "version": "0.1.0",
   "private": true,
-  "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
-  "workspaces": [
-    "apps/*",
-    "packages/*",
-    "fixtures/*"
-  ],
-  "scripts": {
-    "build": "tsc -b",
-    "clean": "tsc -b --clean",
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "typescript": "^5.6.3",
-    "vitest": "^2.1.4"
+  "dependencies": {
+    "next": "^14.2.15",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "@sentry/nextjs": "^8.0.0"
   }
 }
