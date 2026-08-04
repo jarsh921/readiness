@@ -6,10 +6,9 @@ import { ScoreBadge } from "./components/ScoreBadge";
 import { PunchList } from "./components/PunchList";
 import { SkippedChecks } from "./components/SkippedChecks";
 import { HistoryPanel } from "./components/HistoryPanel";
-import { AgentTestPanel } from "./components/AgentTestPanel";
+import { AgentTestPanel, type AgentTestResponse } from "./components/AgentTestPanel";
 import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { Hero } from "./components/landing/Hero";
-import { ProblemSection } from "./components/landing/ProblemSection";
 import { ChecksSection } from "./components/landing/ChecksSection";
 import { HowItWorks } from "./components/landing/HowItWorks";
 import { SiteFooter } from "./components/landing/SiteFooter";
@@ -22,6 +21,9 @@ export default function Home() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lastParams, setLastParams] = useState<ScanParams | undefined>();
   const [githubConnectNotice, setGithubConnectNotice] = useState<{ kind: "success" | "error"; message: string } | undefined>();
+  const [agentTestLoading, setAgentTestLoading] = useState(false);
+  const [agentTestError, setAgentTestError] = useState<string | undefined>();
+  const [agentTestResult, setAgentTestResult] = useState<AgentTestResponse | undefined>();
 
   useEffect(() => {
     setHistory(loadHistory());
@@ -47,6 +49,9 @@ export default function Home() {
     setLoading(true);
     setError(undefined);
     setLastParams(params);
+    setAgentTestError(undefined);
+    setAgentTestResult(undefined);
+    let scanSucceeded = false;
 
     try {
       const body = new FormData();
@@ -62,17 +67,46 @@ export default function Home() {
       if (!response.ok) {
         setError(data.error ?? "Scan failed.");
         setResult(undefined);
-        return;
+      } else {
+        const scanResponse = data as ScanResponse;
+        setResult(scanResponse);
+        const target = [params.url, params.file?.name, params.githubRepo].filter(Boolean).join(" + ") || "scan";
+        setHistory(saveHistoryEntry(target, scanResponse));
+        scanSucceeded = true;
       }
-      const scanResponse = data as ScanResponse;
-      setResult(scanResponse);
-      const target = [params.url, params.file?.name, params.githubRepo].filter(Boolean).join(" + ") || "scan";
-      setHistory(saveHistoryEntry(target, scanResponse));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Scan failed.");
       setResult(undefined);
     } finally {
       setLoading(false);
+    }
+
+    if (scanSucceeded && params.agentTest && params.url) {
+      void runAgentTest(params);
+    }
+  }
+
+  async function runAgentTest(params: ScanParams) {
+    setAgentTestLoading(true);
+
+    try {
+      const body = new FormData();
+      body.append("url", params.url!);
+      if (params.file) body.append("file", params.file);
+      body.append("attested", String(params.agentTestAttested));
+
+      const response = await fetch("/api/agent-test", { method: "POST", body });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setAgentTestError(data.error ?? "Agent test failed.");
+        return;
+      }
+      setAgentTestResult(data as AgentTestResponse);
+    } catch (err) {
+      setAgentTestError(err instanceof Error ? err.message : "Agent test failed.");
+    } finally {
+      setAgentTestLoading(false);
     }
   }
 
@@ -111,7 +145,6 @@ export default function Home() {
 
       <div className="mx-auto w-full max-w-5xl px-6">
         <Hero />
-        <ProblemSection />
         <ChecksSection />
         <HowItWorks />
       </div>
@@ -166,7 +199,7 @@ export default function Home() {
 
             <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
 
-            <AgentTestPanel url={lastParams?.url} file={lastParams?.file} />
+            <AgentTestPanel loading={agentTestLoading} error={agentTestError} result={agentTestResult} />
           </div>
         )}
       </div>

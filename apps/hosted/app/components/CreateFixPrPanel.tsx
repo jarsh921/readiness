@@ -57,7 +57,7 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
         type="button"
         onClick={handleOpenPr}
         disabled={loading}
-        className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+        className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
       >
         {loading ? "Opening PR…" : `Open PR with ${fixAvailableCount} auto-fix${fixAvailableCount === 1 ? "" : "es"}`}
       </button>

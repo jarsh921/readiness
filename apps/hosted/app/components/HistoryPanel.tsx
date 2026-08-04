@@ -40,7 +40,7 @@ export function HistoryPanel({
             <button
               type="button"
               onClick={() => onSelect(entry)}
-              className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-surface-raised"
+              className="flex w-full cursor-pointer items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-surface-raised"
             >
               <span className={`font-mono text-xs tabular-nums ${scoreClass(entry.response.readinessScore)}`}>
                 {entry.response.readinessScore}%
@@ -51,7 +51,7 @@ export function HistoryPanel({
           </li>
         ))}
       </ul>
-      <button type="button" onClick={onClear} className="mt-2 text-xs text-ink-faint underline decoration-dotted hover:text-ink-dim">
+      <button type="button" onClick={onClear} className="mt-2 cursor-pointer text-xs text-ink-faint underline decoration-dotted hover:text-ink-dim">
         Clear history
       </button>
     </details>

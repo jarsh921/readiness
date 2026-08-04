@@ -8,6 +8,8 @@ export interface ScanParams {
   file?: File;
   coverageReport?: File;
   githubRepo?: string;
+  agentTest: boolean;
+  agentTestAttested: boolean;
   intake: IntakeAnswers;
 }
 
@@ -51,6 +53,8 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [intakeTouched, setIntakeTouched] = useState(false);
   const [githubStatus, setGithubStatus] = useState<GithubStatus | undefined>();
   const [selectedGithubRepo, setSelectedGithubRepo] = useState<string | undefined>();
+  const [agentTest, setAgentTest] = useState(false);
+  const [agentTestAttested, setAgentTestAttested] = useState(false);
 
   useEffect(() => {
     fetch("/api/github/repos")
@@ -112,6 +116,8 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       file,
       coverageReport,
       githubRepo: selectedGithubRepo,
+      agentTest: Boolean(url.trim()) && agentTest,
+      agentTestAttested,
       intake: {
         ...intake,
         description: intake.description?.trim() || undefined,
@@ -274,10 +280,41 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         </div>
       </details>
 
+      <div className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-3">
+        <label className={`flex items-start gap-2 text-sm ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
+          <input
+            type="checkbox"
+            checked={agentTest}
+            disabled={!url.trim()}
+            onChange={(e) => setAgentTest(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
+          />
+          <span>
+            Also agent-test this site (experimental) — an LLM clicks through a few real user flows in a real browser and reports what
+            actually works, right after the scan finishes.
+            {!url.trim() && <span className="text-ink-faint"> Requires a URL.</span>}
+          </span>
+        </label>
+        {agentTest && url.trim() && (
+          <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
+            <input
+              type="checkbox"
+              checked={agentTestAttested}
+              onChange={(e) => setAgentTestAttested(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-tier-yellow"
+            />
+            <span>
+              I own this site and authorize test actions against it — allows filling out and submitting forms. Unchecked (default) is
+              read-only: it will click around and check pages, but never fill out or submit anything.
+            </span>
+          </label>
+        )}
+      </div>
+
       <button
         type="submit"
         disabled={!canSubmit}
-        className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+        className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
       >
         {loading ? "Scanning…" : "Scan"}
       </button>

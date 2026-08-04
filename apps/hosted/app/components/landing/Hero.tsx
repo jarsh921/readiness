@@ -13,16 +13,19 @@ export function Hero() {
 
   return (
     <section className="flex flex-col gap-10 py-16 sm:py-20">
-      <div className="flex max-w-2xl flex-col gap-5">
-        <p className="font-mono text-xs tracking-wide text-ink-faint">production-readiness scanner for AI-built apps</p>
-        <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">
-          It compiles. It deploys. <span className="text-ink-dim">Is it actually ready?</span>
-        </h1>
-        <p className="text-base leading-relaxed text-ink-dim">
-          Claude, Cursor, Lovable, and v0 are very good at writing code that runs. They&apos;re not as good at the things a senior
-          engineer checks before anything goes live — auth, secrets, error handling, monitoring. StopSlop finds those gaps and hands
-          you a prioritized punch list, not a wall of noise.
-        </p>
+      <div className="flex flex-col gap-4">
+        <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">Ship AI apps with confidence.</h1>
+        <div className="flex flex-col gap-2 text-base leading-relaxed text-ink-dim">
+          <p>Agentic coders build your app but they don&apos;t always verify everything your app needs before launch.</p>
+          <p>A single overlooked issue can damage user trust, expose sensitive data, or bring down your application.</p>
+          <p>
+            Automatically verify security, functionality, reliability, observability, accessibility, and other production
+            essentials in one comprehensive scan.
+          </p>
+          <p>
+            Static checks read your code, an AI agent tests your live URL.
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <a
             href="#scan"
@@ -30,12 +33,12 @@ export function Hero() {
           >
             Scan your app — free
           </a>
-          <span className="text-xs text-ink-faint">No account. No install. Results in under a minute.</span>
+          <span className="text-ink-faint">No account. No install. Results in under a minute.</span>
         </div>
       </div>
 
       <div className="flex flex-col gap-3">
-        <p className="font-mono text-xs text-ink-faint">example scan · a typical AI-built SaaS starter</p>
+        <p className="font-mono text-ink-faint">example scan results</p>
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
           <div className="flex flex-wrap items-center gap-4">
             <ScoreBadge score={EXAMPLE_SCORE} />
