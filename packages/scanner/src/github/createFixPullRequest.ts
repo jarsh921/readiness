@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { FixedFile } from "../fix/computeFixesForPR.js";
+import { githubApiRequest, GitHubPullRequestError } from "./githubApiRequest.js";
 
-const API = "https://api.github.com";
-
-export class GitHubPullRequestError extends Error {}
+export { GitHubPullRequestError } from "./githubApiRequest.js";
 
 export interface CreateFixPullRequestOptions {
   token: string;
@@ -33,18 +32,18 @@ export async function createFixPullRequest(opts: CreateFixPullRequestOptions): P
     throw new GitHubPullRequestError("No changed files to commit.");
   }
 
-  const repoInfo = await gh<{ default_branch: string }>(token, `/repos/${owner}/${repo}`);
+  const repoInfo = await githubApiRequest<{ default_branch: string }>(token, `/repos/${owner}/${repo}`);
   const defaultBranch = repoInfo.default_branch;
 
-  const baseRef = await gh<{ object: { sha: string } }>(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
+  const baseRef = await githubApiRequest<{ object: { sha: string } }>(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
   const baseCommitSha = baseRef.object.sha;
 
-  const baseCommit = await gh<{ tree: { sha: string } }>(token, `/repos/${owner}/${repo}/git/commits/${baseCommitSha}`);
+  const baseCommit = await githubApiRequest<{ tree: { sha: string } }>(token, `/repos/${owner}/${repo}/git/commits/${baseCommitSha}`);
   const baseTreeSha = baseCommit.tree.sha;
 
   const blobs = await Promise.all(
     files.map(async (file) => {
-      const blob = await gh<{ sha: string }>(token, `/repos/${owner}/${repo}/git/blobs`, {
+      const blob = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/blobs`, {
         method: "POST",
         body: { content: file.newContent, encoding: "utf-8" },
       });
@@ -52,7 +51,7 @@ export async function createFixPullRequest(opts: CreateFixPullRequestOptions): P
     }),
   );
 
-  const tree = await gh<{ sha: string }>(token, `/repos/${owner}/${repo}/git/trees`, {
+  const tree = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/trees`, {
     method: "POST",
     body: {
       base_tree: baseTreeSha,
@@ -60,46 +59,21 @@ export async function createFixPullRequest(opts: CreateFixPullRequestOptions): P
     },
   });
 
-  const commit = await gh<{ sha: string }>(token, `/repos/${owner}/${repo}/git/commits`, {
+  const commit = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/commits`, {
     method: "POST",
     body: { message: opts.title, tree: tree.sha, parents: [baseCommitSha] },
   });
 
   const branchName = `readiness-fixes-${randomBytes(4).toString("hex")}`;
-  await gh(token, `/repos/${owner}/${repo}/git/refs`, {
+  await githubApiRequest(token, `/repos/${owner}/${repo}/git/refs`, {
     method: "POST",
     body: { ref: `refs/heads/${branchName}`, sha: commit.sha },
   });
 
-  const pr = await gh<{ html_url: string }>(token, `/repos/${owner}/${repo}/pulls`, {
+  const pr = await githubApiRequest<{ html_url: string }>(token, `/repos/${owner}/${repo}/pulls`, {
     method: "POST",
     body: { title: opts.title, head: branchName, base: defaultBranch, body: opts.body },
   });
 
   return { prUrl: pr.html_url, branchName };
-}
-
-async function gh<T = unknown>(token: string, path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API}${path}`, {
-      method: init?.method ?? "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: init?.body ? JSON.stringify(init.body) : undefined,
-    });
-  } catch (err) {
-    throw new GitHubPullRequestError(err instanceof Error ? `Couldn't reach GitHub: ${err.message}` : "Couldn't reach GitHub.");
-  }
-
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new GitHubPullRequestError(`GitHub API ${init?.method ?? "GET"} ${path} failed (status ${response.status}): ${detail.slice(0, 500)}`);
-  }
-
-  return (await response.json()) as T;
 }

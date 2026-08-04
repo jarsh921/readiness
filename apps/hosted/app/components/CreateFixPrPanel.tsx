@@ -4,6 +4,7 @@ import { useState } from "react";
 
 interface CreateFixPrResponse {
   opened: boolean;
+  reused?: boolean;
   prUrl?: string;
   reason?: string;
   filesChanged?: string[];
@@ -63,16 +64,22 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
 
       {error && <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-3 py-2 text-xs text-tier-red">{error}</p>}
 
-      {result?.opened && result.prUrl && (
-        <p className="rounded-lg border border-tier-green/40 bg-tier-green-dim px-3 py-2 text-xs text-tier-green">
-          Opened{" "}
+      {result?.prUrl && (
+        <p
+          className={
+            result.opened
+              ? "rounded-lg border border-tier-green/40 bg-tier-green-dim px-3 py-2 text-xs text-tier-green"
+              : "rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-ink-dim"
+          }
+        >
+          {result.opened ? "Opened " : "Already open: "}
           <a href={result.prUrl} target="_blank" rel="noreferrer" className="underline">
             {result.prUrl}
           </a>
         </p>
       )}
 
-      {result && !result.opened && (
+      {result && !result.prUrl && (
         <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-3 py-2 text-xs text-tier-yellow">{result.reason}</p>
       )}
     </div>

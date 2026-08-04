@@ -1,5 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { runScan, readRepoFromGitHub, GitHubRepoFetchError, mintInstallationToken, computeFixesForPR, createFixPullRequest, GitHubPullRequestError } from "@readiness/scanner";
+import {
+  runScan,
+  readRepoFromGitHub,
+  GitHubRepoFetchError,
+  mintInstallationToken,
+  computeFixesForPR,
+  createFixPullRequest,
+  findOpenFixPullRequest,
+  GitHubPullRequestError,
+} from "@readiness/scanner";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
 
 export const runtime = "nodejs";
@@ -34,6 +43,13 @@ export async function POST(request: NextRequest) {
 
   try {
     const { token } = await mintInstallationToken({ appId, privateKey, installationId: installState.installationId });
+
+    // Cheap single API call before doing any real work — if a PR from a
+    // prior run is still open, reuse it instead of opening a duplicate.
+    const existing = await findOpenFixPullRequest({ token, owner, repo: repoName });
+    if (existing) {
+      return NextResponse.json({ opened: false, reused: true, prUrl: existing.prUrl, reason: "A PR with pending auto-fixes is already open." });
+    }
 
     // Re-fetch and re-scan fresh rather than trusting client-supplied
     // findings — this request is self-contained and always reflects the
