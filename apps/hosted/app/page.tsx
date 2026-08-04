@@ -14,6 +14,7 @@ import { HowItWorks } from "./components/landing/HowItWorks";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 import { severityTier, effectiveSeverity } from "./lib/severity";
+import { buildFeedbackMailto } from "./lib/feedback";
 
 export default function Home() {
   const [loading, setLoading] = useState(false);
@@ -202,6 +203,19 @@ export default function Home() {
             <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
 
             <AgentTestPanel loading={agentTestLoading} error={agentTestError} result={agentTestResult} />
+
+            <p className="text-center text-xs text-ink-faint">
+              Something look off, or have feedback on this scan?{" "}
+              <a
+                href={buildFeedbackMailto(
+                  `Scan target: ${[lastParams?.url, lastParams?.file?.name, lastParams?.githubRepo].filter(Boolean).join(" + ") || "n/a"}\nReadiness score: ${result.readinessScore}%\n\nFeedback:\n`,
+                )}
+                className="text-ink-dim underline-offset-2 hover:underline"
+              >
+                Let us know
+              </a>
+              .
+            </p>
           </div>
         )}
       </div>
