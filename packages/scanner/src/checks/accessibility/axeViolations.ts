@@ -9,6 +9,19 @@ const IMPACT_TO_SEVERITY: Record<CrawlResult["accessibilityViolations"][number][
   minor: 2,
 };
 
+// Axe's impact tiers measure how completely an element is blocked for
+// assistive-tech users, not real-world business/security consequence — not
+// directly comparable to security's CVSS-anchored severities. Dampens via
+// the existing failureLikelihood field (declared everywhere, set nowhere
+// else in this codebase) rather than changing `severity` itself, so the
+// axe-anchored number stays traceable to what axe actually reported.
+const IMPACT_TO_FAILURE_LIKELIHOOD: Record<CrawlResult["accessibilityViolations"][number]["impact"], number> = {
+  critical: 0.5, // effective 2.5
+  serious: 0.65, // effective 2.6
+  moderate: 0.6, // effective 1.8
+  minor: 0.7, // effective 1.4
+};
+
 interface GroupedViolation {
   ruleId: string;
   impact: CrawlResult["accessibilityViolations"][number]["impact"];
@@ -82,6 +95,7 @@ function toFinding(g: GroupedViolation): Finding {
     title: g.help,
     detail: `axe-core rule "${g.ruleId}" (${g.impact} impact): ${g.totalNodeCount} element(s)${pageNote}. See ${g.helpUrl} for what this rule checks and how to fix it.`,
     severity: IMPACT_TO_SEVERITY[g.impact],
+    failureLikelihood: IMPACT_TO_FAILURE_LIKELIHOOD[g.impact],
     confidence: 0.85,
     applicability: 1,
     remediationTier: "yellow",
@@ -102,6 +116,8 @@ function rollupFinding(count: number): Finding {
     title: `${count} more accessibility rule(s) with violations`,
     detail: `Beyond the ${MAX_FINDINGS} individual findings above, ${count} more axe-core rule(s) had at least one violation. Not itemized individually to avoid an undifferentiated list — a full re-scan or a direct axe-core/Lighthouse run will show the complete set.`,
     severity: 2,
+    // Mixed bag of whatever impact tiers didn't make the top-15 cut.
+    failureLikelihood: 0.6,
     confidence: 0.85,
     applicability: 1,
     remediationTier: "yellow",

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { ScoredFinding } from "@readiness/core";
-import { severityTier } from "../lib/severity";
+import { severityTier, effectiveSeverity } from "../lib/severity";
 
 const TIER_LABEL: Record<ScoredFinding["remediationTier"], string> = {
   green: "auto-fix",
@@ -49,8 +49,11 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
   const sorted = useMemo(() => {
+    // "severity" sorts by the calibrated effectiveSeverity, not the raw
+    // per-domain number, so sort order agrees with the row coloring below.
+    const sortValue = (f: ScoredFinding) => (sortKey === "severity" ? effectiveSeverity(f) : f[sortKey]);
     return [...findings].sort((a, b) => {
-      const diff = a[sortKey] - b[sortKey];
+      const diff = sortValue(a) - sortValue(b);
       return sortDir === "desc" ? -diff : diff;
     });
   }, [findings, sortKey, sortDir]);
@@ -93,10 +96,9 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
 
       <ol className="flex flex-col gap-2">
         {sorted.map((f, i) => (
-        <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(f.severity)]}`}>
+        <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]}`}>
           <details className="group">
             <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
-              <span className="font-mono text-xs text-ink-faint tabular-nums">{String(i + 1).padStart(2, "0")}</span>
               <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
               <span className="flex-1 truncate text-sm text-ink">{f.title}</span>

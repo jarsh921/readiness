@@ -43,6 +43,28 @@ describe("axeViolationsCheck", () => {
     expect(contrast?.severity).toBe(3);
   });
 
+  it("dampens severity via failureLikelihood — real-world impact isn't the same as axe's own impact tiers", async () => {
+    const violations: CrawlResult["accessibilityViolations"] = [
+      { pageUrl: "http://example.com/", ruleId: "image-alt", impact: "critical", help: "Images must have alt text", helpUrl: "https://x/image-alt", nodeCount: 1 },
+      { pageUrl: "http://example.com/", ruleId: "label", impact: "serious", help: "Form elements must have labels", helpUrl: "https://x/label", nodeCount: 1 },
+      { pageUrl: "http://example.com/", ruleId: "color-contrast", impact: "moderate", help: "Elements must meet contrast ratio", helpUrl: "https://x/color-contrast", nodeCount: 1 },
+      { pageUrl: "http://example.com/", ruleId: "region", impact: "minor", help: "Content must be in a landmark", helpUrl: "https://x/region", nodeCount: 1 },
+    ];
+    const findings = await axeViolationsCheck.run(baseInput(fakeLive(violations)));
+    const byId = (id: string) => findings.find((f) => f.id === `accessibility.axe-violations:${id}`);
+
+    expect(byId("image-alt")?.failureLikelihood).toBe(0.5);
+    expect(byId("label")?.failureLikelihood).toBe(0.65);
+    expect(byId("color-contrast")?.failureLikelihood).toBe(0.6);
+    expect(byId("region")?.failureLikelihood).toBe(0.7);
+
+    // Effective severity (severity x failureLikelihood) for even axe's worst
+    // tier stays well below a real security-critical finding (severity 5,
+    // failureLikelihood defaulting to 1 elsewhere in the codebase).
+    const critical = byId("image-alt")!;
+    expect(critical.severity * (critical.failureLikelihood ?? 1)).toBeLessThan(3);
+  });
+
   it("aggregates the same rule across multiple pages into one finding", async () => {
     const violations: CrawlResult["accessibilityViolations"] = [
       { pageUrl: "http://example.com/", ruleId: "label", impact: "critical", help: "Form elements must have labels", helpUrl: "https://x/label", nodeCount: 1 },
@@ -64,6 +86,7 @@ describe("axeViolationsCheck", () => {
     expect(individual).toHaveLength(15);
     expect(rollup).toBeDefined();
     expect(rollup!.title).toContain("3 more");
+    expect(rollup!.failureLikelihood).toBe(0.6);
   });
 
   it("never sets fixAvailable: true", async () => {

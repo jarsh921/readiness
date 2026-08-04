@@ -1,12 +1,12 @@
 import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
-import { severityTier } from "../../lib/severity";
+import { severityTier, effectiveSeverity } from "../../lib/severity";
 
 export function Hero() {
   const severityCounts = EXAMPLE_FINDINGS.reduce(
     (acc, f) => {
-      acc[severityTier(f.severity)]++;
+      acc[severityTier(effectiveSeverity(f))]++;
       return acc;
     },
     { green: 0, yellow: 0, red: 0 },
@@ -17,7 +17,7 @@ export function Hero() {
       <div className="flex flex-col gap-4">
         <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">Ship AI apps with confidence.</h1>
         <div className="flex flex-col gap-2 text-base leading-relaxed text-ink-dim">
-          <p>Agentic coders build your app but they don&apos;t always verify everything your app needs before launch.</p>
+          <p>AI agents build your app but they don&apos;t always verify everything needed before launch.</p>
           <p>A single overlooked issue can damage user trust, expose sensitive data, or bring down your application.</p>
           <p>
             Automatically verify security, functionality, reliability, observability, accessibility, and other production
