@@ -8,6 +8,7 @@ import { detectUncoveredProjects } from "./intake/detectUncoveredProjects.js";
 import { CHECK_REGISTRY } from "./checks/registry.js";
 
 export * from "./fix/index.js";
+export * from "./fix/computeFixesForPR.js";
 export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
 export * from "./repo/readRepoFromZip.js";
@@ -15,6 +16,7 @@ export * from "./repo/readRepoFromGitHub.js";
 export * from "./repo/localRepoReader.js";
 export * from "./repo/overlayRepoHandle.js";
 export * from "./github/mintInstallationToken.js";
+export * from "./github/createFixPullRequest.js";
 
 export interface RunScanOptions {
   repoPath?: string;

@@ -2,7 +2,7 @@ import { writeFile, mkdir, access } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 
-const ERROR_BOUNDARY_TEMPLATE = `'use client';
+export const ERROR_BOUNDARY_TEMPLATE = `'use client';
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (

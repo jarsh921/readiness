@@ -7,6 +7,7 @@ import { PunchList } from "./components/PunchList";
 import { SkippedChecks } from "./components/SkippedChecks";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { AgentTestPanel } from "./components/AgentTestPanel";
+import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 
 export default function Home() {
@@ -90,6 +91,8 @@ export default function Home() {
       )
     : undefined;
 
+  const fixAvailableCount = result ? result.findings.filter((f) => f.remediation.fixAvailable).length : 0;
+
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-12">
       <header className="flex flex-col gap-1">
@@ -138,6 +141,8 @@ export default function Home() {
           <PunchList findings={result.findings} />
 
           <SkippedChecks skipped={result.skipped} />
+
+          <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
 
           <AgentTestPanel url={lastParams?.url} file={lastParams?.file} />
         </div>
