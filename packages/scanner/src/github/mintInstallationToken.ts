@@ -22,7 +22,17 @@ export interface MintInstallationTokenOptions {
  * existing "no persistent state" posture already used for the trial cookie.
  */
 export async function mintInstallationToken(options: MintInstallationTokenOptions): Promise<InstallationToken> {
-  const auth = createAppAuth({ appId: options.appId, privateKey: options.privateKey, request: options.request });
+  // @octokit/auth-app builds its internal state via Object.assign(defaults,
+  // options, ...) — Object.assign copies a key even when its value is
+  // undefined, so explicitly passing `request: undefined` clobbers the
+  // library's own correctly-computed default request function instead of
+  // falling back to it. Only include the key at all when actually overriding
+  // it (tests do; production callers never do).
+  const auth = createAppAuth({
+    appId: options.appId,
+    privateKey: options.privateKey,
+    ...(options.request ? { request: options.request } : {}),
+  });
   const authentication = await auth({ type: "installation", installationId: options.installationId });
   return { token: authentication.token, expiresAt: authentication.expiresAt };
 }

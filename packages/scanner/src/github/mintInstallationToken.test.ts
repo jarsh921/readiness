@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import type { RequestInterface } from "@octokit/types";
 import { mintInstallationToken } from "./mintInstallationToken.js";
@@ -27,6 +27,10 @@ function fakeRequest(data: { token: string; expires_at: string }): RequestInterf
   return fn;
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("mintInstallationToken", () => {
   it("returns the token and expiry from the (mocked) installation access token response", async () => {
     const result = await mintInstallationToken({
@@ -53,5 +57,29 @@ describe("mintInstallationToken", () => {
 
     await mintInstallationToken({ appId: "12345", privateKey, installationId: 987, request });
     expect(called).toBe(true);
+  });
+
+  // Regression test for a real bug found via production dogfooding:
+  // @octokit/auth-app builds its internal state via
+  // Object.assign(defaults, options, ...), which copies a key even when its
+  // value is undefined — explicitly passing `request: undefined` (rather
+  // than omitting the key) clobbered the library's own correctly-computed
+  // default request function, producing a real production 500 ("request is
+  // not a function" locally / minified to "c is not a function" on Vercel).
+  // Every other test in this file always supplies a `request` override, so
+  // none of them exercised the no-override path where this broke.
+  it("falls back to @octokit/auth-app's own default request implementation when no override is given (does not throw 'request is not a function')", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ token: "ghs_default", expires_at: "2026-01-01T00:00:00Z", permissions: {}, repository_selection: "selected" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await mintInstallationToken({ appId: "12345", privateKey, installationId: 987 });
+    expect(result).toEqual({ token: "ghs_default", expiresAt: "2026-01-01T00:00:00Z" });
+    expect(fetchMock).toHaveBeenCalled();
   });
 });
