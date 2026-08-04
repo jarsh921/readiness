@@ -13,6 +13,7 @@ import { ChecksSection } from "./components/landing/ChecksSection";
 import { HowItWorks } from "./components/landing/HowItWorks";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
+import { severityTier } from "./lib/severity";
 
 export default function Home() {
   const [loading, setLoading] = useState(false);
@@ -120,10 +121,10 @@ export default function Home() {
     setHistory([]);
   }
 
-  const tierCounts = result
+  const severityCounts = result
     ? result.findings.reduce(
         (acc, f) => {
-          acc[f.remediationTier]++;
+          acc[severityTier(f.severity)]++;
           return acc;
         },
         { green: 0, yellow: 0, red: 0 },
@@ -179,10 +180,11 @@ export default function Home() {
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center gap-4">
               <ScoreBadge score={result.readinessScore} />
-              {tierCounts && (
+              {severityCounts && (
                 <p className="font-mono text-sm text-ink-dim">
-                  {result.findings.length} findings — <span className="text-tier-green">{tierCounts.green} auto-fix</span>,{" "}
-                  <span className="text-tier-yellow">{tierCounts.yellow} guided</span>, <span className="text-tier-red">{tierCounts.red} decision</span>
+                  {result.findings.length} findings — <span className="text-tier-red">{severityCounts.red} critical</span>,{" "}
+                  <span className="text-tier-yellow">{severityCounts.yellow} moderate</span>,{" "}
+                  <span className="text-tier-green">{severityCounts.green} low</span>
                 </p>
               )}
             </div>

@@ -5,9 +5,9 @@ interface DomainInfo {
 
 const DOMAINS: DomainInfo[] = [
   { name: "Security", examples: ["Exposed secrets", "Missing headers (CSP, HSTS)", "No row-level security policy"] },
+  { name: "Functionality", examples: ["Broken links", "Incomplete test coverage", "Forms missing validation"] },
   { name: "Reliability", examples: ["No error boundary", "N+1 database query in a loop", "No CI pipeline"] },
   { name: "Observability", examples: ["No error monitoring", "No uptime monitoring"] },
-  { name: "Functionality", examples: ["Broken links", "Incomplete test coverage", "Forms missing validation"] },
   { name: "Accessibility", examples: ["Images missing alt text", "Unlabeled form inputs"] },
 ];
 

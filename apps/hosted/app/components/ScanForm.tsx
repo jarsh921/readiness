@@ -129,82 +129,125 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5">
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-ink-dim">Deployed URL</span>
-          <input
-            type="text"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://my-app.vercel.app"
-            className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
-          />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-ink-dim">Or upload your project (.zip, under 4MB)</span>
-          <input
-            type="file"
-            accept=".zip"
-            onChange={handleFileChange}
-            className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
-          />
-        </label>
-      </div>
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-ink-dim">Deployed URL</span>
+            <input
+              type="text"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://my-app.vercel.app"
+              className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
+            />
+          </label>
+          <p className="text-xs text-ink-faint">Live checks — security headers, broken links, forms — crawled with a real browser.</p>
 
-      {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
-
-      <div className="flex flex-col gap-1.5 text-sm">
-        <span className="text-ink-dim">Or connect a GitHub repo</span>
-        {!githubStatus && <p className="text-xs text-ink-faint">Checking connection…</p>}
-        {githubStatus && !githubStatus.connected && (
-          <a
-            href="/api/github/connect"
-            className="self-start rounded-lg border border-border bg-bg px-3 py-2 text-sm text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
-          >
-            Connect GitHub
-          </a>
-        )}
-        {githubStatus && githubStatus.connected && githubStatus.repos && githubStatus.repos.length > 0 && (
-          <select
-            value={selectedGithubRepo ?? ""}
-            onChange={(e) => setSelectedGithubRepo(e.target.value || undefined)}
-            className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
-          >
-            <option value="">— none —</option>
-            {githubStatus.repos.map((r) => (
-              <option key={r.fullName} value={r.fullName}>
-                {r.fullName}
-                {r.private ? " (private)" : ""}
-              </option>
-            ))}
-          </select>
-        )}
-        {githubStatus && githubStatus.connected && (!githubStatus.repos || githubStatus.repos.length === 0) && (
-          <p className="text-xs text-ink-faint">Connected, but no repositories are accessible — check the app's installation settings on GitHub.</p>
-        )}
-        {githubStatus?.error && <p className="text-xs text-tier-red">{githubStatus.error}</p>}
-      </div>
-
-      <details className="rounded-lg border border-border">
-        <summary className="cursor-pointer list-none px-3 py-2 text-sm text-ink-dim">
-          Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your zip</span>
-        </summary>
-        <div className="flex flex-col gap-1.5 border-t border-border px-3 py-3 text-sm">
-          <span className="text-ink-dim">coverage-summary.json, coverage-final.json, coverage.json, or jacoco.xml</span>
-          <input
-            type="file"
-            accept=".json,.xml"
-            onChange={handleCoverageReportChange}
-            className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
-          />
-          {coverageReportError && <p className="text-xs text-tier-red">{coverageReportError}</p>}
+          <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+            <label className={`flex items-start gap-2 text-xs ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
+              <input
+                type="checkbox"
+                checked={agentTest}
+                disabled={!url.trim()}
+                onChange={(e) => setAgentTest(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
+              />
+              <span>
+                Also agent-test this site (experimental) — an LLM clicks through a few real user flows in a real browser and reports
+                what actually works, right after the scan finishes.
+                {!url.trim() && <span className="text-ink-faint"> Requires a URL.</span>}
+              </span>
+            </label>
+            {agentTest && url.trim() && (
+              <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
+                <input
+                  type="checkbox"
+                  checked={agentTestAttested}
+                  onChange={(e) => setAgentTestAttested(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-tier-yellow"
+                />
+                <span>
+                  I own this site and authorize test actions against it — allows filling out and submitting forms. Unchecked
+                  (default) is read-only: it will click around and check pages, but never fill out or submit anything.
+                </span>
+              </label>
+            )}
+          </div>
         </div>
-      </details>
+
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <span className="text-sm text-ink-dim">Your code</span>
+          <div className="flex flex-col gap-3">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="text-xs text-ink-faint">Upload a .zip (under 4MB)</span>
+              <input
+                type="file"
+                accept=".zip"
+                onChange={handleFileChange}
+                className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
+              />
+              {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
+            </label>
+
+            <div className="flex items-center gap-2">
+              <div className="h-px flex-1 bg-border" />
+              <span className="text-xs text-ink-faint">or</span>
+              <div className="h-px flex-1 bg-border" />
+            </div>
+
+            <div className="flex flex-col gap-1.5 text-sm">
+              <span className="text-xs text-ink-faint">Connect a GitHub repo</span>
+              {!githubStatus && <p className="text-xs text-ink-faint">Checking connection…</p>}
+              {githubStatus && !githubStatus.connected && (
+                <a
+                  href="/api/github/connect"
+                  className="self-start rounded-lg border border-border bg-bg px-3 py-2 text-sm text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
+                >
+                  Connect GitHub
+                </a>
+              )}
+              {githubStatus && githubStatus.connected && githubStatus.repos && githubStatus.repos.length > 0 && (
+                <select
+                  value={selectedGithubRepo ?? ""}
+                  onChange={(e) => setSelectedGithubRepo(e.target.value || undefined)}
+                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
+                >
+                  <option value="">— none —</option>
+                  {githubStatus.repos.map((r) => (
+                    <option key={r.fullName} value={r.fullName}>
+                      {r.fullName}
+                      {r.private ? " (private)" : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {githubStatus && githubStatus.connected && (!githubStatus.repos || githubStatus.repos.length === 0) && (
+                <p className="text-xs text-ink-faint">Connected, but no repositories are accessible — check the app's installation settings on GitHub.</p>
+              )}
+              {githubStatus?.error && <p className="text-xs text-tier-red">{githubStatus.error}</p>}
+            </div>
+          </div>
+          <p className="text-xs text-ink-faint">Repo checks — dependency CVEs, missing error handling, exposed secrets, and more.</p>
+
+          <details className="rounded-lg border border-border">
+            <summary className="cursor-pointer list-none px-3 py-2 text-xs text-ink-dim">
+              Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your zip</span>
+            </summary>
+            <div className="flex flex-col gap-1.5 border-t border-border px-3 py-3 text-sm">
+              <span className="text-ink-dim">coverage-summary.json, coverage-final.json, coverage.json, or jacoco.xml</span>
+              <input
+                type="file"
+                accept=".json,.xml"
+                onChange={handleCoverageReportChange}
+                className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
+              />
+              {coverageReportError && <p className="text-xs text-tier-red">{coverageReportError}</p>}
+            </div>
+          </details>
+        </div>
+      </div>
 
       {!url && !file && !selectedGithubRepo && (
-        <p className="text-xs text-ink-faint">
-          A URL gets you live checks (headers, broken links, forms); a zip or connected GitHub repo gets you repo checks (dependency CVEs, missing error
-          handling). Give us any combination.
-        </p>
+        <p className="text-xs text-ink-faint">Give us any combination — a URL alone, code alone, or both.</p>
       )}
 
       <details className="rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
@@ -279,37 +322,6 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
           </div>
         </div>
       </details>
-
-      <div className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-3">
-        <label className={`flex items-start gap-2 text-sm ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
-          <input
-            type="checkbox"
-            checked={agentTest}
-            disabled={!url.trim()}
-            onChange={(e) => setAgentTest(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
-          />
-          <span>
-            Also agent-test this site (experimental) — an LLM clicks through a few real user flows in a real browser and reports what
-            actually works, right after the scan finishes.
-            {!url.trim() && <span className="text-ink-faint"> Requires a URL.</span>}
-          </span>
-        </label>
-        {agentTest && url.trim() && (
-          <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
-            <input
-              type="checkbox"
-              checked={agentTestAttested}
-              onChange={(e) => setAgentTestAttested(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-tier-yellow"
-            />
-            <span>
-              I own this site and authorize test actions against it — allows filling out and submitting forms. Unchecked (default) is
-              read-only: it will click around and check pages, but never fill out or submit anything.
-            </span>
-          </label>
-        )}
-      </div>
 
       <button
         type="submit"

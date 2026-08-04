@@ -1,11 +1,12 @@
 import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
+import { severityTier } from "../../lib/severity";
 
 export function Hero() {
-  const tierCounts = EXAMPLE_FINDINGS.reduce(
+  const severityCounts = EXAMPLE_FINDINGS.reduce(
     (acc, f) => {
-      acc[f.remediationTier]++;
+      acc[severityTier(f.severity)]++;
       return acc;
     },
     { green: 0, yellow: 0, red: 0 },
@@ -33,7 +34,7 @@ export function Hero() {
           >
             Scan your app — free
           </a>
-          <span className="text-ink-faint">No account. No install. Results in under a minute.</span>
+          <span className="text-ink-faint">No account. No install. Fast results.</span>
         </div>
       </div>
 
@@ -43,8 +44,9 @@ export function Hero() {
           <div className="flex flex-wrap items-center gap-4">
             <ScoreBadge score={EXAMPLE_SCORE} />
             <p className="font-mono text-sm text-ink-dim">
-              {EXAMPLE_FINDINGS.length} findings — <span className="text-tier-green">{tierCounts.green} auto-fix</span>,{" "}
-              <span className="text-tier-yellow">{tierCounts.yellow} guided</span>, <span className="text-tier-red">{tierCounts.red} decision</span>
+              {EXAMPLE_FINDINGS.length} findings — <span className="text-tier-red">{severityCounts.red} critical</span>,{" "}
+              <span className="text-tier-yellow">{severityCounts.yellow} moderate</span>,{" "}
+              <span className="text-tier-green">{severityCounts.green} low</span>
             </p>
           </div>
           <PunchList findings={EXAMPLE_FINDINGS} />

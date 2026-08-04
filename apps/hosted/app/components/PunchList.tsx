@@ -1,4 +1,8 @@
+"use client";
+
+import { useMemo, useState } from "react";
 import type { ScoredFinding } from "@readiness/core";
+import { severityTier } from "../lib/severity";
 
 const TIER_LABEL: Record<ScoredFinding["remediationTier"], string> = {
   green: "auto-fix",
@@ -6,10 +10,21 @@ const TIER_LABEL: Record<ScoredFinding["remediationTier"], string> = {
   red: "decision",
 };
 
-const TIER_CLASS: Record<ScoredFinding["remediationTier"], string> = {
-  green: "border-tier-green text-tier-green bg-tier-green-dim",
-  yellow: "border-tier-yellow text-tier-yellow bg-tier-yellow-dim",
-  red: "border-tier-red text-tier-red bg-tier-red-dim",
+// Badge colors are deliberately distinct from the row's severity coloring
+// below — auto-fix/guided/decision is about remediation effort, not risk,
+// and reusing red/yellow/green for both reads as a severity signal it isn't.
+const TIER_BADGE_CLASS: Record<ScoredFinding["remediationTier"], string> = {
+  green: "border-badge-autofix text-badge-autofix bg-badge-autofix-dim",
+  yellow: "border-badge-guided text-badge-guided bg-badge-guided-dim",
+  red: "border-badge-decision text-badge-decision bg-badge-decision-dim",
+};
+
+// The row's left-edge accent is severity, not remediation tier: red needs
+// addressing ASAP, yellow is in between, green is lower priority.
+const SEVERITY_BORDER_CLASS: Record<ReturnType<typeof severityTier>, string> = {
+  red: "border-tier-red",
+  yellow: "border-tier-yellow",
+  green: "border-tier-green",
 };
 
 const DOMAIN_LABEL: Record<ScoredFinding["domain"], string> = {
@@ -20,7 +35,35 @@ const DOMAIN_LABEL: Record<ScoredFinding["domain"], string> = {
   accessibility: "Accessibility",
 };
 
+type SortKey = "severity" | "confidence" | "riskReductionPerEffort";
+type SortDir = "asc" | "desc";
+
+const SORT_OPTIONS: { key: SortKey; label: string }[] = [
+  { key: "severity", label: "Severity" },
+  { key: "confidence", label: "Confidence" },
+  { key: "riskReductionPerEffort", label: "Risk/Effort" },
+];
+
 export function PunchList({ findings }: { findings: ScoredFinding[] }) {
+  const [sortKey, setSortKey] = useState<SortKey>("severity");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const sorted = useMemo(() => {
+    return [...findings].sort((a, b) => {
+      const diff = a[sortKey] - b[sortKey];
+      return sortDir === "desc" ? -diff : diff;
+    });
+  }, [findings, sortKey, sortDir]);
+
+  function handleSort(key: SortKey) {
+    if (key === sortKey) {
+      setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    } else {
+      setSortKey(key);
+      setSortDir("desc");
+    }
+  }
+
   if (findings.length === 0) {
     return (
       <div className="rounded-xl border border-border bg-surface px-6 py-8 text-center text-ink-dim">
@@ -30,13 +73,31 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
   }
 
   return (
-    <ol className="flex flex-col gap-2">
-      {findings.map((f, i) => (
-        <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${TIER_CLASS[f.remediationTier].split(" ")[0]}`}>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-1 px-4">
+        <span className="text-xs text-ink-faint">Sort by</span>
+        {SORT_OPTIONS.map((opt) => (
+          <button
+            key={opt.key}
+            type="button"
+            onClick={() => handleSort(opt.key)}
+            className={`cursor-pointer rounded px-2 py-1 font-mono text-xs transition-colors ${
+              sortKey === opt.key ? "bg-surface-raised text-ink" : "text-ink-faint hover:text-ink-dim"
+            }`}
+          >
+            {opt.label}
+            {sortKey === opt.key && <span className="ml-1">{sortDir === "desc" ? "↓" : "↑"}</span>}
+          </button>
+        ))}
+      </div>
+
+      <ol className="flex flex-col gap-2">
+        {sorted.map((f, i) => (
+        <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(f.severity)]}`}>
           <details className="group">
             <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
               <span className="font-mono text-xs text-ink-faint tabular-nums">{String(i + 1).padStart(2, "0")}</span>
-              <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
+              <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
               <span className="flex-1 truncate text-sm text-ink">{f.title}</span>
               <span className="hidden shrink-0 font-mono text-xs text-ink-faint sm:inline">
@@ -64,6 +125,7 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
           </details>
         </li>
       ))}
-    </ol>
+      </ol>
+    </div>
   );
 }

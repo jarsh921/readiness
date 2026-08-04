@@ -16,6 +16,15 @@
   --color-tier-red: #f0655c;
   --color-tier-red-dim: #3d2321;
 
+  /* Remediation-effort badges (auto-fix/guided/decision) — deliberately not
+     red/yellow/green, which are reserved for severity elsewhere on the page. */
+  --color-badge-autofix: #4ea8f5;
+  --color-badge-autofix-dim: #1c3049;
+  --color-badge-guided: #a78bfa;
+  --color-badge-guided-dim: #2e2650;
+  --color-badge-decision: #94a3b8;
+  --color-badge-decision-dim: #2a313d;
+
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
