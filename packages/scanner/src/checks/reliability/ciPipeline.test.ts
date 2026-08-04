@@ -43,7 +43,7 @@ describe("ciPipelineCheck", () => {
     const findings = await ciPipelineCheck.run(baseInput(fakeRepo({ "package.json": "{}" })));
     expect(findings).toHaveLength(1);
     expect(findings[0].id).toBe("reliability.missing-ci-pipeline:none");
-    expect(findings[0].severity).toBe(3);
+    expect(findings[0].severity).toBe(6);
   });
 
   it("returns [] when a CI config exists and mentions a test command", async () => {
@@ -67,7 +67,7 @@ describe("ciPipelineCheck", () => {
     );
     expect(findings).toHaveLength(1);
     expect(findings[0].id).toBe("reliability.missing-ci-pipeline:no-tests-detected");
-    expect(findings[0].severity).toBe(1);
+    expect(findings[0].severity).toBe(2);
   });
 
   it("detects a GitLab CI config too", async () => {

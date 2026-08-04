@@ -1,4 +1,4 @@
-export type Severity = 1 | 2 | 3 | 4 | 5;
+export type Severity = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
@@ -12,7 +12,7 @@ export interface Finding {
   title: string;
   /** human-readable explanation of what was found */
   detail: string;
-  /** borrowed-authority severity anchor (CVSS/OWASP/WCAG/12-factor), 1-5 */
+  /** borrowed-authority severity anchor (CVSS/OWASP/WCAG/12-factor), 1-10 */
   severity: Severity;
   /** 0-1, detection certainty */
   confidence: number;

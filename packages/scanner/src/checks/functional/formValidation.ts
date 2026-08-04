@@ -35,7 +35,7 @@ export const formValidationCheck: Check = {
         domain: "functional",
         title: "Form without client-side validation",
         detail: `Form on ${form.pageUrl} (${form.selector}): ${reasons.join("; ")}.`,
-        severity: 2,
+        severity: 4,
         confidence: 0.6,
         applicability: 1,
         remediationTier: "yellow",

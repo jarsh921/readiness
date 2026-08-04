@@ -14,14 +14,14 @@ export function effectiveSeverity(f: Pick<Finding, "severity" | "failureLikeliho
 /**
  * Single source of truth for severity → color bucketing, shared by the punch
  * list and the summary counts above it. The yellow/green boundary sits at
- * 2.5, strictly between the integer values 2 and 3, so every domain's
+ * 5, strictly between the integer values 4 and 6, so every domain's
  * untouched integer severity still lands exactly where it did before
- * (5/4→red, 3→yellow, 2/1→green) while a fractional effectiveSeverity from
+ * (10/8→red, 6→yellow, 4/2→green) while a fractional effectiveSeverity from
  * axe's calibration can land cleanly on either side without colliding with
  * an unrelated domain's raw severity.
  */
 export function severityTier(severity: number): SeverityTier {
-  if (severity >= 4) return "red";
-  if (severity >= 2.5) return "yellow";
+  if (severity >= 8) return "red";
+  if (severity >= 5) return "yellow";
   return "green";
 }

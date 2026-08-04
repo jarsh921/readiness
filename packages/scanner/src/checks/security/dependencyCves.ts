@@ -2,11 +2,11 @@ import type { Check, CheckInput, Finding, RepoHandle, Severity } from "@readines
 import { queryOsvForDependencies, type OsvEcosystem, type OsvVulnerability } from "../../osv/client.js";
 
 const SEVERITY_MAP: Record<OsvVulnerability["severity"], Severity> = {
-  CRITICAL: 5,
-  HIGH: 4,
-  MODERATE: 3,
-  LOW: 2,
-  UNKNOWN: 3,
+  CRITICAL: 10,
+  HIGH: 8,
+  MODERATE: 6,
+  LOW: 4,
+  UNKNOWN: 6,
 };
 
 export const dependencyCvesCheck: Check = {
@@ -102,7 +102,7 @@ function mavenCoverageNote(repo: RepoHandle): Finding[] {
       domain: "security",
       title: "Maven dependency scan has partial coverage",
       detail: `Resolved ${coverage.resolved} of ${coverage.total} declared Maven dependencies to a literal version. Versions managed by a parent POM or an imported BOM (common with spring-boot-starter-parent) aren't visible to this scan without running Maven itself, so those dependencies weren't checked against OSV.`,
-      severity: 1,
+      severity: 2,
       confidence: 1,
       applicability: 1,
       remediationTier: "yellow",

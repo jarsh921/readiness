@@ -87,7 +87,7 @@ async function findNPlusOne(
         domain: "reliability",
         title: "Possible N+1 database query",
         detail: `${file}:${i + 1} calls a database/ORM method inside what looks like a loop. If this runs once per item in a collection, it can turn one page load into dozens or hundreds of individual queries.`,
-        severity: 3,
+        severity: 6,
         confidence: 0.4,
         applicability: 1,
         remediationTier: "yellow",
@@ -135,7 +135,7 @@ async function findMissingConnectionPooling(repo: RepoHandle): Promise<Finding[]
       title: "Prisma with no visible connection-pooling configuration",
       detail:
         "This repo uses @prisma/client with a schema.prisma but no pgbouncer/connection_limit/pool_timeout marker was found in the schema's datasource url or .env.example's DATABASE_URL. On a serverless deploy (e.g. Vercel), each function invocation can open its own DB connection — without pooling, real traffic can exhaust your database's connection limit. This can't be fully verified from a repo scan alone (the real production connection string isn't visible here) — confirm your actual DATABASE_URL.",
-      severity: 3,
+      severity: 6,
       confidence: 0.3,
       applicability: 1,
       remediationTier: "red",
@@ -180,7 +180,7 @@ async function findMissingSqlAlchemyPooling(repo: RepoHandle): Promise<Finding[]
       title: "SQLAlchemy with no visible connection-pooling configuration",
       detail:
         "This repo uses SQLAlchemy's create_engine() with no pool_size/pool_pre_ping/NullPool/pgbouncer marker found nearby. On a serverless deploy, each function invocation can open its own DB connection — without pooling, real traffic can exhaust your database's connection limit. This can't be fully verified from a repo scan alone — confirm your actual deploy target and connection settings.",
-      severity: 3,
+      severity: 6,
       confidence: 0.3,
       applicability: 1,
       remediationTier: "red",

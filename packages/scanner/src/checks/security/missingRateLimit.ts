@@ -101,7 +101,7 @@ function rateLimitFinding(file: string): Finding {
     domain: "security",
     title: "API route with no visible rate limiting",
     detail: `${file} accepts a mutating request with no rate-limiting library or identifier found anywhere in the file. Without one, a single client can hit this endpoint as fast as it wants — this may already be handled at the infrastructure/CDN level (e.g. Vercel's or Cloudflare's own edge rate limiting), which this heuristic can't see.`,
-    severity: 3,
+    severity: 6,
     confidence: 0.45,
     applicability: 1,
     remediationTier: "yellow",

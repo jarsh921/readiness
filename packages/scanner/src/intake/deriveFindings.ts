@@ -21,7 +21,7 @@ export function deriveIntakeFindings(intake: IntakeAnswers): Finding[] {
         intake.uptimeMonitoringConfigured === "unknown"
           ? "Uptime monitoring status wasn't confirmed (conservative default assumes it's not set up)."
           : "You told the intake that no uptime monitor is configured. Without one, an outage can go unnoticed until a user reports it.",
-      severity: 3,
+      severity: 6,
       confidence,
       applicability: 1,
       remediationTier: "yellow",

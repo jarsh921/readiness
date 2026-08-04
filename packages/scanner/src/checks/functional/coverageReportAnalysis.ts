@@ -125,13 +125,13 @@ function classifyTier(c: Candidate): { tier: Tier; severity: Finding["severity"]
   const isLowCoverage = c.coveredPct < LOW_COVERAGE_THRESHOLD;
 
   if (isZeroCoverage) {
-    if (c.flagged && sensitive) return { tier: "compound-risk", severity: 5, confidence: 0.75 };
-    if (c.flagged) return { tier: "flagged-untested", severity: 4, confidence: 0.6 };
-    if (sensitive) return { tier: "sensitive-untested", severity: 3, confidence: 0.5 };
+    if (c.flagged && sensitive) return { tier: "compound-risk", severity: 10, confidence: 0.75 };
+    if (c.flagged) return { tier: "flagged-untested", severity: 8, confidence: 0.6 };
+    if (sensitive) return { tier: "sensitive-untested", severity: 6, confidence: 0.5 };
     return undefined;
   }
   if (isLowCoverage && c.flagged && sensitive) {
-    return { tier: "compound-risk-partial", severity: 4, confidence: 0.65 };
+    return { tier: "compound-risk-partial", severity: 8, confidence: 0.65 };
   }
   return undefined;
 }
@@ -205,7 +205,7 @@ function rollupFinding(count: number): Finding {
     domain: "functional",
     title: `${count} more untested file(s) with a correlating risk signal`,
     detail: `Beyond the ${MAX_INDIVIDUAL_FINDINGS} individual findings above, ${count} more file(s) had low/zero coverage plus at least one correlating signal (another finding on the same file, or a security/data-sensitivity match). Not itemized individually to avoid an undifferentiated list — review the coverage report directly for the full set.`,
-    severity: 2,
+    severity: 4,
     confidence: 0.5,
     applicability: 1,
     remediationTier: "yellow",
@@ -223,7 +223,7 @@ function transparencyFinding(unmatchedEntries: number, totalEntries: number): Fi
     domain: "functional",
     title: "Some coverage-report entries couldn't be matched to a file in this scan",
     detail: `${unmatchedEntries} of ${totalEntries} coverage-report file entries couldn't be matched to a file this scan actually saw — often because the report was generated on a different machine with different absolute paths, or the file was excluded from this scan. Those entries weren't cross-referenced.`,
-    severity: 1,
+    severity: 2,
     confidence: 1,
     applicability: 1,
     remediationTier: "green",

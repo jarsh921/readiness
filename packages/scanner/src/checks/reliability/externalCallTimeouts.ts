@@ -97,7 +97,7 @@ export const externalCallTimeoutsCheck: Check = {
             domain: "reliability",
             title: "External call with no visible timeout",
             detail: `${file}:${i + 1} calls out to an external service with no timeout marker nearby. If that service hangs, this request can hang indefinitely.`,
-            severity: 3,
+            severity: 6,
             confidence: 0.45,
             applicability: 1,
             remediationTier: "yellow",

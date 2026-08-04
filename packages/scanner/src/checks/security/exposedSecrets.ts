@@ -45,7 +45,7 @@ export const exposedSecretsCheck: Check = {
         domain: "security",
         title: `Possible exposed secret (${match.type})`,
         detail: `Found a value shaped like a ${match.type.replace(/_/g, " ")} in shipped frontend code: ${match.redacted}. Anything shipped to the browser is visible to every visitor.`,
-        severity: 5,
+        severity: 10,
         confidence: match.confidence,
         applicability: 1,
         remediationTier: "yellow",

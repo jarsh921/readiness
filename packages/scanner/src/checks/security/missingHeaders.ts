@@ -28,7 +28,7 @@ export const missingHeadersCheck: Check = {
         domain: "security",
         title: "Missing recommended security headers",
         detail: `The response is missing: ${missing.map((h) => h.label).join(", ")}.`,
-        severity: 4,
+        severity: 8,
         confidence: 0.9,
         applicability: 1,
         remediationTier: "green",

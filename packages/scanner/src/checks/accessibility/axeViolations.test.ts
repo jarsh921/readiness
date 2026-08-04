@@ -38,9 +38,9 @@ describe("axeViolationsCheck", () => {
     const findings = await axeViolationsCheck.run(baseInput(fakeLive(violations)));
     expect(findings).toHaveLength(2);
     const imageAlt = findings.find((f) => f.id === "accessibility.axe-violations:image-alt");
-    expect(imageAlt?.severity).toBe(5);
+    expect(imageAlt?.severity).toBe(10);
     const contrast = findings.find((f) => f.id === "accessibility.axe-violations:color-contrast");
-    expect(contrast?.severity).toBe(3);
+    expect(contrast?.severity).toBe(6);
   });
 
   it("dampens severity via failureLikelihood — real-world impact isn't the same as axe's own impact tiers", async () => {
@@ -59,10 +59,10 @@ describe("axeViolationsCheck", () => {
     expect(byId("region")?.failureLikelihood).toBe(0.7);
 
     // Effective severity (severity x failureLikelihood) for even axe's worst
-    // tier stays well below a real security-critical finding (severity 5,
+    // tier stays well below a real security-critical finding (severity 10,
     // failureLikelihood defaulting to 1 elsewhere in the codebase).
     const critical = byId("image-alt")!;
-    expect(critical.severity * (critical.failureLikelihood ?? 1)).toBeLessThan(3);
+    expect(critical.severity * (critical.failureLikelihood ?? 1)).toBeLessThan(6);
   });
 
   it("aggregates the same rule across multiple pages into one finding", async () => {

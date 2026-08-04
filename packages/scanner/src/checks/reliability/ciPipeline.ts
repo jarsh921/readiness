@@ -49,7 +49,7 @@ function noCiFinding(): Finding {
     title: "No CI pipeline detected",
     detail:
       "No CI configuration (.github/workflows, .gitlab-ci.yml, .circleci/config.yml, azure-pipelines.yml, or a Jenkinsfile) was found in this repo. Without one, broken code has no automated gate before reaching production.",
-    severity: 3,
+    severity: 6,
     confidence: 0.9,
     applicability: 1,
     remediationTier: "yellow",
@@ -69,7 +69,7 @@ function ciWithoutTestsFinding(files: string[]): Finding {
     domain: "reliability",
     title: "CI pipeline found, but doesn't appear to run tests",
     detail: `Found a CI config (${files.join(", ")}) but it doesn't obviously reference a test command. This is a keyword check, not a real workflow parse — verify manually if your test step is named unusually.`,
-    severity: 1,
+    severity: 2,
     confidence: 0.5,
     applicability: 1,
     remediationTier: "yellow",

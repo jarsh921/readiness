@@ -51,7 +51,7 @@ export const missingRlsCheck: Check = {
           title: "Supabase client used, no local RLS policy files found",
           detail:
             "A Supabase client is initialized in this repo, but no SQL migration/policy files were found under supabase/. This may mean row-level security is unconfigured — or it may just be configured directly in the Supabase dashboard, which this heuristic can't see.",
-          severity: 5,
+          severity: 10,
           confidence: HEURISTIC_CONFIDENCE,
           applicability: 1,
           remediationTier: "red",
@@ -77,7 +77,7 @@ export const missingRlsCheck: Check = {
           title: "Firebase client used, no local security rules files found",
           detail:
             "A Firebase client is initialized in this repo, but no firestore.rules/storage.rules files were found. This may mean the project is running on default (open or fully-locked) rules.",
-          severity: 5,
+          severity: 10,
           confidence: HEURISTIC_CONFIDENCE,
           applicability: 1,
           remediationTier: "red",

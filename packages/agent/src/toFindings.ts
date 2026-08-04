@@ -2,9 +2,9 @@ import type { Finding, Severity } from "@readiness/core";
 import type { FlowResult } from "./types.js";
 
 const CRITICALITY_SEVERITY: Record<"low" | "medium" | "high", Severity> = {
-  low: 2,
-  medium: 3,
-  high: 5,
+  low: 4,
+  medium: 6,
+  high: 10,
 };
 
 // Model-judged, not deterministically detected — reflect that in confidence

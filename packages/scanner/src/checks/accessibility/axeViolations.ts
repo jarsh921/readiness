@@ -3,10 +3,10 @@ import type { Check, CheckInput, CrawlResult, Finding, Severity } from "@readine
 const MAX_FINDINGS = 15;
 
 const IMPACT_TO_SEVERITY: Record<CrawlResult["accessibilityViolations"][number]["impact"], Severity> = {
-  critical: 5,
-  serious: 4,
-  moderate: 3,
-  minor: 2,
+  critical: 10,
+  serious: 8,
+  moderate: 6,
+  minor: 4,
 };
 
 // Axe's impact tiers measure how completely an element is blocked for
@@ -16,10 +16,10 @@ const IMPACT_TO_SEVERITY: Record<CrawlResult["accessibilityViolations"][number][
 // else in this codebase) rather than changing `severity` itself, so the
 // axe-anchored number stays traceable to what axe actually reported.
 const IMPACT_TO_FAILURE_LIKELIHOOD: Record<CrawlResult["accessibilityViolations"][number]["impact"], number> = {
-  critical: 0.5, // effective 2.5
-  serious: 0.65, // effective 2.6
-  moderate: 0.6, // effective 1.8
-  minor: 0.7, // effective 1.4
+  critical: 0.5, // effective 5.0
+  serious: 0.65, // effective 5.2
+  moderate: 0.6, // effective 3.6
+  minor: 0.7, // effective 2.8
 };
 
 interface GroupedViolation {
@@ -115,7 +115,7 @@ function rollupFinding(count: number): Finding {
     domain: "accessibility",
     title: `${count} more accessibility rule(s) with violations`,
     detail: `Beyond the ${MAX_FINDINGS} individual findings above, ${count} more axe-core rule(s) had at least one violation. Not itemized individually to avoid an undifferentiated list — a full re-scan or a direct axe-core/Lighthouse run will show the complete set.`,
-    severity: 2,
+    severity: 4,
     // Mixed bag of whatever impact tiers didn't make the top-15 cut.
     failureLikelihood: 0.6,
     confidence: 0.85,

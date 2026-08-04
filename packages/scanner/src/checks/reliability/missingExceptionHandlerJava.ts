@@ -41,7 +41,7 @@ export const missingExceptionHandlerJavaCheck: Check = {
         title: "No Spring global exception handler found",
         detail:
           "This looks like a Spring project (org.springframework dependency present) with no @ControllerAdvice/@RestControllerAdvice class found. Unhandled exceptions in a controller fall through to Spring's default error response instead of a controlled, consistent error shape.",
-        severity: 3,
+        severity: 6,
         confidence: 0.7,
         applicability: 1,
         remediationTier: "yellow",

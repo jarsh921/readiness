@@ -15,7 +15,7 @@ export const brokenLinksCheck: Check = {
       domain: "functional",
       title: "Broken internal link",
       detail: `${link.fromUrl} links to ${link.toUrl}, which returned ${link.status === 0 ? "no response (timeout/connection error)" : `HTTP ${link.status}`}.`,
-      severity: 2,
+      severity: 4,
       confidence: 0.9,
       applicability: 1,
       remediationTier: "yellow",

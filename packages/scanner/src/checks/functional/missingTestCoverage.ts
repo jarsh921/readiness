@@ -90,7 +90,7 @@ function noTestsFinding(ecosystem: Ecosystem): Finding {
     domain: "functional",
     title: "No automated tests found",
     detail: `No test files matching common ${ecosystem} conventions were found in this repo.`,
-    severity: 4,
+    severity: 8,
     confidence: 0.85,
     applicability: 1,
     remediationTier: "yellow",
@@ -110,7 +110,7 @@ function noE2eFinding(): Finding {
     title: "No browser/e2e automation tests found",
     detail:
       "No test-automation framework (Playwright, Cypress, Puppeteer, Selenium, WebdriverIO) was found as a dependency, but this looks like a UI app worth testing end-to-end.",
-    severity: 2,
+    severity: 4,
     confidence: 0.85,
     applicability: 1,
     remediationTier: "yellow",

@@ -70,7 +70,7 @@ describe("coverageReportAnalysisCheck", () => {
     expect(findings).toEqual([]);
   });
 
-  it("emits a severity-5 compound-risk finding for 0% coverage + flagged + sensitive", async () => {
+  it("emits a severity-10 compound-risk finding for 0% coverage + flagged + sensitive", async () => {
     const repo = fakeRepo({
       "coverage/coverage-summary.json": JSON.stringify({
         "src/webhooks/stripeWebhook.ts": { lines: { pct: 0 } },
@@ -82,12 +82,12 @@ describe("coverageReportAnalysisCheck", () => {
     );
     const compound = findings.find((f) => f.id.includes("compound-risk:"));
     expect(compound).toBeDefined();
-    expect(compound!.severity).toBe(5);
+    expect(compound!.severity).toBe(10);
     expect(compound!.confidence).toBe(0.75);
     expect(compound!.locator?.file).toBe("src/webhooks/stripeWebhook.ts");
   });
 
-  it("emits a severity-4 finding for 0% coverage + flagged only (no sensitivity match)", async () => {
+  it("emits a severity-8 finding for 0% coverage + flagged only (no sensitivity match)", async () => {
     const repo = fakeRepo({
       "coverage/coverage-summary.json": JSON.stringify({
         "src/utils/format.ts": { lines: { pct: 0 } },
@@ -99,11 +99,11 @@ describe("coverageReportAnalysisCheck", () => {
     );
     const flagged = findings.find((f) => f.id.includes("flagged-untested:"));
     expect(flagged).toBeDefined();
-    expect(flagged!.severity).toBe(4);
+    expect(flagged!.severity).toBe(8);
     expect(flagged!.confidence).toBe(0.6);
   });
 
-  it("emits a severity-3 finding for 0% coverage + sensitivity match only (no other finding)", async () => {
+  it("emits a severity-6 finding for 0% coverage + sensitivity match only (no other finding)", async () => {
     const repo = fakeRepo({
       "coverage/coverage-summary.json": JSON.stringify({
         "src/auth/login.ts": { lines: { pct: 0 } },
@@ -113,7 +113,7 @@ describe("coverageReportAnalysisCheck", () => {
     const findings = await coverageReportAnalysisCheck.run(baseInput(repo));
     const sensitive = findings.find((f) => f.id.includes("sensitive-untested:"));
     expect(sensitive).toBeDefined();
-    expect(sensitive!.severity).toBe(3);
+    expect(sensitive!.severity).toBe(6);
     expect(sensitive!.confidence).toBe(0.5);
   });
 
@@ -141,7 +141,7 @@ describe("coverageReportAnalysisCheck", () => {
     expect(findings).toEqual([]);
   });
 
-  it("emits a severity-4 compound-risk-partial finding for 1-29% coverage + flagged + sensitive", async () => {
+  it("emits a severity-8 compound-risk-partial finding for 1-29% coverage + flagged + sensitive", async () => {
     const repo = fakeRepo({
       "coverage/coverage-summary.json": JSON.stringify({
         "src/auth/login.ts": { lines: { pct: 15 } },
@@ -153,7 +153,7 @@ describe("coverageReportAnalysisCheck", () => {
     );
     const partial = findings.find((f) => f.id.includes("compound-risk-partial:"));
     expect(partial).toBeDefined();
-    expect(partial!.severity).toBe(4);
+    expect(partial!.severity).toBe(8);
     expect(partial!.confidence).toBe(0.65);
   });
 
@@ -186,7 +186,7 @@ describe("coverageReportAnalysisCheck", () => {
     const findings = await coverageReportAnalysisCheck.run(baseInput(repo));
     const transparency = findings.find((f) => f.id === "functional.coverage-report-analysis:unmatched-entries");
     expect(transparency).toBeDefined();
-    expect(transparency!.severity).toBe(1);
+    expect(transparency!.severity).toBe(2);
     expect(transparency!.confidence).toBe(1);
   });
 });

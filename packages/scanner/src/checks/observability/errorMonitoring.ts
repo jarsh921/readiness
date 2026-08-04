@@ -21,7 +21,7 @@ export const errorMonitoringCheck: Check = {
         domain: "observability",
         title: "No error-monitoring integration detected",
         detail: "No Sentry (or equivalent) dependency or script tag was found. Without this, exceptions thrown in production have nowhere to be logged or alerted on.",
-        severity: 3,
+        severity: 6,
         confidence,
         applicability: 1,
         remediationTier: npmDetected ? "green" : "yellow",
