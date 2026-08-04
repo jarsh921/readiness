@@ -5,3 +5,4 @@ dist/
 .env*.local
 scan-output.json
 .next/
+.vercel/
