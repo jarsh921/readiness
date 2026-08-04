@@ -8,6 +8,11 @@ import { SkippedChecks } from "./components/SkippedChecks";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { AgentTestPanel } from "./components/AgentTestPanel";
 import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
+import { Hero } from "./components/landing/Hero";
+import { ProblemSection } from "./components/landing/ProblemSection";
+import { ChecksSection } from "./components/landing/ChecksSection";
+import { HowItWorks } from "./components/landing/HowItWorks";
+import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 
 export default function Home() {
@@ -94,59 +99,79 @@ export default function Home() {
   const fixAvailableCount = result ? result.findings.filter((f) => f.remediation.fixAvailable).length : 0;
 
   return (
-    <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-12">
-      <header className="flex flex-col gap-1">
-        <h1 className="font-mono text-lg font-semibold text-ink">readiness</h1>
-        <p className="text-sm text-ink-dim">Point it at a deployed URL and/or upload your project. Get a prioritized punch list, not a wall of noise.</p>
-      </header>
+    <main className="flex flex-col">
+      <nav className="border-b border-border">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+          <span className="font-mono text-sm font-semibold text-ink">StopSlop</span>
+          <a href="#scan" className="text-xs text-ink-dim transition-colors hover:text-ink">
+            Scan your app
+          </a>
+        </div>
+      </nav>
 
-      {githubConnectNotice && (
-        <p
-          className={
-            githubConnectNotice.kind === "success"
-              ? "rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-3 text-sm text-tier-green"
-              : "rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red"
-          }
-        >
-          {githubConnectNotice.message}
-        </p>
-      )}
+      <div className="mx-auto w-full max-w-5xl px-6">
+        <Hero />
+        <ProblemSection />
+        <ChecksSection />
+        <HowItWorks />
+      </div>
 
-      <ScanForm loading={loading} onSubmit={handleScan} />
+      <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl font-semibold text-ink">Scan your app</h2>
+          <p className="text-sm text-ink-dim">Point it at a deployed URL and/or upload your project. Get a prioritized punch list, not a wall of noise.</p>
+        </div>
 
-      <HistoryPanel entries={history} onSelect={handleSelectHistory} onClear={handleClearHistory} />
+        {githubConnectNotice && (
+          <p
+            className={
+              githubConnectNotice.kind === "success"
+                ? "rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-3 text-sm text-tier-green"
+                : "rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red"
+            }
+          >
+            {githubConnectNotice.message}
+          </p>
+        )}
 
-      {error && <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red">{error}</p>}
+        <ScanForm loading={loading} onSubmit={handleScan} />
 
-      {loading && !result && <p className="text-sm text-ink-dim">Scanning — crawling your app in a real browser can take a bit…</p>}
+        <HistoryPanel entries={history} onSelect={handleSelectHistory} onClear={handleClearHistory} />
 
-      {result && (
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-wrap items-center gap-4">
-            <ScoreBadge score={result.readinessScore} />
-            {tierCounts && (
-              <p className="font-mono text-sm text-ink-dim">
-                {result.findings.length} findings — <span className="text-tier-green">{tierCounts.green} auto-fix</span>,{" "}
-                <span className="text-tier-yellow">{tierCounts.yellow} guided</span>, <span className="text-tier-red">{tierCounts.red} decision</span>
+        {error && <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red">{error}</p>}
+
+        {loading && !result && <p className="text-sm text-ink-dim">Scanning — crawling your app in a real browser can take a bit…</p>}
+
+        {result && (
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-wrap items-center gap-4">
+              <ScoreBadge score={result.readinessScore} />
+              {tierCounts && (
+                <p className="font-mono text-sm text-ink-dim">
+                  {result.findings.length} findings — <span className="text-tier-green">{tierCounts.green} auto-fix</span>,{" "}
+                  <span className="text-tier-yellow">{tierCounts.yellow} guided</span>, <span className="text-tier-red">{tierCounts.red} decision</span>
+                </p>
+              )}
+            </div>
+
+            {result.repoWarnings && result.repoWarnings.length > 0 && (
+              <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-4 py-3 text-xs text-tier-yellow">
+                {result.repoWarnings.join(" ")}
               </p>
             )}
+
+            <PunchList findings={result.findings} />
+
+            <SkippedChecks skipped={result.skipped} />
+
+            <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
+
+            <AgentTestPanel url={lastParams?.url} file={lastParams?.file} />
           </div>
+        )}
+      </div>
 
-          {result.repoWarnings && result.repoWarnings.length > 0 && (
-            <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-4 py-3 text-xs text-tier-yellow">
-              {result.repoWarnings.join(" ")}
-            </p>
-          )}
-
-          <PunchList findings={result.findings} />
-
-          <SkippedChecks skipped={result.skipped} />
-
-          <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
-
-          <AgentTestPanel url={lastParams?.url} file={lastParams?.file} />
-        </div>
-      )}
+      <SiteFooter />
     </main>
   );
 }
