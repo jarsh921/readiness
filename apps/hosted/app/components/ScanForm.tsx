@@ -75,14 +75,15 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       .catch(() => setGithubStatus({ connected: false }));
   }, []);
 
-  const urlValidation = validateUrl(url);
+  const normalizedUrl = normalizeUrl(url);
+  const urlValidation = validateUrl(normalizedUrl);
 
   const canSubmit =
     !loading &&
     !fileError &&
     !coverageReportError &&
     urlValidation.valid &&
-    (url.trim().length > 0 || file !== undefined || selectedGithubRepo !== undefined);
+    (normalizedUrl.trim().length > 0 || file !== undefined || selectedGithubRepo !== undefined);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
@@ -123,14 +124,15 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (normalizedUrl !== url) setUrl(normalizedUrl);
     if (!urlValidation.valid) setUrlTouched(true);
     if (!canSubmit) return;
     onSubmit({
-      url: url.trim() || undefined,
+      url: normalizedUrl.trim() || undefined,
       file,
       coverageReport,
       githubRepo: selectedGithubRepo,
-      agentTest: Boolean(url.trim()) && agentTest,
+      agentTest: Boolean(normalizedUrl.trim()) && agentTest,
       agentTestAttested,
       intake: {
         ...intake,
@@ -231,7 +233,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              onBlur={() => setUrlTouched(true)}
+              onBlur={() => {
+                setUrlTouched(true);
+                if (normalizedUrl !== url) setUrl(normalizedUrl);
+              }}
               placeholder="https://my-app.vercel.app"
               className={`rounded-lg border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 ${
                 urlTouched && !urlValidation.valid
@@ -243,11 +248,11 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
           </label>
 
           <div className="flex flex-col gap-1.5 border-t border-border pt-3">
-            <label className={`flex items-start gap-2 text-xs ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
+            <label className={`flex items-start gap-2 text-xs ${normalizedUrl.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
               <input
                 type="checkbox"
                 checked={agentTest}
-                disabled={!url.trim()}
+                disabled={!normalizedUrl.trim()}
                 onChange={(e) => setAgentTest(e.target.checked)}
                 className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
               />
@@ -255,7 +260,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                 Also agent-test this site — an LLM tests real user flows.
               </span>
             </label>
-            {agentTest && url.trim() && (
+            {agentTest && normalizedUrl.trim() && (
               <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
                 <input
                   type="checkbox"
@@ -364,6 +369,18 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   );
 }
 
+// Nobody types "https://" into a URL field by habit — infer it for a bare
+// domain (e.g. "vercel.com", "vercel.com:8080") rather than rejecting it.
+// Anything that already names a scheme (ftp://, mailto:, etc. — always via
+// "://" for the http/https case this field actually supports) is left alone
+// so validateUrl can reject it with an accurate reason instead of silently
+// mangling it.
+function normalizeUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("://")) return trimmed;
+  return `https://${trimmed}`;
+}
+
 function validateUrl(value: string): { valid: boolean; error?: string } {
   const trimmed = value.trim();
   if (!trimmed) return { valid: true };
@@ -372,11 +389,18 @@ function validateUrl(value: string): { valid: boolean; error?: string } {
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { valid: false, error: "Not a valid URL — include the protocol, e.g. https://my-app.vercel.app" };
+    return { valid: false, error: "Doesn't look like a valid URL — check for typos." };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { valid: false, error: "URL must start with http:// or https://" };
+    return { valid: false, error: "URL must be http:// or https:// — other protocols aren't scannable." };
+  }
+
+  // The URL constructor percent-encodes junk like spaces into the hostname
+  // instead of rejecting it (e.g. "not a url" -> "not%20a%20url"), so it
+  // parses "successfully" as nonsense. A real hostname never contains "%".
+  if (!parsed.hostname || parsed.hostname.includes("%")) {
+    return { valid: false, error: "Doesn't look like a valid URL — check for typos." };
   }
 
   return { valid: true };
