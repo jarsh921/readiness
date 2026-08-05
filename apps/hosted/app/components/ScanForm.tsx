@@ -33,6 +33,12 @@ const MAX_ZIP_BYTES = 4 * 1024 * 1024;
 // conventional basenames can be mapped back to a real report path.
 const RECOGNIZED_COVERAGE_REPORT_NAMES = ["coverage-summary.json", "coverage-final.json", "coverage.json", "jacoco.xml"];
 
+const SUPPORTED_ECOSYSTEMS = [
+  { label: "JavaScript / TypeScript", detail: "npm" },
+  { label: "Python", detail: "pip" },
+  { label: "Java", detail: "Maven" },
+];
+
 // Same conservative defaults the CLI's --yes flag uses — biased toward
 // flagging more, not less, when a question is left unanswered.
 const CONSERVATIVE_DEFAULTS: Omit<IntakeAnswers, "source"> = {
@@ -227,6 +233,14 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             </div>
           </div>
           <p className="text-xs text-ink-faint">Repo checks — dependency CVEs, missing error handling, exposed secrets, and more.</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-ink-faint">Code checks currently support:</span>
+            {SUPPORTED_ECOSYSTEMS.map((eco) => (
+              <span key={eco.label} className="rounded-full border border-border bg-surface-raised px-2.5 py-1 font-mono text-ink-dim">
+                {eco.label} <span className="text-ink-faint">({eco.detail})</span>
+              </span>
+            ))}
+          </div>
 
           <details className="rounded-lg border border-border">
             <summary className="cursor-pointer list-none px-3 py-2 text-xs text-ink-dim">

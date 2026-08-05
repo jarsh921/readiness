@@ -11,7 +11,6 @@ import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { Hero } from "./components/landing/Hero";
 import { ChecksSection } from "./components/landing/ChecksSection";
 import { HowItWorks } from "./components/landing/HowItWorks";
-import { SupportedStacks } from "./components/landing/SupportedStacks";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 import { severityTier, effectiveSeverity } from "./lib/severity";
@@ -169,8 +168,6 @@ export default function Home() {
             {githubConnectNotice.message}
           </p>
         )}
-
-        <SupportedStacks />
 
         <ScanForm loading={loading} onSubmit={handleScan} />
 
