@@ -139,7 +139,7 @@ export default function Home() {
     <main className="flex flex-col">
       <nav className="border-b border-border">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <span className="font-mono text-sm font-semibold text-ink">StopSlop</span>
+          <span className="font-mono text-sm font-semibold text-ink">SlopStopper</span>
           <a href="#scan" className="text-xs text-ink-dim transition-colors hover:text-ink">
             Scan your app
           </a>

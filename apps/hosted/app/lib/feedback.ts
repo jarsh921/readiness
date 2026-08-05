@@ -2,7 +2,7 @@ const FEEDBACK_EMAIL = "jarsh921@gmail.com";
 
 /** Pre-fills a mailto: with scan context (target + score) when available, so reports come in with something to triage against. */
 export function buildFeedbackMailto(details?: string): string {
-  const subject = encodeURIComponent("StopSlop feedback");
+  const subject = encodeURIComponent("SlopStopper feedback");
   const body = details ? `&body=${encodeURIComponent(details)}` : "";
   return `mailto:${FEEDBACK_EMAIL}?subject=${subject}${body}`;
 }

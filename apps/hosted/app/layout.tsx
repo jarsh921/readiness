@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "readiness",
+  title: "SlopStopper",
   description: "Production-readiness scan for your live app",
 };
 

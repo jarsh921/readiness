@@ -4,7 +4,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-border py-8">
       <div className="mx-auto flex max-w-5xl flex-col gap-2 px-6 text-xs text-ink-faint sm:flex-row sm:items-center sm:justify-between">
-        <p>StopSlop — free to scan, no account required.</p>
+        <p>SlopStopper — free to scan, no account required.</p>
         <div className="flex items-center gap-4">
           <a href={buildFeedbackMailto()} className="text-ink-dim underline-offset-2 hover:underline">
             Found a bug? Have feedback?
