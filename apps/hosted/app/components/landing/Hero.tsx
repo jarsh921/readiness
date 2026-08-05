@@ -20,11 +20,11 @@ export function Hero() {
           <p>AI agents build your app but they don&apos;t always verify everything needed before launch.</p>
           <p>A single overlooked issue can damage user trust, expose sensitive data, or bring down your application.</p>
           <p>
-            Automatically verify security, functionality, reliability, observability, accessibility, and other production
-            essentials in one comprehensive scan.
+            Automatically verify security, functionality, reliability, observability, and accessibility,
+             in one comprehensive scan.
           </p>
           <p>
-            Static checks read your code, an AI agent tests your live URL.
+            Static checks read your code, your live URL is crawled, and an AI agent tests your site.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 pt-1">

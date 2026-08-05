@@ -51,6 +51,7 @@ const CONSERVATIVE_DEFAULTS: Omit<IntakeAnswers, "source"> = {
 
 export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (params: ScanParams) => void }) {
   const [url, setUrl] = useState("");
+  const [urlTouched, setUrlTouched] = useState(false);
   const [file, setFile] = useState<File | undefined>();
   const [fileError, setFileError] = useState<string | undefined>();
   const [coverageReport, setCoverageReport] = useState<File | undefined>();
@@ -74,8 +75,14 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       .catch(() => setGithubStatus({ connected: false }));
   }, []);
 
+  const urlValidation = validateUrl(url);
+
   const canSubmit =
-    !loading && !fileError && !coverageReportError && (url.trim().length > 0 || file !== undefined || selectedGithubRepo !== undefined);
+    !loading &&
+    !fileError &&
+    !coverageReportError &&
+    urlValidation.valid &&
+    (url.trim().length > 0 || file !== undefined || selectedGithubRepo !== undefined);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
@@ -116,6 +123,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!urlValidation.valid) setUrlTouched(true);
     if (!canSubmit) return;
     onSubmit({
       url: url.trim() || undefined,
@@ -136,55 +144,19 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-ink-dim">Deployed URL</span>
-            <input
-              type="text"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://my-app.vercel.app"
-              className="rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
-            />
-          </label>
-          <p className="text-xs text-ink-faint">Live checks — security headers, broken links, forms — crawled with a real browser.</p>
-
-          <div className="flex flex-col gap-1.5 border-t border-border pt-3">
-            <label className={`flex items-start gap-2 text-xs ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
-              <input
-                type="checkbox"
-                checked={agentTest}
-                disabled={!url.trim()}
-                onChange={(e) => setAgentTest(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
-              />
-              <span>
-                Also agent-test this site (experimental) — an LLM clicks through a few real user flows in a real browser and reports
-                what actually works, right after the scan finishes.
-                {!url.trim() && <span className="text-ink-faint"> Requires a URL.</span>}
-              </span>
-            </label>
-            {agentTest && url.trim() && (
-              <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
-                <input
-                  type="checkbox"
-                  checked={agentTestAttested}
-                  onChange={(e) => setAgentTestAttested(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-tier-yellow"
-                />
-                <span>
-                  I own this site and authorize test actions against it — allows filling out and submitting forms. Unchecked
-                  (default) is read-only: it will click around and check pages, but never fill out or submit anything.
-                </span>
-              </label>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
           <span className="text-sm text-ink-dim">Your code</span>
+                    <p className="text-xs text-ink-faint">Repo checks — dependency CVEs, missing error handling, exposed secrets, and more.</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-ink-faint">Code checks currently support:</span>
+            {SUPPORTED_ECOSYSTEMS.map((eco) => (
+              <span key={eco.label} className="rounded-full border border-border bg-surface-raised px-2.5 py-1 font-mono text-ink-dim">
+                {eco.label} <span className="text-ink-faint">({eco.detail})</span>
+              </span>
+            ))}
+          </div>
           <div className="flex flex-col gap-3">
+            <span className="text-xs text-ink-faint">Upload a .zip (under 4MB)</span>
             <label className="flex flex-col gap-1.5 text-sm">
-              <span className="text-xs text-ink-faint">Upload a .zip (under 4MB)</span>
               <input
                 type="file"
                 accept=".zip"
@@ -201,14 +173,13 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             </div>
 
             <div className="flex flex-col gap-1.5 text-sm">
-              <span className="text-xs text-ink-faint">Connect a GitHub repo</span>
               {!githubStatus && <p className="text-xs text-ink-faint">Checking connection…</p>}
               {githubStatus && !githubStatus.connected && (
                 <a
                   href="/api/github/connect"
                   className="self-start rounded-lg border border-border bg-bg px-3 py-2 text-sm text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
                 >
-                  Connect GitHub
+                  Connect a GitHub Repo
                 </a>
               )}
               {githubStatus && githubStatus.connected && githubStatus.repos && githubStatus.repos.length > 0 && (
@@ -232,19 +203,13 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
               {githubStatus?.error && <p className="text-xs text-tier-red">{githubStatus.error}</p>}
             </div>
           </div>
-          <p className="text-xs text-ink-faint">Repo checks — dependency CVEs, missing error handling, exposed secrets, and more.</p>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-ink-faint">Code checks currently support:</span>
-            {SUPPORTED_ECOSYSTEMS.map((eco) => (
-              <span key={eco.label} className="rounded-full border border-border bg-surface-raised px-2.5 py-1 font-mono text-ink-dim">
-                {eco.label} <span className="text-ink-faint">({eco.detail})</span>
-              </span>
-            ))}
-          </div>
 
-          <details className="rounded-lg border border-border">
-            <summary className="cursor-pointer list-none px-3 py-2 text-xs text-ink-dim">
-              Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your zip</span>
+          <details className="group rounded-lg border border-border">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs text-ink-dim hover:text-ink">
+              <span>
+                Have a coverage report? <span className="text-ink-faint">— only needed if it&apos;s not already in your code</span>
+              </span>
+              <ChevronIcon className="shrink-0 text-ink-faint transition-transform group-open:rotate-90" />
             </summary>
             <div className="flex flex-col gap-1.5 border-t border-border px-3 py-3 text-sm">
               <span className="text-ink-dim">coverage-summary.json, coverage-final.json, coverage.json, or jacoco.xml</span>
@@ -258,15 +223,66 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             </div>
           </details>
         </div>
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-ink-dim">Deployed URL</span>
+            <p className="text-xs text-ink-faint">Live checks — security headers, broken links, forms — crawled with a real browser.</p>
+            <input
+              type="text"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onBlur={() => setUrlTouched(true)}
+              placeholder="https://my-app.vercel.app"
+              className={`rounded-lg border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 ${
+                urlTouched && !urlValidation.valid
+                  ? "border-tier-red focus:border-tier-red focus:ring-tier-red"
+                  : "border-border focus:border-tier-green focus:ring-tier-green"
+              }`}
+            />
+            {urlTouched && !urlValidation.valid && <p className="text-xs text-tier-red">{urlValidation.error}</p>}
+          </label>
+
+          <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+            <label className={`flex items-start gap-2 text-xs ${url.trim() ? "text-ink" : "cursor-not-allowed text-ink-faint"}`}>
+              <input
+                type="checkbox"
+                checked={agentTest}
+                disabled={!url.trim()}
+                onChange={(e) => setAgentTest(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-tier-yellow disabled:cursor-not-allowed"
+              />
+              <span>
+                Also agent-test this site — an LLM tests real user flows.
+              </span>
+            </label>
+            {agentTest && url.trim() && (
+              <label className="ml-6 flex items-start gap-2 text-xs text-ink-dim">
+                <input
+                  type="checkbox"
+                  checked={agentTestAttested}
+                  onChange={(e) => setAgentTestAttested(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-tier-yellow"
+                />
+                <span>
+                  I own this site and authorize test actions against it — allows filling out and submitting forms. Unchecked
+                  (default) is read-only: it will click around and check pages, but never fill out or submit anything.
+                </span>
+              </label>
+            )}
+          </div>
+        </div>
       </div>
 
       {!url && !file && !selectedGithubRepo && (
         <p className="text-xs text-ink-faint">Give us any combination — a URL alone, code alone, or both.</p>
       )}
 
-      <details className="rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
-        <summary className="cursor-pointer list-none px-3 py-2 text-sm text-ink-dim">
-          Context questions <span className="text-ink-faint">— optional, sharpens a couple of findings</span>
+      <details className="group rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm text-ink-dim hover:text-ink">
+          <span>
+            Context questions <span className="text-ink-faint">— optional, sharpens analysis</span>
+          </span>
+          <ChevronIcon className="shrink-0 text-ink-faint transition-transform group-open:rotate-90" />
         </summary>
         <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
           <label className="flex flex-col gap-1.5 text-sm">
@@ -348,8 +364,34 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   );
 }
 
+function validateUrl(value: string): { valid: boolean; error?: string } {
+  const trimmed = value.trim();
+  if (!trimmed) return { valid: true };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: "Not a valid URL — include the protocol, e.g. https://my-app.vercel.app" };
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { valid: false, error: "URL must start with http:// or https://" };
+  }
+
+  return { valid: true };
+}
+
 function parseTriState(value: string): boolean | "unknown" {
   if (value === "true") return true;
   if (value === "false") return false;
   return "unknown";
+}
+
+function ChevronIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" className={`h-3.5 w-3.5 ${className ?? ""}`} aria-hidden="true">
+      <path d="M7.5 5l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
 }

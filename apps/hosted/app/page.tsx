@@ -154,7 +154,7 @@ export default function Home() {
       <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
         <div className="flex flex-col gap-1">
           <h2 className="text-xl font-semibold text-ink">Scan your app</h2>
-          <p className="text-sm text-ink-dim">Point it at a deployed URL and/or upload your project. Get a prioritized punch list, not a wall of noise.</p>
+          <p className="text-sm text-ink-dim">Upload your code and/or give us your deployed URL.</p>
         </div>
 
         {githubConnectNotice && (
