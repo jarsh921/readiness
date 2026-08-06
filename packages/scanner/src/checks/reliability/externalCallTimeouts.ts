@@ -29,6 +29,37 @@ const LANGUAGE_PATTERNS: LanguagePattern[] = [
 const CONTEXT_WINDOW = 2;
 const MAX_FINDINGS = 15;
 
+// A line like `"...describes fetch()/axios() call sites..."` (e.g. this very
+// file's own `description` field) contains the literal token "fetch(" inside
+// a quoted string, not a real call — masking quoted spans before matching
+// callSite prevents the check from flagging its own prose about itself.
+// Single-line only, matching the rest of this checker's per-line model; a
+// template literal spanning multiple lines isn't tracked across lines.
+function maskStringLiterals(line: string): string {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\") {
+        out += "  ";
+        i++;
+        continue;
+      }
+      out += ch === quote ? ch : " ";
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 // Catches the common `fetch(url, requestOptions)` / `requests.get(url, opts)`
 // shape — a bare identifier passed as an argument, as opposed to an inline
 // object literal (which the ±2-line NEARBY_TIMEOUT_MARKERS check already
@@ -81,7 +112,7 @@ export const externalCallTimeoutsCheck: Check = {
         const lines = content.split("\n");
         for (let i = 0; i < lines.length; i++) {
           if (findings.length >= MAX_FINDINGS) break;
-          if (!pattern.callSite.test(lines[i])) continue;
+          if (!pattern.callSite.test(maskStringLiterals(lines[i]))) continue;
 
           const windowStart = Math.max(0, i - CONTEXT_WINDOW);
           const windowEnd = Math.min(lines.length, i + CONTEXT_WINDOW + 1);
