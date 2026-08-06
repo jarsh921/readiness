@@ -8,7 +8,11 @@ export function ScoreBadge({ score }: { score: number }) {
   const tier = tierFor(score);
 
   return (
-    <div className={`flex items-center gap-4 rounded-xl border ${tier.border} ${tier.bg} px-6 py-4`}>
+    <div
+      role="status"
+      aria-label={`Readiness score: ${score}%, ${tier.label}`}
+      className={`flex items-center gap-4 rounded-xl border ${tier.border} ${tier.bg} px-6 py-4`}
+    >
       <span className={`font-mono text-5xl font-semibold tabular-nums ${tier.text}`}>{score}%</span>
       <div className="flex flex-col">
         <span className="text-sm font-medium text-ink">readiness score</span>

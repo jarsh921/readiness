@@ -25,8 +25,17 @@ export interface PageDriver {
 
 const REF_ATTR = "data-agent-ref";
 
+// "summary" (a <details> disclosure toggle) has an *implicit* ARIA role of
+// button, invisible to a plain [role='button'] attribute selector since
+// nothing ever writes that role onto the DOM node — it's computed, not
+// literal. Found live: a whole punch list of findings (each row is a
+// <details><summary>) and the "Context questions"/"Have a coverage report?"
+// accordions were completely invisible to the agent as a result — it had no
+// way to expand or even notice them, and reasonably (if wrongly) latched
+// onto the nearest score-labeled thing it COULD see (a history-panel
+// button) as if that were how to view scan results.
 const SEMANTIC_SELECTOR =
-  "button, a[href], input, textarea, select, [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitem'], [role='switch'], [role='combobox'], [role='searchbox']";
+  "button, a[href], input, textarea, select, summary, [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitem'], [role='switch'], [role='combobox'], [role='searchbox'], [role='status']";
 const NON_SEMANTIC_SELECTOR = "[onclick], [tabindex]:not([tabindex='-1'])";
 
 // Client-hydration race, found while dogfooding against a real app: a
