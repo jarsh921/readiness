@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { mintInstallationToken } from "@readiness/scanner";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
+import { logError, logWarn } from "../../../lib/log";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,7 @@ export async function GET(request: NextRequest) {
       },
     });
     if (!reposResponse.ok) {
+      logWarn("api/github/repos", "installation repositories fetch failed", `GET /installation/repositories -> ${reposResponse.status}`);
       return NextResponse.json({ connected: true, repos: [], error: "Couldn't list repositories for this installation." });
     }
     const data = (await reposResponse.json()) as { repositories: InstallationRepo[] };
@@ -40,6 +42,7 @@ export async function GET(request: NextRequest) {
       repos: data.repositories.map((r) => ({ fullName: r.full_name, private: r.private })),
     });
   } catch (err) {
+    logError("api/github/repos", "failed to list repositories", err);
     const message = err instanceof Error ? err.message : "Couldn't list repositories.";
     return NextResponse.json({ connected: true, repos: [], error: message });
   }

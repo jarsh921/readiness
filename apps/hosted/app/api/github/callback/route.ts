@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { PENDING_INSTALL_COOKIE_NAME, GITHUB_INSTALL_COOKIE_NAME, isValidPendingInstallCookie, serializeGithubInstall } from "../../../lib/githubInstallCookie";
+import { logWarn } from "../../../lib/log";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,8 @@ export async function GET(request: NextRequest) {
   const installationIdRaw = url.searchParams.get("installation_id");
   const code = url.searchParams.get("code");
 
-  function redirectError(reason: string) {
+  function redirectError(reason: string, cause?: unknown) {
+    logWarn("api/github/callback", `redirecting with connectError=${reason}`, cause);
     const target = new URL("/", request.url);
     target.searchParams.set("connectError", reason);
     return NextResponse.redirect(target);
@@ -56,10 +58,10 @@ export async function GET(request: NextRequest) {
       body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
     });
     const tokenData = (await tokenResponse.json()) as OAuthTokenResponse;
-    if (!tokenData.access_token) return redirectError("oauth-failed");
+    if (!tokenData.access_token) return redirectError("oauth-failed", "no access_token in response");
     userToken = tokenData.access_token;
-  } catch {
-    return redirectError("oauth-failed");
+  } catch (err) {
+    return redirectError("oauth-failed", err);
   }
 
   // Ownership verification — the load-bearing security check. Never skip
@@ -75,11 +77,11 @@ export async function GET(request: NextRequest) {
         "X-GitHub-Api-Version": "2022-11-28",
       },
     });
-    if (!installationsResponse.ok) return redirectError("verify-failed");
+    if (!installationsResponse.ok) return redirectError("verify-failed", `GET /user/installations -> ${installationsResponse.status}`);
     const data = (await installationsResponse.json()) as { installations: UserInstallation[] };
     ownedInstallationIds = data.installations.map((installation) => installation.id);
-  } catch {
-    return redirectError("verify-failed");
+  } catch (err) {
+    return redirectError("verify-failed", err);
   }
 
   if (!ownedInstallationIds.includes(installationId)) {

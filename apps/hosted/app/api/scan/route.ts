@@ -14,6 +14,7 @@ import {
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import type { IntakeAnswers, RepoHandle } from "@readiness/core";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../lib/githubInstallCookie";
+import { logError, logWarn } from "../../lib/log";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -74,7 +75,8 @@ export async function POST(request: NextRequest) {
   let formData: FormData;
   try {
     formData = await request.formData();
-  } catch {
+  } catch (err) {
+    logWarn("api/scan", "invalid form data", err);
     return NextResponse.json({ error: "Invalid form data." }, { status: 400 });
   }
 
@@ -112,6 +114,7 @@ export async function POST(request: NextRequest) {
       if (result.warnings.length > 0) repoWarnings = result.warnings;
     } catch (err) {
       if (err instanceof ZipRejectedError) {
+        logWarn("api/scan", "zip rejected", err.message);
         return NextResponse.json({ error: err.message }, { status: 400 });
       }
       throw err;
@@ -142,6 +145,7 @@ export async function POST(request: NextRequest) {
       if (result.warnings.length > 0) repoWarnings = result.warnings;
     } catch (err) {
       if (err instanceof GitHubRepoFetchError) {
+        logWarn("api/scan", "github repo fetch rejected", err.message);
         return NextResponse.json({ error: err.message }, { status: 400 });
       }
       throw err;
@@ -174,6 +178,7 @@ export async function POST(request: NextRequest) {
     // launching a browser at the target.
     const guard = await checkUrlIsSafeToCrawl(url);
     if (!guard.allowed) {
+      logWarn("api/scan", "url blocked by ssrf guard", { url, reason: guard.reason });
       return NextResponse.json({ error: `Can't scan that URL: ${guard.reason}` }, { status: 400 });
     }
   }
@@ -212,6 +217,7 @@ export async function POST(request: NextRequest) {
       repoWarnings,
     });
   } catch (err) {
+    logError("api/scan", "scan failed", err);
     const message = err instanceof Error ? err.message : "Scan failed.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

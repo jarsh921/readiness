@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { checkUrlIsSafeToCrawl, localLaunchOptions, serverlessLaunchOptions, readRepoFromZip, ZipRejectedError } from "@readiness/scanner";
 import { runAgentTestsAgainstUrl } from "@readiness/agent";
 import { parseTrialState, serializeSigned, remainingRuns, TRIAL_COOKIE_NAME } from "../../lib/trialCookie";
+import { logError, logWarn } from "../../lib/log";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -33,7 +34,8 @@ export async function POST(request: NextRequest) {
   let formData: FormData;
   try {
     formData = await request.formData();
-  } catch {
+  } catch (err) {
+    logWarn("api/agent-test", "invalid form data", err);
     return NextResponse.json({ error: "Invalid form data." }, { status: 400 });
   }
 
@@ -50,6 +52,7 @@ export async function POST(request: NextRequest) {
 
   const guard = await checkUrlIsSafeToCrawl(url);
   if (!guard.allowed) {
+    logWarn("api/agent-test", "url blocked by ssrf guard", { url, reason: guard.reason });
     return NextResponse.json({ error: `Can't agent-test that URL: ${guard.reason}` }, { status: 400 });
   }
 
@@ -65,6 +68,7 @@ export async function POST(request: NextRequest) {
       repo = result.repo;
     } catch (err) {
       if (err instanceof ZipRejectedError) {
+        logWarn("api/agent-test", "zip rejected", err.message);
         return NextResponse.json({ error: err.message }, { status: 400 });
       }
       throw err;
@@ -99,6 +103,7 @@ export async function POST(request: NextRequest) {
     });
     return response;
   } catch (err) {
+    logError("api/agent-test", "agent test failed", err);
     const message = err instanceof Error ? err.message : "Agent test failed.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

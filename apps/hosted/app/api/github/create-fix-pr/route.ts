@@ -10,6 +10,7 @@ import {
   GitHubPullRequestError,
 } from "@readiness/scanner";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
+import { logError, logWarn } from "../../../lib/log";
 
 export const runtime = "nodejs";
 // A repo fetch + full scan + a handful of GitHub write calls — same
@@ -20,7 +21,8 @@ export async function POST(request: NextRequest) {
   let body: { owner?: unknown; repo?: unknown };
   try {
     body = await request.json();
-  } catch {
+  } catch (err) {
+    logWarn("api/github/create-fix-pr", "invalid request body", err);
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
@@ -86,8 +88,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ opened: true, prUrl, filesChanged: changedFiles.map((f) => f.path) });
   } catch (err) {
     if (err instanceof GitHubRepoFetchError || err instanceof GitHubPullRequestError) {
+      logWarn("api/github/create-fix-pr", "rejected", err.message);
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
+    logError("api/github/create-fix-pr", "failed to open fix PR", err);
     const message = err instanceof Error ? err.message : "Couldn't open a fix PR.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
