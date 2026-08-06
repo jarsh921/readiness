@@ -16,5 +16,9 @@
     "playwright": "^1.48.2",
     "playwright-core": "^1.62.1",
     "globby": "^14.0.2"
+  },
+  "devDependencies": {
+    "micromatch": "^4.0.8",
+    "@types/micromatch": "^4.0.10"
   }
 }

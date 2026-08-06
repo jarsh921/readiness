@@ -1,12 +1,15 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
 
+// "**/" prefixed so this still finds the file when someone zips/selects a
+// whole monorepo instead of the specific app directory (e.g. apps/web/app/
+// error.tsx) — the app itself doesn't have to sit at the scanned root.
 const NEXT_ERROR_FILES = [
-  "app/error.tsx",
-  "app/error.jsx",
-  "app/error.js",
-  "src/app/error.tsx",
-  "src/app/error.jsx",
-  "src/app/error.js",
+  "**/app/error.tsx",
+  "**/app/error.jsx",
+  "**/app/error.js",
+  "**/src/app/error.tsx",
+  "**/src/app/error.jsx",
+  "**/src/app/error.js",
 ];
 
 export const errorBoundaryCheck: Check = {

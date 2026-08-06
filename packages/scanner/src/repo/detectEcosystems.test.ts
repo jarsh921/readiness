@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
+import { isMatch } from "micromatch";
 import type { RepoReader } from "@readiness/core";
 import { detectEcosystems } from "./detectEcosystems.js";
 import { createLocalRepoReader } from "./localRepoReader.js";
@@ -13,19 +14,7 @@ function fakeReader(files: string[]): RepoReader {
     },
     async glob(pattern: string | string[]) {
       const patterns = Array.isArray(pattern) ? pattern : [pattern];
-      // simple exact-match glob stand-in: only the literal patterns this module actually issues
-      const matched = new Set<string>();
-      for (const p of patterns) {
-        if (p === "*/pom.xml") {
-          for (const f of files) {
-            const parts = f.split("/");
-            if (parts.length === 2 && parts[1] === "pom.xml") matched.add(f);
-          }
-        } else if (files.includes(p)) {
-          matched.add(p);
-        }
-      }
-      return [...matched];
+      return files.filter((f) => isMatch(f, patterns));
     },
   };
 }
@@ -41,7 +30,7 @@ describe("detectEcosystems", () => {
     expect(eco).toContain("pip");
   });
 
-  it("detects maven from root + one-level-down pom.xml, excluding target/ (fixtures/sample-maven)", async () => {
+  it("detects maven from a pom.xml at any depth, excluding target/ (fixtures/sample-maven)", async () => {
     const eco = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-maven")));
     expect(eco).toContain("maven");
   });
@@ -52,12 +41,16 @@ describe("detectEcosystems", () => {
     expect(fake).toEqual(local);
   });
 
-  it("DI parity: maven detected one level down, not two", async () => {
-    const oneLevelDown = await detectEcosystems(fakeReader(["module-a/pom.xml"]));
-    expect(oneLevelDown).toContain("maven");
+  it("detects maven/pip at any depth — a monorepo zipped at its root shouldn't blind these checks to a nested service", async () => {
+    // Matches the depth mavenManifest.ts/pythonManifest.ts (the actual
+    // dependency parsers) already search at — this check gating those
+    // checks off despite real deps being found and parsed would be a
+    // genuine false negative, not just a cosmetic mismatch.
+    const twoLevelsDown = await detectEcosystems(fakeReader(["apps/backend/services/pom.xml"]));
+    expect(twoLevelsDown).toContain("maven");
 
-    const twoLevelsDown = await detectEcosystems(fakeReader(["nested/module-a/pom.xml"]));
-    expect(twoLevelsDown).not.toContain("maven");
+    const nestedPip = await detectEcosystems(fakeReader(["apps/api/requirements.txt"]));
+    expect(nestedPip).toContain("pip");
   });
 
   it("returns no ecosystems for an empty repo", async () => {

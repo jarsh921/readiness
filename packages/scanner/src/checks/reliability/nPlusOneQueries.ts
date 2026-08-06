@@ -1,5 +1,6 @@
 import type { Check, CheckInput, Finding, RepoHandle } from "@readiness/core";
 import { stripCStyleComments, stripPythonComments } from "../../util/stripComments.js";
+import { allDependencyNames } from "../../repo/allDependencyNames.js";
 
 const NPM_GLOBS = ["**/*.{ts,tsx,js,jsx}", "!**/*.test.*", "!**/*.spec.*", "!dist/**", "!.next/**"];
 const NPM_CALL_SITE = /\.(findUnique|findFirst|findMany|create|update|delete)\s*\(|\.query\s*\(/;
@@ -105,7 +106,7 @@ async function findNPlusOne(
 }
 
 async function findMissingConnectionPooling(repo: RepoHandle): Promise<Finding[]> {
-  if (!allDependencyNames(repo.packageJson).has("@prisma/client")) return [];
+  if (!(await allDependencyNames(repo)).has("@prisma/client")) return [];
 
   const schemaFiles = await repo.glob(["**/schema.prisma"]);
   if (schemaFiles.length === 0) return [];
@@ -122,8 +123,16 @@ async function findMissingConnectionPooling(repo: RepoHandle): Promise<Finding[]
     }
   }
   if (!hasPoolingMarker) {
-    const envExample = await repo.readFile(".env.example");
-    if (envExample && POOLING_MARKER.test(stripCStyleComments(envExample))) hasPoolingMarker = true;
+    // "**/" prefixed so this still finds a monorepo-nested app's own
+    // .env.example, not just one at the scanned root.
+    const envExampleFiles = await repo.glob(["**/.env.example"]);
+    for (const path of envExampleFiles) {
+      const envExample = await repo.readFile(path);
+      if (envExample && POOLING_MARKER.test(stripCStyleComments(envExample))) {
+        hasPoolingMarker = true;
+        break;
+      }
+    }
   }
   if (hasPoolingMarker) return [];
 
@@ -192,15 +201,4 @@ async function findMissingSqlAlchemyPooling(repo: RepoHandle): Promise<Finding[]
       },
     },
   ];
-}
-
-function allDependencyNames(packageJson: Record<string, unknown>): Set<string> {
-  const names = new Set<string>();
-  for (const field of ["dependencies", "devDependencies"]) {
-    const deps = packageJson[field];
-    if (deps && typeof deps === "object") {
-      for (const name of Object.keys(deps as Record<string, unknown>)) names.add(name);
-    }
-  }
-  return names;
 }

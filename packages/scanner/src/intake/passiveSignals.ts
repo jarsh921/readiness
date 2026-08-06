@@ -1,6 +1,7 @@
 import type { PassiveSignals, RepoHandle } from "@readiness/core";
 import type { FetchedPage } from "../live/fetchPage.js";
 import { detectEcosystems } from "../repo/detectEcosystems.js";
+import { allDependencyNames } from "../repo/allDependencyNames.js";
 
 export interface PassiveSignalInput {
   repo?: RepoHandle;
@@ -13,7 +14,7 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
   if (input.repo) {
     signals.detectedEcosystems = await detectEcosystems(input.repo);
 
-    const deps = allDependencyNames(input.repo.packageJson);
+    const deps = await allDependencyNames(input.repo);
     if (deps.has("next")) signals.detectedFramework = "next";
     signals.hasSupabaseClient = deps.has("@supabase/supabase-js");
     signals.hasFirebaseClient = deps.has("firebase") || deps.has("firebase-admin");
@@ -40,15 +41,4 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
 
   signals.detectedFramework ??= "unknown";
   return signals;
-}
-
-function allDependencyNames(packageJson: Record<string, unknown>): Set<string> {
-  const names = new Set<string>();
-  for (const field of ["dependencies", "devDependencies"]) {
-    const deps = packageJson[field];
-    if (deps && typeof deps === "object") {
-      for (const name of Object.keys(deps as Record<string, unknown>)) names.add(name);
-    }
-  }
-  return names;
 }

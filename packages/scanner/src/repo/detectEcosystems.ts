@@ -7,18 +7,24 @@ import type { Ecosystem, RepoReader } from "@readiness/core";
  * deps would make the CVE check silently read as "scanned, clean" when it
  * actually resolved zero dependencies.
  *
- * Root-only for npm/pip, root-or-one-level-down for maven — reproduces the
- * previous readdir/stat-based bounded detection via pattern shape instead
- * of manual directory walking, so it works identically over a real
- * directory, a zip's in-memory file map, or (future) a GitHub tree.
+ * Root-only for npm (an npm-workspace monorepo always has ONE package.json
+ * at the true root, so this alone is enough — the real gap for a monorepo
+ * is dependency-NAME extraction, handled separately by
+ * allDependencyNames.ts aggregating every nested package.json). pip and
+ * maven search at any depth, matching the actual dependency parsers
+ * (pythonManifest.ts / mavenManifest.ts) exactly — those already look
+ * recursively, so a shallower check here would gate off checks for
+ * dependencies the scan already found and parsed, a real (not cosmetic)
+ * false negative for a nested service in a monorepo (e.g. apps/api/
+ * requirements.txt or apps/backend/pom.xml several levels down).
  */
 export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
   const [npmMatch, pipMatch, mavenMatch] = await Promise.all([
     reader.glob(["package.json"]),
-    reader.glob(["requirements*.txt"]),
-    reader.glob(["pom.xml", "*/pom.xml"]),
+    reader.glob(["**/requirements*.txt"]),
+    reader.glob(["**/pom.xml"]),
   ]);
 
   if (npmMatch.length > 0) ecosystems.push("npm");

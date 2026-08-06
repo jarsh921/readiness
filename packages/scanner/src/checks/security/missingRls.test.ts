@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { isMatch } from "micromatch";
 import type { CheckInput, PassiveSignals, RepoHandle } from "@readiness/core";
 import { missingRlsCheck } from "./missingRls.js";
 
@@ -10,17 +11,7 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     },
     async glob(pattern: string | string[]) {
       const patterns = Array.isArray(pattern) ? pattern : [pattern];
-      return Object.keys(files).filter((f) =>
-        patterns.some((p) => {
-          if (p.startsWith("supabase/") || p === "firestore.rules" || p === "storage.rules") return f === p || (p.endsWith("**/*.sql") && f.startsWith("supabase/") && f.endsWith(".sql"));
-          const suffixMatch = /\{([^}]+)\}/.exec(p);
-          if (suffixMatch) {
-            const exts = suffixMatch[1].split(",");
-            return exts.some((ext) => f.endsWith(`.${ext}`)) && !f.includes(".test.") && !f.includes(".spec.");
-          }
-          return f === p;
-        }),
-      );
+      return Object.keys(files).filter((f) => isMatch(f, patterns) && !f.includes(".test.") && !f.includes(".spec."));
     },
     packageJson: {},
     resolvedDependencyVersions: new Map(),
@@ -68,6 +59,15 @@ describe("missingRlsCheck — Supabase", () => {
     const findings = await missingRlsCheck.run(baseInput(repo, { hasSupabaseClient: true }));
     expect(findings).toEqual([]);
   });
+
+  it("finds Supabase policy files nested under a monorepo app directory, not just at the scanned root", async () => {
+    const repo = fakeRepo({
+      "apps/web/lib/supabaseClient.ts": 'import { createClient } from "@supabase/supabase-js";\nconst supabase = createClient(url, key);',
+      "apps/web/supabase/migrations/001_init.sql": "create policy ...",
+    });
+    const findings = await missingRlsCheck.run(baseInput(repo, { hasSupabaseClient: true }));
+    expect(findings).toEqual([]);
+  });
 });
 
 describe("missingRlsCheck — Firebase", () => {
@@ -89,6 +89,15 @@ describe("missingRlsCheck — Firebase", () => {
     const findings = await missingRlsCheck.run(baseInput(repo, { hasFirebaseClient: true }));
     expect(findings).toHaveLength(1);
     expect(findings[0].locator).toEqual({ file: "lib/admin.ts" });
+  });
+
+  it("finds firestore.rules nested under a monorepo app directory, not just at the scanned root", async () => {
+    const repo = fakeRepo({
+      "apps/web/lib/firebase.ts": 'import { initializeApp } from "firebase/app";\nconst app = initializeApp(config);',
+      "apps/web/firestore.rules": "rules_version = '2';",
+    });
+    const findings = await missingRlsCheck.run(baseInput(repo, { hasFirebaseClient: true }));
+    expect(findings).toEqual([]);
   });
 });
 

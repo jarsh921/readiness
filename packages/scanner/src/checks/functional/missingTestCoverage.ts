@@ -1,4 +1,5 @@
 import type { Check, CheckInput, Ecosystem, Finding, PassiveSignals, RepoHandle } from "@readiness/core";
+import { allDependencyNames } from "../../repo/allDependencyNames.js";
 
 // Presence/absence only — never a numeric "coverage %". A real percentage
 // requires running the repo's own test suite with instrumentation
@@ -52,7 +53,7 @@ export const missingTestCoverageCheck: Check = {
     if (ecosystems.includes("npm") && !untestedEcosystems.has("npm")) {
       const hasUi = await hasNpmUi(repo, input.ctx.passiveSignals.detectedFramework);
       if (hasUi) {
-        const deps = allDependencyNames(repo.packageJson);
+        const deps = await allDependencyNames(repo);
         const hasE2e = NPM_E2E_DEPS.some((dep) => deps.has(dep));
         if (!hasE2e) findings.push(noE2eFinding());
       }
@@ -65,22 +66,14 @@ export const missingTestCoverageCheck: Check = {
 async function hasNpmUi(repo: RepoHandle, detectedFramework: PassiveSignals["detectedFramework"]): Promise<boolean> {
   if (detectedFramework === "next") return true;
 
-  const deps = allDependencyNames(repo.packageJson);
+  const deps = await allDependencyNames(repo);
   if (NPM_UI_DEPS.some((dep) => deps.has(dep))) return true;
 
-  const htmlFiles = await repo.glob(["index.html", "public/index.html"]);
+  // "**/" prefixed (which already covers a nested public/index.html too)
+  // so this still finds the entry HTML when someone zips/selects a whole
+  // monorepo instead of the specific app directory.
+  const htmlFiles = await repo.glob(["**/index.html"]);
   return htmlFiles.length > 0;
-}
-
-function allDependencyNames(packageJson: Record<string, unknown>): Set<string> {
-  const names = new Set<string>();
-  for (const field of ["dependencies", "devDependencies"]) {
-    const deps = packageJson[field];
-    if (deps && typeof deps === "object") {
-      for (const name of Object.keys(deps as Record<string, unknown>)) names.add(name);
-    }
-  }
-  return names;
 }
 
 function noTestsFinding(ecosystem: Ecosystem): Finding {

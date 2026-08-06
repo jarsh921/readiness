@@ -86,10 +86,19 @@ export const corsMisconfigCheck: Check = {
   },
 };
 
-async function deriveNextApiRoutePaths(repo: RepoHandle): Promise<string[]> {
-  const routeFiles = await repo.glob(["app/**/route.ts", "app/**/route.js", "app/**/route.tsx"]);
+/** Exported for direct unit testing — pure and repo-only, no need to also stand up a fake `live` to exercise it. */
+export async function deriveNextApiRoutePaths(repo: RepoHandle): Promise<string[]> {
+  // "**/" prefixed so this still finds routes when someone zips/selects a
+  // whole monorepo instead of the specific app directory (e.g.
+  // apps/web/app/api/foo/route.ts) — the app itself doesn't have to sit at
+  // the scanned root.
+  const routeFiles = await repo.glob(["**/app/**/route.ts", "**/app/**/route.js", "**/app/**/route.tsx"]);
   return routeFiles.map((file) => {
-    const withoutApp = file.replace(/^app\//, "").replace(/\/route\.(ts|js|tsx)$/, "");
+    // Strip everything through the LAST "app/" segment, not just a leading
+    // one — for "apps/web/app/api/foo/route.ts" that's "apps/web/app/",
+    // leaving "api/foo/route.ts", so the derived URL path is the real
+    // "/api/foo" and not the nonsensical "/apps/web/app/api/foo".
+    const withoutApp = file.replace(/^(?:.*\/)?app\//, "").replace(/\/route\.(ts|js|tsx)$/, "");
     return `/${withoutApp}`;
   });
 }

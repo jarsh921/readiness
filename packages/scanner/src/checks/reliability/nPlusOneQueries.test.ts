@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { isMatch } from "micromatch";
 import type { CheckInput, RepoHandle } from "@readiness/core";
 import { nPlusOneQueriesCheck } from "./nPlusOneQueries.js";
 
@@ -14,18 +15,8 @@ function fakeRepo(
     },
     async glob(pattern: string | string[]) {
       const patterns = Array.isArray(pattern) ? pattern : [pattern];
-      return Object.keys(files).filter((f) =>
-        patterns.some((p) => {
-          if (p.startsWith("**/") && p.endsWith(".prisma")) return f.endsWith("schema.prisma");
-          const suffixMatch = /\{([^}]+)\}/.exec(p);
-          if (suffixMatch) {
-            const exts = suffixMatch[1].split(",");
-            return exts.some((ext) => f.endsWith(`.${ext}`)) && !f.includes(".test.") && !f.includes(".spec.");
-          }
-          const plainExtMatch = /^\*\*\/\*\.(\w+)$/.exec(p);
-          if (plainExtMatch) return f.endsWith(`.${plainExtMatch[1]}`) && !f.includes("_test.") && !f.includes("test_");
-          return f === p;
-        }),
+      return Object.keys(files).filter(
+        (f) => isMatch(f, patterns) && !f.includes(".test.") && !f.includes(".spec.") && !f.includes("_test.") && !f.includes("test_"),
       );
     },
     packageJson,
@@ -103,6 +94,37 @@ describe("nPlusOneQueriesCheck — missing connection pooling", () => {
 
   it("does not run the pooling check at all when @prisma/client isn't a dependency", async () => {
     const findings = await nPlusOneQueriesCheck.run(baseInput(fakeRepo({ "prisma/schema.prisma": "datasource db {}" }, {})));
+    expect(findings.some((f) => f.id === "reliability.n-plus-one-query:missing-connection-pooling")).toBe(false);
+  });
+
+  it("still detects @prisma/client and a missing pooling marker when both live in a nested monorepo package.json/schema.prisma", async () => {
+    const findings = await nPlusOneQueriesCheck.run(
+      baseInput(
+        fakeRepo(
+          {
+            "package.json": JSON.stringify({ name: "my-monorepo" }),
+            "apps/web/package.json": JSON.stringify({ dependencies: { "@prisma/client": "^5.0.0" } }),
+            "apps/web/prisma/schema.prisma": 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}',
+          },
+          { name: "my-monorepo" }, // root packageJson has no @prisma/client of its own
+        ),
+      ),
+    );
+    expect(findings.some((f) => f.id === "reliability.n-plus-one-query:missing-connection-pooling")).toBe(true);
+  });
+
+  it("does not flag when the pooling marker lives in a nested .env.example", async () => {
+    const findings = await nPlusOneQueriesCheck.run(
+      baseInput(
+        fakeRepo(
+          {
+            "apps/web/prisma/schema.prisma": 'datasource db {\n  url = env("DATABASE_URL")\n}',
+            "apps/web/.env.example": 'DATABASE_URL="postgresql://user:pass@host/db?pgbouncer=true&connection_limit=1"',
+          },
+          { dependencies: { "@prisma/client": "^5.0.0" } },
+        ),
+      ),
+    );
     expect(findings.some((f) => f.id === "reliability.n-plus-one-query:missing-connection-pooling")).toBe(false);
   });
 });

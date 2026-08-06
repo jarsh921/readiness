@@ -1,0 +1,73 @@
+import { describe, it, expect } from "vitest";
+import { isMatch } from "micromatch";
+import type { RepoHandle } from "@readiness/core";
+import { detectPassiveSignals } from "./passiveSignals.js";
+
+function fakeRepo(files: Record<string, string>, rootPackageJson: Record<string, unknown> = {}): RepoHandle {
+  return {
+    rootDir: "/repo",
+    async readFile(path: string) {
+      return files[path];
+    },
+    async glob(pattern: string | string[]) {
+      const patterns = Array.isArray(pattern) ? pattern : [pattern];
+      return Object.keys(files).filter((f) => isMatch(f, patterns));
+    },
+    packageJson: rootPackageJson,
+    resolvedDependencyVersions: new Map(),
+    pythonRequirements: new Map(),
+    mavenDependencies: new Map(),
+    mavenAllCoordinates: new Set(),
+  };
+}
+
+describe("detectPassiveSignals", () => {
+  it("detects Supabase/Next from the root package.json for a normal single-app repo", async () => {
+    const repo = fakeRepo(
+      { "package.json": JSON.stringify({ dependencies: { next: "15.0.0", "@supabase/supabase-js": "2.0.0" } }) },
+      { dependencies: { next: "15.0.0", "@supabase/supabase-js": "2.0.0" } },
+    );
+    const signals = await detectPassiveSignals({ repo });
+    expect(signals.detectedFramework).toBe("next");
+    expect(signals.hasSupabaseClient).toBe(true);
+  });
+
+  it("still detects Supabase/Next/Firebase/Stripe/Sentry when they only live in a nested monorepo package.json", async () => {
+    const rootPackageJson = { name: "my-monorepo", devDependencies: { typescript: "5.0.0" } };
+    const repo = fakeRepo(
+      {
+        "package.json": JSON.stringify(rootPackageJson),
+        "apps/web/package.json": JSON.stringify({
+          dependencies: {
+            next: "15.0.0",
+            "@supabase/supabase-js": "2.0.0",
+            firebase: "10.0.0",
+            stripe: "14.0.0",
+            "@sentry/nextjs": "8.0.0",
+          },
+        }),
+        "packages/shared/package.json": JSON.stringify({ dependencies: { lodash: "4.17.21" } }),
+      },
+      rootPackageJson,
+    );
+
+    const signals = await detectPassiveSignals({ repo });
+    expect(signals.detectedFramework).toBe("next");
+    expect(signals.hasSupabaseClient).toBe(true);
+    expect(signals.hasFirebaseClient).toBe(true);
+    expect(signals.hasStripeDep).toBe(true);
+    expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("reports false, not undefined-as-truthy, when nothing anywhere uses these deps", async () => {
+    const rootPackageJson = { name: "my-monorepo" };
+    const repo = fakeRepo(
+      { "package.json": JSON.stringify(rootPackageJson), "apps/web/package.json": JSON.stringify({ dependencies: { react: "19.0.0" } }) },
+      rootPackageJson,
+    );
+    const signals = await detectPassiveSignals({ repo });
+    expect(signals.hasSupabaseClient).toBe(false);
+    expect(signals.hasFirebaseClient).toBe(false);
+    expect(signals.hasStripeDep).toBe(false);
+  });
+});

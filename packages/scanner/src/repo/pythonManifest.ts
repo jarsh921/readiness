@@ -18,7 +18,7 @@ const INCLUDE_PATTERN = /^(?:-r|--requirement|-c|--constraint)\s+(.+)$/;
  */
 export async function parsePythonRequirements(reader: RepoReader): Promise<Map<string, string>> {
   const versions = new Map<string, string>();
-  const files = await reader.glob(["requirements*.txt"]);
+  const files = await reader.glob(["**/requirements*.txt"]);
 
   for (const relPath of files) {
     await parseFile(reader, relPath, versions, 0);

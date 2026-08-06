@@ -2,6 +2,20 @@ import { basename } from "node:path/posix";
 import type { RepoReader } from "@readiness/core";
 
 const ROUTE_GLOBS = ["app/**/page.tsx", "app/**/route.ts", "pages/**/*.tsx", "src/app/**/page.tsx", "src/pages/**/*.tsx"];
+// A zip/folder rooted at a monorepo (e.g. someone selected the whole repo
+// instead of apps/web) won't match ROUTE_GLOBS at all, since the real app is
+// nested a level or two down — fall back to the same shapes at any depth
+// before giving up on route files entirely. Tried second, not merged into
+// ROUTE_GLOBS itself, so a normal single-app repo's summary stays exactly as
+// specific as before; this only kicks in when the root-relative search finds
+// nothing.
+const NESTED_ROUTE_GLOBS = [
+  "**/app/**/page.tsx",
+  "**/app/**/route.ts",
+  "**/pages/**/*.tsx",
+  "**/src/app/**/page.tsx",
+  "**/src/pages/**/*.tsx",
+];
 const GENERIC_NODE_SOURCE_GLOBS = ["src/**/*.{ts,tsx,js,jsx}", "*.{ts,tsx,js,jsx}"];
 const PYTHON_SOURCE_GLOBS = ["**/*.py"];
 const ENTRYPOINT_FILENAMES = new Set(["app.tsx", "app.jsx", "app.ts", "app.js", "main.py"]);
@@ -33,13 +47,18 @@ export async function buildRepoSummary(reader: RepoReader): Promise<string> {
   let label = "Route files";
 
   if (files.length === 0) {
-    // No Next.js-shaped route files — not necessarily a problem, just not a
-    // Next.js app (a Vite SPA, a FastAPI service, ...). Fall back to a
-    // broader source listing so the planner has SOME real signal instead of
-    // guessing generic boilerplate. Found live: without this, planning
-    // against a custom Vite app hallucinated a stock create-vite starter's
-    // "counter button" and "docs links" flows instead of what was actually
-    // on the page.
+    files = (await reader.glob(NESTED_ROUTE_GLOBS)).sort();
+    if (files.length > 0) label = "Route files (nested under a subdirectory — likely a monorepo)";
+  }
+
+  if (files.length === 0) {
+    // No Next.js-shaped route files anywhere — not necessarily a problem,
+    // just not a Next.js app (a Vite SPA, a FastAPI service, ...). Fall back
+    // to a broader source listing so the planner has SOME real signal
+    // instead of guessing generic boilerplate. Found live: without this,
+    // planning against a custom Vite app hallucinated a stock create-vite
+    // starter's "counter button" and "docs links" flows instead of what was
+    // actually on the page.
     const isPython = (await reader.glob(["requirements*.txt"])).length > 0;
     files = (await reader.glob(isPython ? PYTHON_SOURCE_GLOBS : GENERIC_NODE_SOURCE_GLOBS)).sort();
     label = "Source files";
@@ -65,7 +84,20 @@ export async function buildRepoSummary(reader: RepoReader): Promise<string> {
 }
 
 async function readEntrypointExcerpts(reader: RepoReader, files: string[]): Promise<Array<{ file: string; content: string }>> {
-  const candidates = files.filter((f) => ENTRYPOINT_FILENAMES.has(basename(f).toLowerCase())).slice(0, MAX_ENTRYPOINT_FILES);
+  const namedEntrypoints = files.filter((f) => ENTRYPOINT_FILENAMES.has(basename(f).toLowerCase()));
+
+  // Next.js app/pages-router repos have no "app.tsx"-style single entrypoint
+  // — the closest equivalent is the shortest/most-root page.tsx, since
+  // that's what actually renders first. Without this, the planner only ever
+  // saw a bare list of route *paths* (e.g. "app/page.tsx") and never the
+  // page's real JSX — exactly the gap that let it hallucinate a multi-step
+  // wizard for what's actually a single-page app with results rendered
+  // inline.
+  const routeEntrypoints = files
+    .filter((f) => /(^|\/)page\.(tsx|jsx|ts|js)$/.test(f))
+    .sort((a, b) => a.split("/").length - b.split("/").length);
+
+  const candidates = [...namedEntrypoints, ...routeEntrypoints].slice(0, MAX_ENTRYPOINT_FILES);
 
   const results: Array<{ file: string; content: string }> = [];
   for (const file of candidates) {

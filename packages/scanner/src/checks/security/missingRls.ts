@@ -41,7 +41,11 @@ export const missingRlsCheck: Check = {
     const findings: Finding[] = [];
 
     if (input.ctx.passiveSignals.hasSupabaseClient) {
-      const policyFiles = await input.repo.glob(["supabase/migrations/**/*.sql", "supabase/**/*.sql"]);
+      // "**/" prefixed (which also matches zero leading segments, so a
+      // root-level supabase/ still matches) so this still finds policy
+      // files when someone zips/selects a whole monorepo instead of the
+      // specific app directory.
+      const policyFiles = await input.repo.glob(["**/supabase/migrations/**/*.sql", "**/supabase/**/*.sql"]);
       if (policyFiles.length === 0) {
         const initFile = await findSupabaseClientFile(input.repo);
         findings.push({
@@ -67,7 +71,7 @@ export const missingRlsCheck: Check = {
     }
 
     if (input.ctx.passiveSignals.hasFirebaseClient) {
-      const rulesFiles = await input.repo.glob(["firestore.rules", "storage.rules"]);
+      const rulesFiles = await input.repo.glob(["**/firestore.rules", "**/storage.rules"]);
       if (rulesFiles.length === 0) {
         const initFile = await findFirebaseInitFile(input.repo);
         findings.push({
