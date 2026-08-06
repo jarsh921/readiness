@@ -17,7 +17,13 @@ export const maxDuration = 120;
 
 const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
 const COST_CEILING_USD = 0.5;
-const DEADLINE_MS = 45_000;
+// Checked only *between* flows (runAgainstUrl.ts), never mid-flow — once a
+// flow starts it runs to completion (up to 15 steps), so this needs real
+// margin under maxDuration for whichever flow is in progress when the clock
+// runs out to finish, or Vercel hard-kills the function with no response at
+// all instead of the graceful "time budget reached" result this is meant to
+// produce. 90s leaves ~30s of that margin.
+const DEADLINE_MS = 90_000;
 
 // The trial cookie above is the friendly "3 free runs" UX, but it's
 // trivially reset by clearing cookies or opening an incognito window — this
