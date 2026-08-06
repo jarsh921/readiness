@@ -3,6 +3,7 @@ import { checkUrlIsSafeToCrawl, localLaunchOptions, serverlessLaunchOptions, rea
 import { runAgentTestsAgainstUrl } from "@readiness/agent";
 import { parseTrialState, serializeSigned, remainingRuns, TRIAL_COOKIE_NAME } from "../../lib/trialCookie";
 import { logError, logWarn } from "../../lib/log";
+import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -18,12 +19,24 @@ const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
 const COST_CEILING_USD = 0.5;
 const DEADLINE_MS = 45_000;
 
+// The trial cookie above is the friendly "3 free runs" UX, but it's
+// trivially reset by clearing cookies or opening an incognito window — this
+// IP-keyed limit is the actual backstop for the expensive (LLM-calling)
+// path, and applies regardless of cookie state.
+const RATE_LIMIT = { limit: 10, windowMs: 15 * 60 * 1000 };
+
 export async function POST(request: NextRequest) {
   // Cheapest possible rejection first — check the trial budget before
   // touching the body at all.
   const trialState = parseTrialState(request.cookies.get(TRIAL_COOKIE_NAME)?.value);
   if (remainingRuns(trialState) <= 0) {
     return NextResponse.json({ error: "You've used your 3 free agent-test runs." }, { status: 429 });
+  }
+
+  const clientIp = getClientIp(request);
+  if (!checkRateLimit(`agent-test:${clientIp}`, RATE_LIMIT).allowed) {
+    logWarn("api/agent-test", "rate limited", { ip: clientIp });
+    return NextResponse.json({ error: "Too many agent-test runs from this network — try again in a bit." }, { status: 429 });
   }
 
   const contentLength = request.headers.get("content-length");

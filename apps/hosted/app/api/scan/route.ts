@@ -15,6 +15,7 @@ import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/
 import type { IntakeAnswers, RepoHandle } from "@readiness/core";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../lib/githubInstallCookie";
 import { logError, logWarn } from "../../lib/log";
+import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -33,6 +34,12 @@ export const maxDuration = 60;
 // real enforcement is inside readRepoFromZip itself (this header can be
 // absent or wrong), but rejecting early here avoids wasted work.
 const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
+
+// This route launches a real headless browser against any user-supplied
+// URL — unlike /api/agent-test it has no LLM cost to gate on, but the
+// compute cost and third-party-crawling potential still need a ceiling now
+// that this is public. Generous enough for legitimate iterative testing.
+const RATE_LIMIT = { limit: 10, windowMs: 15 * 60 * 1000 };
 
 // Fallback only — if the uploaded zip already contains one of these at its
 // conventional path, readRepoFromZip's own allowlist picks it up automatically
@@ -67,6 +74,12 @@ function parseIntake(raw: Partial<IntakeAnswers> | undefined): IntakeAnswers {
 }
 
 export async function POST(request: NextRequest) {
+  const clientIp = getClientIp(request);
+  if (!checkRateLimit(`scan:${clientIp}`, RATE_LIMIT).allowed) {
+    logWarn("api/scan", "rate limited", { ip: clientIp });
+    return NextResponse.json({ error: "Too many scans from this network — try again in a bit." }, { status: 429 });
+  }
+
   const contentLength = request.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
     return NextResponse.json({ error: "Upload too large." }, { status: 413 });
