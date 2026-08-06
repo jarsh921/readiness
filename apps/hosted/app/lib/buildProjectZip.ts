@@ -7,6 +7,13 @@ export interface BuildProjectZipResult {
   skippedCount: number;
 }
 
+export interface BuildProjectZipProgress {
+  /** "reading" tracks real per-file progress; "zipping" is a single synchronous compression call with no incremental signal, so it's just a phase marker for an indeterminate UI, not a percentage. */
+  phase: "reading" | "zipping";
+  completed: number;
+  total: number;
+}
+
 /** Matches a single path segment against the shared hard-exclude directory names, plus the one suffix-based pattern (Python .egg-info dirs) that doesn't fit a plain-name set. */
 function isExcludedSegment(segment: string): boolean {
   return HARD_EXCLUDE_DIR_NAMES.has(segment) || segment.endsWith(".egg-info");
@@ -26,7 +33,10 @@ function isExcludedPath(relativePath: string): boolean {
  * which is exactly the workflow that turns a 469MB folder into a zip too
  * small to fail the 4MB upload cap.
  */
-export async function buildProjectZip(fileList: FileList): Promise<BuildProjectZipResult> {
+export async function buildProjectZip(
+  fileList: FileList,
+  onProgress?: (progress: BuildProjectZipProgress) => void,
+): Promise<BuildProjectZipResult> {
   const included: Array<{ path: string; file: File }> = [];
   let skippedCount = 0;
 
@@ -39,11 +49,21 @@ export async function buildProjectZip(fileList: FileList): Promise<BuildProjectZ
     included.push({ path: relativePath, file });
   }
 
+  const total = included.length;
+  let completed = 0;
+  onProgress?.({ phase: "reading", completed, total });
+
   const entries = await Promise.all(
-    included.map(async ({ path, file }) => [path, new Uint8Array(await file.arrayBuffer())] as const),
+    included.map(async ({ path, file }) => {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      completed++;
+      onProgress?.({ phase: "reading", completed, total });
+      return [path, bytes] as const;
+    }),
   );
   const zippable = Object.fromEntries(entries);
 
+  onProgress?.({ phase: "zipping", completed: total, total });
   const zipped = zipSync(zippable, { level: 6 });
   const blob = new Blob([zipped], { type: "application/zip" });
   const zipFile = new File([blob], "project.zip", { type: "application/zip" });

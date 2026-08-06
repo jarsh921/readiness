@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { IntakeAnswers } from "@readiness/core";
-import { buildProjectZip } from "../lib/buildProjectZip";
+import { buildProjectZip, type BuildProjectZipProgress } from "../lib/buildProjectZip";
+import { ProgressBar } from "./ProgressBar";
 
 export interface ScanParams {
   url?: string;
@@ -57,6 +58,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [fileError, setFileError] = useState<string | undefined>();
   const [pickerMode, setPickerMode] = useState<"folder" | "zip">("folder");
   const [folderZipping, setFolderZipping] = useState(false);
+  const [folderZipProgress, setFolderZipProgress] = useState<BuildProjectZipProgress | undefined>();
   const [folderZipSummary, setFolderZipSummary] = useState<{ includedCount: number; skippedCount: number } | undefined>();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [coverageReport, setCoverageReport] = useState<File | undefined>();
@@ -120,9 +122,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     setFolderZipSummary(undefined);
     setFileError(undefined);
     setFolderZipping(true);
+    setFolderZipProgress(undefined);
 
     try {
-      const result = await buildProjectZip(fileList);
+      const result = await buildProjectZip(fileList, setFolderZipProgress);
       if (result.file.size > MAX_ZIP_BYTES) {
         setFile(undefined);
         setFileError(
@@ -137,6 +140,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       setFileError(err instanceof Error ? `Couldn't zip that folder: ${err.message}` : "Couldn't zip that folder.");
     } finally {
       setFolderZipping(false);
+      setFolderZipProgress(undefined);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -208,7 +212,15 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             ))}
           </div>
           <div className="flex flex-col gap-3">
-            <span className="text-xs text-ink-faint">Upload a .zip or your project folder</span>
+            <p className="text-xs text-ink-faint">
+              {"Upload your project " + (pickerMode === "folder" ? "folder" : "zip") + " - "}
+                {pickerMode === "folder"
+                  ? "We'll skip node_modules, .git, build output, etc. and zip the rest for you."
+                  : "Must be under 4MB."}{" "}
+                <button type="button" onClick={togglePickerMode} className="text-ink-dim underline-offset-2 hover:text-tier-green hover:underline">
+                  {pickerMode === "folder" ? "Upload a .zip instead" : "Select a folder instead"}
+                </button>
+              </p>
             <label className="flex flex-col gap-1.5 text-sm">
               <input
                 key={pickerMode}
@@ -221,15 +233,20 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                 disabled={folderZipping}
                 className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <p className="text-xs text-ink-faint">
-                {pickerMode === "folder"
-                  ? "We'll skip node_modules, .git, build output, etc. and zip the rest for you."
-                  : "Must be under 4MB."}{" "}
-                <button type="button" onClick={togglePickerMode} className="text-ink-dim underline-offset-2 hover:text-tier-green hover:underline">
-                  {pickerMode === "folder" ? "Upload a .zip instead" : "Select a folder instead"}
-                </button>
-              </p>
-              {folderZipping && <p className="text-xs text-ink-faint">Zipping project…</p>}
+              {folderZipping && (
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-ink-faint">
+                    {folderZipProgress?.phase === "zipping"
+                      ? "Compressing…"
+                      : `Reading files… ${folderZipProgress?.completed ?? 0}/${folderZipProgress?.total ?? 0}`}
+                  </p>
+                  {folderZipProgress?.phase === "zipping" ? (
+                    <ProgressBar indeterminate />
+                  ) : (
+                    <ProgressBar percent={folderZipProgress && folderZipProgress.total > 0 ? (folderZipProgress.completed / folderZipProgress.total) * 100 : 0} />
+                  )}
+                </div>
+              )}
               {folderZipSummary && !folderZipping && (
                 <p className="text-xs text-tier-green">
                   Zipped {folderZipSummary.includedCount} file{folderZipSummary.includedCount === 1 ? "" : "s"}
@@ -432,13 +449,16 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         </div>
       </details>
 
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {loading ? "Scanning…" : "Scan"}
-      </button>
+      <div className="flex flex-col gap-2 self-start">
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {loading ? "Scanning…" : "Scan"}
+        </button>
+        {loading && <ProgressBar indeterminate className="w-48" />}
+      </div>
     </form>
   );
 }

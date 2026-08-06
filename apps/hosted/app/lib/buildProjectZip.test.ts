@@ -51,4 +51,19 @@ describe("buildProjectZip", () => {
     expect(result.file.name).toBe("project.zip");
     expect(result.file.type).toBe("application/zip");
   });
+
+  it("reports reading progress per included file (excluded files never count toward total) and a final zipping phase", async () => {
+    const files = fakeFileList([
+      fakeFile("my-app/package.json"),
+      fakeFile("my-app/src/index.ts"),
+      fakeFile("my-app/node_modules/react/index.js"),
+    ]);
+    const updates: Array<{ phase: string; completed: number; total: number }> = [];
+    await buildProjectZip(files, (p) => updates.push({ ...p }));
+
+    expect(updates[0]).toEqual({ phase: "reading", completed: 0, total: 2 });
+    const readingUpdates = updates.filter((u) => u.phase === "reading");
+    expect(readingUpdates.at(-1)).toEqual({ phase: "reading", completed: 2, total: 2 });
+    expect(updates.at(-1)).toEqual({ phase: "zipping", completed: 2, total: 2 });
+  });
 });
