@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { IntakeAnswers } from "@readiness/core";
-import { buildProjectZip, type BuildProjectZipProgress } from "../lib/buildProjectZip";
+import {
+  buildProjectZipFromFileList,
+  buildProjectZipFromDirectoryHandle,
+  supportsDirectoryPicker,
+  type BuildProjectZipProgress,
+  type BuildProjectZipResult,
+} from "../lib/buildProjectZip";
 import { ProgressBar } from "./ProgressBar";
 
 export interface ScanParams {
@@ -57,9 +63,16 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [file, setFile] = useState<File | undefined>();
   const [fileError, setFileError] = useState<string | undefined>();
   const [pickerMode, setPickerMode] = useState<"folder" | "zip">("folder");
+  // Computed client-only (matches SSR/first-hydration output, which has no
+  // window) so the fallback <input webkitdirectory> renders on both server
+  // and client's first pass, then swaps to the File System Access button
+  // shortly after mount if supported — avoids a hydration mismatch.
+  const [directoryPickerSupported, setDirectoryPickerSupported] = useState(false);
   const [folderZipping, setFolderZipping] = useState(false);
   const [folderZipProgress, setFolderZipProgress] = useState<BuildProjectZipProgress | undefined>();
-  const [folderZipSummary, setFolderZipSummary] = useState<{ includedCount: number; skippedCount: number } | undefined>();
+  const [folderZipSummary, setFolderZipSummary] = useState<
+    { includedCount: number; skippedCount: number; skippedKind: "files" | "directories" } | undefined
+  >();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [coverageReport, setCoverageReport] = useState<File | undefined>();
   const [coverageReportError, setCoverageReportError] = useState<string | undefined>();
@@ -69,6 +82,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [selectedGithubRepo, setSelectedGithubRepo] = useState<string | undefined>();
   const [agentTest, setAgentTest] = useState(false);
   const [agentTestAttested, setAgentTestAttested] = useState(false);
+
+  useEffect(() => {
+    setDirectoryPickerSupported(supportsDirectoryPicker());
+  }, []);
 
   useEffect(() => {
     fetch("/api/github/repos")
@@ -115,17 +132,14 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     setFileError(undefined);
   }
 
-  async function handleFolderChange(e: ChangeEvent<HTMLInputElement>) {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-
+  async function runFolderZip(build: () => Promise<BuildProjectZipResult>, skippedKind: "files" | "directories") {
     setFolderZipSummary(undefined);
     setFileError(undefined);
     setFolderZipping(true);
     setFolderZipProgress(undefined);
 
     try {
-      const result = await buildProjectZip(fileList, setFolderZipProgress);
+      const result = await build();
       if (result.file.size > MAX_ZIP_BYTES) {
         setFile(undefined);
         setFileError(
@@ -133,7 +147,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         );
       } else {
         setFile(result.file);
-        setFolderZipSummary({ includedCount: result.includedCount, skippedCount: result.skippedCount });
+        setFolderZipSummary({ includedCount: result.includedCount, skippedCount: result.skippedCount, skippedKind });
       }
     } catch (err) {
       setFile(undefined);
@@ -141,8 +155,26 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     } finally {
       setFolderZipping(false);
       setFolderZipProgress(undefined);
-      if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  }
+
+  async function handleFolderChange(e: ChangeEvent<HTMLInputElement>) {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    await runFolderZip(() => buildProjectZipFromFileList(fileList, setFolderZipProgress), "files");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function handleDirectoryPickerClick() {
+    let dirHandle: FileSystemDirectoryHandle;
+    try {
+      dirHandle = await window.showDirectoryPicker!();
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return; // user cancelled — not an error
+      setFileError("Couldn't open the folder picker.");
+      return;
+    }
+    await runFolderZip(() => buildProjectZipFromDirectoryHandle(dirHandle, setFolderZipProgress), "directories");
   }
 
   function handlePickerChange(e: ChangeEvent<HTMLInputElement>) {
@@ -222,28 +254,45 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                 </button>
               </p>
             <label className="flex flex-col gap-1.5 text-sm">
-              <input
-                key={pickerMode}
-                ref={fileInputRef}
-                type="file"
-                accept={pickerMode === "zip" ? ".zip" : undefined}
-                webkitdirectory={pickerMode === "folder" ? "" : undefined}
-                directory={pickerMode === "folder" ? "" : undefined}
-                onChange={handlePickerChange}
-                disabled={folderZipping}
-                className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim disabled:cursor-not-allowed disabled:opacity-60"
-              />
+              {pickerMode === "folder" && directoryPickerSupported ? (
+                <button
+                  type="button"
+                  onClick={handleDirectoryPickerClick}
+                  disabled={folderZipping}
+                  className="self-start rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Choose Folder
+                </button>
+              ) : (
+                <input
+                  key={pickerMode}
+                  ref={fileInputRef}
+                  type="file"
+                  accept={pickerMode === "zip" ? ".zip" : undefined}
+                  webkitdirectory={pickerMode === "folder" ? "" : undefined}
+                  directory={pickerMode === "folder" ? "" : undefined}
+                  onChange={handlePickerChange}
+                  disabled={folderZipping}
+                  className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              )}
               {folderZipping && (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs text-ink-faint">
                     {folderZipProgress?.phase === "zipping"
                       ? "Compressing…"
-                      : `Reading files… ${folderZipProgress?.completed ?? 0}/${folderZipProgress?.total ?? 0}`}
+                      : folderZipProgress?.phase === "reading"
+                        ? `Reading files… ${folderZipProgress.completed}/${folderZipProgress.total}`
+                        : folderZipProgress?.phase === "scanning"
+                          ? `Scanning folder… ${folderZipProgress.foundCount} file${folderZipProgress.foundCount === 1 ? "" : "s"} found`
+                          : folderZipProgress?.phase === "filtering"
+                            ? `Scanning folder… ${folderZipProgress.completed}/${folderZipProgress.total}`
+                            : "Working…"}
                   </p>
-                  {folderZipProgress?.phase === "zipping" ? (
+                  {folderZipProgress?.phase === "zipping" || folderZipProgress?.phase === "scanning" || !folderZipProgress ? (
                     <ProgressBar indeterminate />
                   ) : (
-                    <ProgressBar percent={folderZipProgress && folderZipProgress.total > 0 ? (folderZipProgress.completed / folderZipProgress.total) * 100 : 0} />
+                    <ProgressBar percent={folderZipProgress.total > 0 ? (folderZipProgress.completed / folderZipProgress.total) * 100 : 0} />
                   )}
                 </div>
               )}
@@ -251,7 +300,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                 <p className="text-xs text-tier-green">
                   Zipped {folderZipSummary.includedCount} file{folderZipSummary.includedCount === 1 ? "" : "s"}
                   {folderZipSummary.skippedCount > 0
-                    ? `, skipped ${folderZipSummary.skippedCount} (node_modules, build output, etc.)`
+                    ? `, skipped ${folderZipSummary.skippedCount} ${folderZipSummary.skippedKind} (node_modules, build output, etc.)`
                     : ""}
                   .
                 </p>
