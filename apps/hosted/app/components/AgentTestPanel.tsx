@@ -4,7 +4,7 @@ import { AgentFlowResultsPanel } from "./AgentFlowResultsPanel";
 export interface AgentTestResponse {
   flowResults: FlowResult[];
   readOnly: boolean;
-  trialRunsRemaining: number;
+  trialRunsRemaining: number | "unlimited";
 }
 
 export function AgentTestPanel({ loading, error, result }: { loading: boolean; error?: string; result?: AgentTestResponse }) {
@@ -24,7 +24,8 @@ export function AgentTestPanel({ loading, error, result }: { loading: boolean; e
       {result && (
         <div className="flex flex-col gap-3">
           <p className="font-mono text-xs text-ink-faint">
-            {result.readOnly ? "read-only mode" : "full capability (attested)"} — {result.trialRunsRemaining} free run(s) left
+            {result.readOnly ? "read-only mode" : "full capability (attested)"} —{" "}
+            {result.trialRunsRemaining === "unlimited" ? "unlimited runs" : `${result.trialRunsRemaining} free run(s) left`}
           </p>
           <AgentFlowResultsPanel flowResults={result.flowResults} />
         </div>

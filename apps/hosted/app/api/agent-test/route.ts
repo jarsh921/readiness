@@ -4,6 +4,7 @@ import { runAgentTestsAgainstUrl } from "@readiness/agent";
 import { parseTrialState, serializeSigned, remainingRuns, TRIAL_COOKIE_NAME } from "../../lib/trialCookie";
 import { logError, logWarn } from "../../lib/log";
 import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
+import { hasValidBypassKey, OWNER_BYPASS_HEADER } from "../../lib/ownerBypass";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -32,15 +33,17 @@ const DEADLINE_MS = 90_000;
 const RATE_LIMIT = { limit: 10, windowMs: 15 * 60 * 1000 };
 
 export async function POST(request: NextRequest) {
+  const bypassed = hasValidBypassKey(request.headers.get(OWNER_BYPASS_HEADER), process.env.OWNER_BYPASS_SECRET);
+
   // Cheapest possible rejection first — check the trial budget before
   // touching the body at all.
   const trialState = parseTrialState(request.cookies.get(TRIAL_COOKIE_NAME)?.value);
-  if (remainingRuns(trialState) <= 0) {
+  if (!bypassed && remainingRuns(trialState) <= 0) {
     return NextResponse.json({ error: "You've used your 3 free agent-test runs." }, { status: 429 });
   }
 
   const clientIp = getClientIp(request);
-  if (!checkRateLimit(`agent-test:${clientIp}`, RATE_LIMIT).allowed) {
+  if (!bypassed && !checkRateLimit(`agent-test:${clientIp}`, RATE_LIMIT).allowed) {
     logWarn("api/agent-test", "rate limited", { ip: clientIp });
     return NextResponse.json({ error: "Too many agent-test runs from this network — try again in a bit." }, { status: 429 });
   }
@@ -106,20 +109,25 @@ export async function POST(request: NextRequest) {
 
     // Only burn a free run once a test actually executed — a request
     // rejected before this point (missing URL, SSRF, exhausted trials,
-    // no API key) never gets here.
-    const nextState = { count: trialState.count + 1, firstSeen: trialState.count === 0 ? Date.now() : trialState.firstSeen };
+    // no API key) never gets here. A bypassed run doesn't touch the trial
+    // count at all, so it never needs resetting or expires.
+    const nextState = bypassed
+      ? trialState
+      : { count: trialState.count + 1, firstSeen: trialState.count === 0 ? Date.now() : trialState.firstSeen };
     const response = NextResponse.json({
       flowResults,
       readOnly: !attested,
-      trialRunsRemaining: remainingRuns(nextState),
+      trialRunsRemaining: bypassed ? ("unlimited" as const) : remainingRuns(nextState),
     });
-    response.cookies.set(TRIAL_COOKIE_NAME, serializeSigned(nextState), {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 60 * 60 * 24 * 365,
-    });
+    if (!bypassed) {
+      response.cookies.set(TRIAL_COOKIE_NAME, serializeSigned(nextState), {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: process.env.NODE_ENV === "production",
+        maxAge: 60 * 60 * 24 * 365,
+      });
+    }
     return response;
   } catch (err) {
     logError("api/agent-test", "agent test failed", err);

@@ -16,6 +16,11 @@ import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type Sc
 import { severityTier, effectiveSeverity } from "./lib/severity";
 import { buildFeedbackMailto } from "./lib/feedback";
 
+// Set once via devtools: localStorage.setItem(OWNER_BYPASS_STORAGE_KEY, "<secret>")
+// — matched server-side against OWNER_BYPASS_SECRET to skip the 3-free-run
+// trial and IP rate limit on /api/agent-test for whoever holds the secret.
+const OWNER_BYPASS_STORAGE_KEY = "readiness.ownerBypassKey";
+
 export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -97,7 +102,12 @@ export default function Home() {
       if (params.file) body.append("file", params.file);
       body.append("attested", String(params.agentTestAttested));
 
-      const response = await fetch("/api/agent-test", { method: "POST", body });
+      const bypassKey = window.localStorage.getItem(OWNER_BYPASS_STORAGE_KEY);
+      const response = await fetch("/api/agent-test", {
+        method: "POST",
+        body,
+        headers: bypassKey ? { "x-owner-bypass-key": bypassKey } : undefined,
+      });
       const data = await response.json();
 
       if (!response.ok) {
