@@ -184,6 +184,7 @@ function buildStepPrompt(input: DecideStepInput): string {
     elementsList || "  (none found)",
     "",
     `Decide the next single action. The only available actions are: click, ${input.readOnly ? "" : "fill, select, "}assertVisible, and finish — there is no scroll action, and none is needed: clicking a [ref] automatically scrolls it into view first.`,
-    'Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" if the app is clearly broken (an error message, a dead end, a control that doesn\'t do what it claims). Refer to elements only by their [ref] number.',
+    'A loading/in-progress state — a disabled button reading "Scanning…"/"Loading…", a spinner, or a page that looks unchanged right after your last action — is not evidence of failure by itself; a real operation like a live scan can legitimately take tens of seconds. If steps remain, use assertVisible to check again rather than concluding the flow failed.',
+    'Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" only for a definitive broken state (an error message, a crash, a dead end, a control that doesn\'t do what it claims) — not for an operation that\'s still visibly in progress. Refer to elements only by their [ref] number.',
   ].filter((line): line is string => line !== undefined).join("\n");
 }
