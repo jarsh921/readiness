@@ -55,10 +55,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [urlTouched, setUrlTouched] = useState(false);
   const [file, setFile] = useState<File | undefined>();
   const [fileError, setFileError] = useState<string | undefined>();
+  const [pickerMode, setPickerMode] = useState<"folder" | "zip">("folder");
   const [folderZipping, setFolderZipping] = useState(false);
   const [folderZipSummary, setFolderZipSummary] = useState<{ includedCount: number; skippedCount: number } | undefined>();
-  const zipInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [coverageReport, setCoverageReport] = useState<File | undefined>();
   const [coverageReportError, setCoverageReportError] = useState<string | undefined>();
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
@@ -93,7 +93,6 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
     setFolderZipSummary(undefined);
-    if (folderInputRef.current) folderInputRef.current.value = "";
 
     if (!picked) {
       setFile(undefined);
@@ -118,7 +117,6 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    if (zipInputRef.current) zipInputRef.current.value = "";
     setFolderZipSummary(undefined);
     setFileError(undefined);
     setFolderZipping(true);
@@ -139,8 +137,24 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
       setFileError(err instanceof Error ? `Couldn't zip that folder: ${err.message}` : "Couldn't zip that folder.");
     } finally {
       setFolderZipping(false);
-      if (folderInputRef.current) folderInputRef.current.value = "";
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  }
+
+  function handlePickerChange(e: ChangeEvent<HTMLInputElement>) {
+    if (pickerMode === "folder") {
+      void handleFolderChange(e);
+    } else {
+      handleFileChange(e);
+    }
+  }
+
+  function togglePickerMode() {
+    setPickerMode((mode) => (mode === "folder" ? "zip" : "folder"));
+    setFile(undefined);
+    setFileError(undefined);
+    setFolderZipSummary(undefined);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   function handleCoverageReportChange(e: ChangeEvent<HTMLInputElement>) {
@@ -194,37 +208,27 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             ))}
           </div>
           <div className="flex flex-col gap-3">
-            <span className="text-xs text-ink-faint">Upload a .zip (under 4MB)</span>
+            <span className="text-xs text-ink-faint">Upload a .zip or your project folder</span>
             <label className="flex flex-col gap-1.5 text-sm">
               <input
-                ref={zipInputRef}
+                key={pickerMode}
+                ref={fileInputRef}
                 type="file"
-                accept=".zip"
-                onChange={handleFileChange}
-                className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
-              />
-              {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
-            </label>
-
-            <div className="flex items-center gap-2">
-              <div className="h-px flex-1 bg-border" />
-              <span className="text-xs text-ink-faint">or</span>
-              <div className="h-px flex-1 bg-border" />
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="text-xs text-ink-faint">
-                Select a project folder — we&apos;ll skip node_modules, .git, build output, etc. and zip the rest for you
-              </span>
-              <input
-                ref={folderInputRef}
-                type="file"
-                webkitdirectory=""
-                directory=""
-                onChange={handleFolderChange}
+                accept={pickerMode === "zip" ? ".zip" : undefined}
+                webkitdirectory={pickerMode === "folder" ? "" : undefined}
+                directory={pickerMode === "folder" ? "" : undefined}
+                onChange={handlePickerChange}
                 disabled={folderZipping}
                 className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim disabled:cursor-not-allowed disabled:opacity-60"
               />
+              <p className="text-xs text-ink-faint">
+                {pickerMode === "folder"
+                  ? "We'll skip node_modules, .git, build output, etc. and zip the rest for you."
+                  : "Must be under 4MB."}{" "}
+                <button type="button" onClick={togglePickerMode} className="text-ink-dim underline-offset-2 hover:text-tier-green hover:underline">
+                  {pickerMode === "folder" ? "Upload a .zip instead" : "Select a folder instead"}
+                </button>
+              </p>
               {folderZipping && <p className="text-xs text-ink-faint">Zipping project…</p>}
               {folderZipSummary && !folderZipping && (
                 <p className="text-xs text-tier-green">
@@ -235,6 +239,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                   .
                 </p>
               )}
+              {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
             </label>
 
             <div className="flex items-center gap-2">
