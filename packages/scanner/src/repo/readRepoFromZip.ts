@@ -2,8 +2,7 @@ import { posix } from "node:path";
 import { unzipSync } from "fflate";
 import micromatch from "micromatch";
 const { isMatch } = micromatch;
-import type { RepoHandle, RepoReader } from "@readiness/core";
-import { HARD_EXCLUDE_PATTERNS } from "./hardExcludes.js";
+import { HARD_EXCLUDE_PATTERNS, type RepoHandle, type RepoReader } from "@readiness/core";
 import { buildRepoHandleFromReader } from "./buildRepoHandle.js";
 
 /** Thrown when the whole upload is rejected outright — too large to have honestly reached this route. Individual bad entries are skipped instead (see `warnings`), not fatal. */

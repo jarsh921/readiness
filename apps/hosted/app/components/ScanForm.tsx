@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { IntakeAnswers } from "@readiness/core";
+import { buildProjectZip } from "../lib/buildProjectZip";
 
 export interface ScanParams {
   url?: string;
@@ -54,6 +55,10 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
   const [urlTouched, setUrlTouched] = useState(false);
   const [file, setFile] = useState<File | undefined>();
   const [fileError, setFileError] = useState<string | undefined>();
+  const [folderZipping, setFolderZipping] = useState(false);
+  const [folderZipSummary, setFolderZipSummary] = useState<{ includedCount: number; skippedCount: number } | undefined>();
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const [coverageReport, setCoverageReport] = useState<File | undefined>();
   const [coverageReportError, setCoverageReportError] = useState<string | undefined>();
   const [intake, setIntake] = useState<Omit<IntakeAnswers, "source">>(CONSERVATIVE_DEFAULTS);
@@ -87,6 +92,9 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files?.[0];
+    setFolderZipSummary(undefined);
+    if (folderInputRef.current) folderInputRef.current.value = "";
+
     if (!picked) {
       setFile(undefined);
       setFileError(undefined);
@@ -104,6 +112,35 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     }
     setFile(picked);
     setFileError(undefined);
+  }
+
+  async function handleFolderChange(e: ChangeEvent<HTMLInputElement>) {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    if (zipInputRef.current) zipInputRef.current.value = "";
+    setFolderZipSummary(undefined);
+    setFileError(undefined);
+    setFolderZipping(true);
+
+    try {
+      const result = await buildProjectZip(fileList);
+      if (result.file.size > MAX_ZIP_BYTES) {
+        setFile(undefined);
+        setFileError(
+          `That folder is still ${(result.file.size / 1024 / 1024).toFixed(1)}MB after skipping node_modules/build output — must be under ${MAX_ZIP_BYTES / 1024 / 1024}MB. Try a more specific folder (e.g. a single app, not the whole repo).`,
+        );
+      } else {
+        setFile(result.file);
+        setFolderZipSummary({ includedCount: result.includedCount, skippedCount: result.skippedCount });
+      }
+    } catch (err) {
+      setFile(undefined);
+      setFileError(err instanceof Error ? `Couldn't zip that folder: ${err.message}` : "Couldn't zip that folder.");
+    } finally {
+      setFolderZipping(false);
+      if (folderInputRef.current) folderInputRef.current.value = "";
+    }
   }
 
   function handleCoverageReportChange(e: ChangeEvent<HTMLInputElement>) {
@@ -160,12 +197,44 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
             <span className="text-xs text-ink-faint">Upload a .zip (under 4MB)</span>
             <label className="flex flex-col gap-1.5 text-sm">
               <input
+                ref={zipInputRef}
                 type="file"
                 accept=".zip"
                 onChange={handleFileChange}
                 className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim"
               />
               {fileError && <p className="text-xs text-tier-red">{fileError}</p>}
+            </label>
+
+            <div className="flex items-center gap-2">
+              <div className="h-px flex-1 bg-border" />
+              <span className="text-xs text-ink-faint">or</span>
+              <div className="h-px flex-1 bg-border" />
+            </div>
+
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="text-xs text-ink-faint">
+                Select a project folder — we&apos;ll skip node_modules, .git, build output, etc. and zip the rest for you
+              </span>
+              <input
+                ref={folderInputRef}
+                type="file"
+                webkitdirectory=""
+                directory=""
+                onChange={handleFolderChange}
+                disabled={folderZipping}
+                className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-ink file:mr-3 file:rounded file:border-0 file:bg-surface-raised file:px-2 file:py-1 file:text-xs file:text-ink-dim disabled:cursor-not-allowed disabled:opacity-60"
+              />
+              {folderZipping && <p className="text-xs text-ink-faint">Zipping project…</p>}
+              {folderZipSummary && !folderZipping && (
+                <p className="text-xs text-tier-green">
+                  Zipped {folderZipSummary.includedCount} file{folderZipSummary.includedCount === 1 ? "" : "s"}
+                  {folderZipSummary.skippedCount > 0
+                    ? `, skipped ${folderZipSummary.skippedCount} (node_modules, build output, etc.)`
+                    : ""}
+                  .
+                </p>
+              )}
             </label>
 
             <div className="flex items-center gap-2">

@@ -3,8 +3,7 @@ import { gunzipSync } from "fflate";
 import { parseTar } from "nanotar";
 import micromatch from "micromatch";
 const { isMatch } = micromatch;
-import type { RepoHandle, RepoReader } from "@readiness/core";
-import { HARD_EXCLUDE_PATTERNS } from "./hardExcludes.js";
+import { HARD_EXCLUDE_PATTERNS, type RepoHandle, type RepoReader } from "@readiness/core";
 import { buildRepoHandleFromReader } from "./buildRepoHandle.js";
 
 /** Thrown when the whole fetch/extract is rejected outright — a real GitHub error, or too large to have honestly been fetched. Individual bad entries are skipped instead (see `warnings`), not fatal. */

@@ -1,8 +1,7 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { join } from "node:path";
 import { globby } from "globby";
-import type { RepoReader } from "@readiness/core";
-import { HARD_EXCLUDE_GLOBBY_IGNORES } from "./hardExcludes.js";
+import { HARD_EXCLUDE_GLOBBY_IGNORES, type RepoReader } from "@readiness/core";
 
 /** fs/globby-backed RepoReader for a real directory on disk — the CLI/mcp-server/apps/web path. */
 export function createLocalRepoReader(rootDir: string): RepoReader {
