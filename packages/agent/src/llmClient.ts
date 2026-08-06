@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { APIError, AnthropicError } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { PlannedFlowsSchema, StepDecisionSchema, ReadOnlyStepDecisionSchema, type PlannedFlow, type StepDecision } from "./types.js";
 import type { ModelUsage } from "./costTracker.js";
@@ -78,17 +78,25 @@ export class AnthropicLlmClient implements LlmClient {
   }
 
   async decideStep(input: DecideStepInput): Promise<DecideStepResult> {
+    const fallbackUsage: ModelUsage = { model: "claude-haiku-4-5", inputTokens: 0, outputTokens: 0 };
+
     // Two explicit branches rather than a shared variable holding either
     // schema's zodOutputFormat() — keeps parsed_output's inferred type tied
     // directly to the schema actually used in that branch, rather than
     // collapsing to a union TypeScript can't narrow from a runtime check.
     if (input.readOnly) {
-      const response = await this.client.messages.parse({
-        model: "claude-haiku-4-5",
-        max_tokens: 1024,
-        output_config: { format: zodOutputFormat(ReadOnlyStepDecisionSchema) },
-        messages: [{ role: "user", content: buildStepPrompt(input) }],
-      });
+      let response;
+      try {
+        response = await this.client.messages.parse({
+          model: "claude-haiku-4-5",
+          max_tokens: 1024,
+          output_config: { format: zodOutputFormat(ReadOnlyStepDecisionSchema) },
+          messages: [{ role: "user", content: buildStepPrompt(input) }],
+        });
+      } catch (err) {
+        if (isStructuredOutputParseError(err)) return { decision: undefined, usage: fallbackUsage };
+        throw err;
+      }
 
       const usage: ModelUsage = {
         model: "claude-haiku-4-5",
@@ -103,12 +111,18 @@ export class AnthropicLlmClient implements LlmClient {
       return { decision: response.parsed_output, usage };
     }
 
-    const response = await this.client.messages.parse({
-      model: "claude-haiku-4-5",
-      max_tokens: 1024,
-      output_config: { format: zodOutputFormat(StepDecisionSchema) },
-      messages: [{ role: "user", content: buildStepPrompt(input) }],
-    });
+    let response;
+    try {
+      response = await this.client.messages.parse({
+        model: "claude-haiku-4-5",
+        max_tokens: 1024,
+        output_config: { format: zodOutputFormat(StepDecisionSchema) },
+        messages: [{ role: "user", content: buildStepPrompt(input) }],
+      });
+    } catch (err) {
+      if (isStructuredOutputParseError(err)) return { decision: undefined, usage: fallbackUsage };
+      throw err;
+    }
 
     const usage: ModelUsage = {
       model: "claude-haiku-4-5",
@@ -122,6 +136,20 @@ export class AnthropicLlmClient implements LlmClient {
 
     return { decision: response.parsed_output, usage };
   }
+}
+
+// The API's structured-output enforcement usually keeps the model within
+// the schema, but not always — seen live: a flow whose own description said
+// "scrolls to the footer" led the model to emit an action outside the
+// click/fill/select/assertVisible/finish set (there's no scroll action; a
+// click auto-scrolls its target into view), and messages.parse() throws a
+// bare AnthropicError post-response rather than returning it as data. A real
+// API failure (auth, rate limit, connection) is an APIError subclass and
+// should still propagate — only the schema-validation failure is treated as
+// "the model didn't return a usable step" and folded into the same graceful
+// inconclusive path as a refusal.
+export function isStructuredOutputParseError(err: unknown): boolean {
+  return err instanceof AnthropicError && !(err instanceof APIError);
 }
 
 function buildPlannerPrompt(repoSummary: string, readOnly?: boolean): string {
@@ -155,6 +183,7 @@ function buildStepPrompt(input: DecideStepInput): string {
     "Interactive elements:",
     elementsList || "  (none found)",
     "",
-    'Decide the next single action. Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" if the app is clearly broken (an error message, a dead end, a control that doesn\'t do what it claims). Refer to elements only by their [ref] number.',
+    `Decide the next single action. The only available actions are: click, ${input.readOnly ? "" : "fill, select, "}assertVisible, and finish — there is no scroll action, and none is needed: clicking a [ref] automatically scrolls it into view first.`,
+    'Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" if the app is clearly broken (an error message, a dead end, a control that doesn\'t do what it claims). Refer to elements only by their [ref] number.',
   ].filter((line): line is string => line !== undefined).join("\n");
 }
