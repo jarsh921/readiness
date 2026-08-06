@@ -156,6 +156,7 @@ function buildPlannerPrompt(repoSummary: string, readOnly?: boolean): string {
   return [
     "You are planning a small number of realistic user flows to functionally test a web app, based on the repo structure below.",
     "Pick at most 5 flows that a real user would actually take, favoring the most important/central ones over edge cases.",
+    "Ground every flow in what the file/route list below actually shows. Do not invent a flow for a page that doesn't appear there just because it's common on other websites — e.g. don't plan an \"About page\" or \"Contact form\" flow unless there's a real about/contact route in the list. If the app looks like a single page with a few features rather than a multi-page site, plan flows around its real features and in-page interactions instead of assuming separate top-level pages exist.",
     "For each flow, give a short name, a one-sentence description of what the user does, the path to start the flow at, and how critical that flow is to the app working at all (low/medium/high).",
     readOnly
       ? "This test run is READ-ONLY: it can navigate and click, but cannot fill out or submit any form. Favor flows achievable through browsing and clicking alone (viewing pages, following navigation, opening menus) — avoid flows whose goal requires completing a signup, checkout, contact, or other form-submission step, since those cannot be verified this run."
@@ -185,6 +186,7 @@ function buildStepPrompt(input: DecideStepInput): string {
     "",
     `Decide the next single action. The only available actions are: click, ${input.readOnly ? "" : "fill, select, "}assertVisible, and finish — there is no scroll action, and none is needed: clicking a [ref] automatically scrolls it into view first.`,
     'A loading/in-progress state — a disabled button reading "Scanning…"/"Loading…", a spinner, or a page that looks unchanged right after your last action — is not evidence of failure by itself; a real operation like a live scan can legitimately take tens of seconds. If steps remain, use assertVisible to check again rather than concluding the flow failed.',
+    'Landing on a third-party site (e.g. a GitHub/Google login or authorization page) right after clicking something whose own label says it connects or signs in to that service is the correct, intended outcome, not a failure — only treat it as broken if the flow\'s own goal specifically required staying on this app\'s own pages.',
     'Use "finish" with outcome "pass" once the flow\'s goal is clearly achieved, or "fail" only for a definitive broken state (an error message, a crash, a dead end, a control that doesn\'t do what it claims) — not for an operation that\'s still visibly in progress. Refer to elements only by their [ref] number.',
   ].filter((line): line is string => line !== undefined).join("\n");
 }
