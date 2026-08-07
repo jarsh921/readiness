@@ -268,6 +268,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                   key={pickerMode}
                   ref={fileInputRef}
                   type="file"
+                  aria-label={pickerMode === "zip" ? "Upload a .zip of your project" : "Choose your project folder"}
                   accept={pickerMode === "zip" ? ".zip" : undefined}
                   webkitdirectory={pickerMode === "folder" ? "" : undefined}
                   directory={pickerMode === "folder" ? "" : undefined}

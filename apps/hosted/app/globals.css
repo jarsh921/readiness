@@ -6,8 +6,16 @@
   --color-surface-raised: #171c28;
   --color-border: #232837;
   --color-ink: #e4e7ec;
-  --color-ink-dim: #8b92a5;
-  --color-ink-faint: #5b6272;
+  /* ink-dim and ink-faint were both too dark to hit WCAG AA (4.5:1) —
+     confirmed live via axe-core against production (24 real violations,
+     one root cause each). Lightened just enough to clear 4.5:1 against
+     every background they actually render on: ink-faint only ever sits on
+     the three neutral surfaces (bg/surface/surface-raised); ink-dim also
+     renders on the tier-*-dim and badge-*-dim colored backgrounds (e.g.
+     the "needs work" label inside a colored score badge), which needed
+     more headroom than the neutral surfaces alone would suggest. */
+  --color-ink-dim: #9ba3b8;
+  --color-ink-faint: #7c859b;
 
   --color-tier-green: #3ecf8e;
   --color-tier-green-dim: #1c3a2c;
