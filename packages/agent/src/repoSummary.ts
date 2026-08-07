@@ -33,14 +33,17 @@ const MAX_ENTRYPOINT_CHARS = 3000;
  * links" for apps that turned out to be a single page with anchor links
  * scrolling within that same page — every one of those flows failed, not
  * because the app was broken, but because the assumed page structure never
- * existed. Without repo evidence there's no way to know which shape a given
+ * existed. The next fix (avoiding multi-*page* assumptions) still left room
+ * for the planner to pivot to assuming a multi-*section* in-page anchor nav
+ * instead ("in-page section navigation") — same root problem, one level
+ * down. Without repo evidence there's no way to know which shape a given
  * app is, so this should stop assuming either way and push toward flows
- * that don't presuppose page count or navigation structure at all.
+ * that don't presuppose page count or in-page section structure at all.
  */
 export const NO_REPO_CONTEXT_SUMMARY =
   "No repo source is available for this scan — plan flows based only on what you observe on the live page itself, not assumptions about typical website structure. " +
-  "Many real apps and tools are a single page with one primary feature and anchor links that scroll within that same page, not separate destination pages — do not assume a nav-looking link leads to a different page, or plan a flow like \"browse the main menu\" or \"explore internal links and return home\" unless you can already see evidence multiple real pages exist. " +
-  "Favor a flow that exercises whatever the page's main visible feature actually is (e.g. filling out and submitting its primary form) over generic multi-page-navigation flows.";
+  "Many real apps and tools are a single page with one primary feature and, at most, one or two anchor links that scroll within that same page — not separate destination pages, and not a multi-section anchor nav (Features/Pricing/About-style) either. Do not assume a nav-looking link leads to a different page, and do not plan a flow like \"browse the main menu\", \"explore internal links and return home\", or \"in-page section navigation\" unless you can already see real evidence of that structure (multiple distinct pages, or multiple distinct anchor-linked sections). " +
+  "Favor a flow that exercises whatever the page's main visible feature actually is (e.g. filling out and submitting its primary form) over generic navigation flows that assume a structure you haven't actually seen.";
 
 /**
  * Builds the text summary fed into the planner's prompt. Takes a RepoReader

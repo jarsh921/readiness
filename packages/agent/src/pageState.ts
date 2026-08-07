@@ -129,6 +129,21 @@ async function extract(page: Page, selector: string): Promise<PageElement[]> {
         return el.getAttribute("alt") ?? el.getAttribute("title") ?? "";
       }
 
+      // getBoundingClientRect() alone isn't enough: an element nested inside
+      // a *closed* <details> still reports its full, non-zero layout box
+      // even though nothing is actually painted — found live, this let the
+      // agent "see" and try to fill/click a file input inside a collapsed
+      // accordion, burning steps on a target that was never really there.
+      // checkVisibility() correctly accounts for an ancestor's
+      // collapsed/hidden state; fall back to the old rect check on an
+      // engine that predates it (Chromium 105+, always true for the
+      // Playwright build this runs under, but cheap insurance).
+      function isRenderedVisible(el: Element): boolean {
+        if (typeof el.checkVisibility === "function") return el.checkVisibility();
+        const rect = el.getBoundingClientRect();
+        return !(rect.width === 0 && rect.height === 0);
+      }
+
       function role(el: Element): string {
         const explicit = el.getAttribute("role");
         if (explicit) return explicit;
@@ -150,8 +165,7 @@ async function extract(page: Page, selector: string): Promise<PageElement[]> {
       const out: { ref: number; role: string; name: string }[] = [];
       let ref = 0;
       for (const el of nodes) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) continue; // hidden/detached — not something the model can act on
+        if (!isRenderedVisible(el)) continue; // hidden/detached — not something the model can act on
         el.setAttribute(refAttr, String(ref));
         out.push({ ref, role: role(el), name: accessibleName(el) });
         ref++;
