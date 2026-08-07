@@ -2,7 +2,7 @@ import Anthropic, { APIError, AnthropicError } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { PlannedFlowsSchema, StepDecisionSchema, ReadOnlyStepDecisionSchema, type PlannedFlow, type StepDecision } from "./types.js";
 import type { ModelUsage } from "./costTracker.js";
-import type { PageState } from "./pageState.js";
+import type { PageState, PageElement } from "./pageState.js";
 
 export interface PlanFlowsInput {
   repoSummary: string;
@@ -20,6 +20,8 @@ export interface PlanFlowsResult {
 export interface DecideStepInput {
   flow: PlannedFlow;
   pageState: PageState;
+  /** elements present now that weren't present in the previous check — see pageStateDiff.ts. Empty on the first step of a flow (nothing to compare against yet). */
+  newSinceLastCheck: PageElement[];
   /** prior steps in this flow, one short note per step — not the full conversation */
   rollingLog: string[];
   stepsRemaining: number;
@@ -171,6 +173,16 @@ function buildStepPrompt(input: DecideStepInput): string {
   const elementsList = input.pageState.elements.map((e) => `  [${e.ref}] ${e.role} "${e.name}"`).join("\n");
   const log = input.rollingLog.length > 0 ? input.rollingLog.join("\n") : "(no steps taken yet)";
 
+  // input.rollingLog.length === 0 doubles as "is this the first check of the
+  // flow" — the diff has nothing to compare against yet at that point,
+  // which reads differently from a real "nothing changed" result.
+  const newElementsText =
+    input.rollingLog.length === 0
+      ? "(this is your first check this flow — nothing to compare against yet)"
+      : input.newSinceLastCheck.length > 0
+        ? input.newSinceLastCheck.map((e) => `  [${e.ref}] ${e.role} "${e.name}"`).join("\n")
+        : "(nothing — the page looks the same as after your last action)";
+
   return [
     `You are testing this user flow: "${input.flow.name}" — ${input.flow.description}`,
     `You have ${input.stepsRemaining} step(s) left before this flow times out.`,
@@ -185,9 +197,12 @@ function buildStepPrompt(input: DecideStepInput): string {
     "Interactive elements:",
     elementsList || "  (none found)",
     "",
+    "New since your last check (elements that weren't there before — your best signal for what actually changed as a result of your last action, on any site, since it's based on what's genuinely new rather than guessing which text looks like a real result vs. static content):",
+    newElementsText,
+    "",
     `Decide the next single action. The only available actions are: click, ${input.readOnly ? "" : "fill, select, "}assertVisible, and finish — there is no scroll action, and none is needed: clicking a [ref] automatically scrolls it into view first.`,
     'A loading/in-progress state — a disabled button reading "Scanning…"/"Loading…", a spinner, or a page that looks unchanged right after your last action — is not evidence of failure by itself; a real operation like a live scan can legitimately take tens of seconds. If steps remain, use assertVisible to check again rather than concluding the flow failed — but once a check confirms the thing you were actually waiting for, act on that; don\'t keep re-checking the same already-confirmed fact.',
-    "When waiting for an operation you triggered to finish, re-checking the control you clicked (e.g. the button itself) tells you nothing — a button is typically visible whether it's idle, loading, or done, so its visibility never changes and repeating that check can't show progress. Wait for a *different* element that only appears or changes once the operation completes (a result, a status indicator, a new value) — if you can't find one to check, that's itself useful information, not a reason to keep checking the same button.",
+    "When waiting for an operation you triggered to finish, re-checking the control you clicked (e.g. the button itself) tells you nothing — a button is typically visible whether it's idle, loading, or done, so its visibility never changes and repeating that check can't show progress. Wait for a *different* element that only appears or changes once the operation completes (a result, a status indicator, a new value) — check the \"New since your last check\" list above for exactly that, rather than guessing.",
     'An element whose name starts with "Example — " is static illustrative content the page always shows, not a real result — it exists on the page before you do anything and never changes. Never use it as evidence that your own action (e.g. a scan you just ran) succeeded; look for a different element without that prefix instead.',
     'Landing on a third-party site (e.g. a GitHub/Google login or authorization page) right after clicking something whose own label says it connects or signs in to that service is the correct, intended outcome, not a failure — only treat it as broken if the flow\'s own goal specifically required staying on this app\'s own pages.',
     'A submit control that stays disabled while a required field is empty is a valid, common way of handling invalid input — it prevents the bad submission from ever happening, which is not the same as a silent failure. That counts as working validation, not brokenness. If you\'re specifically testing how invalid input is handled, prefer entering real-but-invalid input (e.g. a malformed value) over submitting a blank form, and accept either an inline error message or the control staying correctly disabled as a pass.',

@@ -174,12 +174,25 @@ async function extract(page: Page, selector: string): Promise<PageElement[]> {
         return el.tagName.toLowerCase() === "input" && (el as HTMLInputElement).type === "file";
       }
 
+      // A page can opt a whole subtree out of extraction with
+      // data-agent-exclude="true" — used for static illustrative content
+      // (e.g. the landing page's "example scan results" demo) that's
+      // deliberately styled to look identical to a real result. An
+      // accessible-name prefix alone ("Example — ...") only helps if the
+      // model reliably reads and respects it every time; found live, more
+      // than once, it doesn't. Excluding the subtree entirely removes the
+      // failure mode at the source rather than depending on that judgment.
+      function isAgentExcluded(el: Element): boolean {
+        return el.closest('[data-agent-exclude="true"]') !== null;
+      }
+
       const nodes = Array.from(document.querySelectorAll(selector));
       const out: { ref: number; role: string; name: string }[] = [];
       let ref = 0;
       for (const el of nodes) {
         if (!isRenderedVisible(el)) continue; // hidden/detached — not something the model can act on
         if (isFileInput(el)) continue; // nothing the agent can meaningfully do with this — see above
+        if (isAgentExcluded(el)) continue;
         el.setAttribute(refAttr, String(ref));
         out.push({ ref, role: role(el), name: accessibleName(el) });
         ref++;

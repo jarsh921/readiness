@@ -1,8 +1,9 @@
 import type { PlannedFlow, FlowResult, StepLogEntry, StepDecision } from "./types.js";
 import type { LlmClient } from "./llmClient.js";
-import type { PageDriver } from "./pageState.js";
+import type { PageDriver, PageState } from "./pageState.js";
 import type { CostTracker } from "./costTracker.js";
 import type { OriginGuardState } from "./originGuard.js";
+import { diffNewElements } from "./pageStateDiff.js";
 
 const MAX_STEPS_PER_FLOW = 15;
 
@@ -78,6 +79,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
   let repeatCount = 0;
   let lastFillRef: number | undefined;
   let fillRepeatCount = 0;
+  let previousPageState: PageState | undefined;
 
   for (let stepIndex = 0; stepIndex < maxSteps; stepIndex++) {
     if (!costTracker.hasBudget()) {
@@ -88,9 +90,17 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
     }
 
     const pageState = await pageDriver.getState();
+    // The model's only general-purpose way to tell "this appeared because
+    // of what I just did" from "this was already here" — matters on any
+    // site, not just ours, since it's based on what actually changed rather
+    // than guessing which text looks like static/illustrative content.
+    const newSinceLastCheck = diffNewElements(previousPageState?.elements, pageState.elements);
+    previousPageState = pageState;
+
     const { decision, usage } = await llmClient.decideStep({
       flow,
       pageState,
+      newSinceLastCheck,
       rollingLog,
       stepsRemaining: maxSteps - stepIndex,
       readOnly: options.readOnly,
