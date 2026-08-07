@@ -101,20 +101,46 @@ describe("runFlow", () => {
     expect(result.outcome).toBe("pass");
   });
 
-  it("does not trip the repeat breaker on repeated assertVisible alone (legitimate patient waiting)", async () => {
-    const llmClient = llmClientReturning([{ action: "assertVisible", ref: 3 }]); // identical every step
+  it("tolerates a few repeated assertVisible checks in a row (legitimate patient waiting) before breaking", async () => {
+    // 4 identical checks — under ASSERT_VISIBLE_REPEAT_LIMIT (5) — followed
+    // by a real decision, proving genuine async-wait patience still works.
+    const llmClient = llmClientReturning([
+      { action: "assertVisible", ref: 3 },
+      { action: "assertVisible", ref: 3 },
+      { action: "assertVisible", ref: 3 },
+      { action: "assertVisible", ref: 3 },
+      { action: "finish", outcome: "pass", reason: "eventually confirmed" },
+    ]);
     const result = await runFlow({
       flow: FLOW,
       pageDriver: stubPageDriver(),
       llmClient,
       costTracker: new CostTracker(100),
       originGuardState: freshOriginGuardState(),
-      maxSteps: 5,
+    });
+
+    expect(result.outcome).toBe("pass");
+    expect(result.steps).toHaveLength(5);
+  });
+
+  it("eventually breaks on assertVisible repeated well past the point of being useful", async () => {
+    // Found live: a flow re-confirmed the same already-visible element 8
+    // times in a row and never transitioned to a decision — patience for a
+    // real async wait is legitimate, but it has to end somewhere.
+    const llmClient = llmClientReturning([{ action: "assertVisible", ref: 21 }]); // identical every step
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+      maxSteps: 15,
     });
 
     expect(result.outcome).toBe("inconclusive");
-    expect(result.reason).toContain("step cap");
-    expect(result.steps).toHaveLength(5);
+    expect(result.reason).toContain("repeated the same action");
+    expect(result.reason).toContain("assertVisible:21");
+    expect(result.steps).toHaveLength(5); // trips at ASSERT_VISIBLE_REPEAT_LIMIT, well short of the 15-step cap
   });
 
   it("returns inconclusive, not failed, when the origin guard has already blocked a navigation", async () => {

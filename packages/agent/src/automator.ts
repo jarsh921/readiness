@@ -6,24 +6,38 @@ import type { OriginGuardState } from "./originGuard.js";
 
 const MAX_STEPS_PER_FLOW = 15;
 
-// A loading state can legitimately need several identical assertVisible
-// re-checks in a row (see pageState/llmClient's patience guidance) — but a
-// click/fill/select repeated identically has no such legitimate reason to
-// repeat; if the page didn't change last time, doing the exact same thing
-// again won't either. Found live: 14 consecutive identical clicks on a
-// mailto: link (correctly a no-op — it opens a mail client, not a new page)
-// burned an entire flow's step budget instead of trying anything else.
+// A click/fill/select repeated identically has no legitimate reason to
+// repeat at all — if the page didn't change last time, doing the exact same
+// thing again won't either. Found live: 14 consecutive identical clicks on
+// a mailto: link (correctly a no-op — it opens a mail client, not a new
+// page) burned an entire flow's step budget instead of trying anything else.
 const STUCK_REPEAT_LIMIT = 3;
 
-/** undefined for assertVisible/finish — those never count toward the repeat streak. */
-function actionSignature(decision: StepDecision): string | undefined {
+// assertVisible gets more slack than that — repeating it IS the sanctioned
+// way to wait out a real async operation (see pageState/llmClient's
+// patience guidance) — but even that patience has to end somewhere. Found
+// live: a flow re-confirmed the same already-visible element 8 times in a
+// row (after 5 more on a different ref) and still never transitioned to a
+// finish decision, burning the entire step budget on a fact it had already
+// established rather than acting on it.
+const ASSERT_VISIBLE_REPEAT_LIMIT = 5;
+
+interface RepeatSignature {
+  signature: string;
+  limit: number;
+}
+
+/** undefined for finish — that's handled separately and never counts toward the repeat streak. */
+function actionSignature(decision: StepDecision): RepeatSignature | undefined {
   switch (decision.action) {
     case "click":
-      return `click:${decision.ref}`;
+      return { signature: `click:${decision.ref}`, limit: STUCK_REPEAT_LIMIT };
     case "fill":
-      return `fill:${decision.ref}:${decision.value}`;
+      return { signature: `fill:${decision.ref}:${decision.value}`, limit: STUCK_REPEAT_LIMIT };
     case "select":
-      return `select:${decision.ref}:${decision.value}`;
+      return { signature: `select:${decision.ref}:${decision.value}`, limit: STUCK_REPEAT_LIMIT };
+    case "assertVisible":
+      return { signature: `assertVisible:${decision.ref}`, limit: ASSERT_VISIBLE_REPEAT_LIMIT };
     default:
       return undefined;
   }
@@ -82,12 +96,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
       return { flow, outcome: decision.outcome, reason: decision.reason, steps };
     }
 
-    const signature = actionSignature(decision);
-    if (signature) {
-      repeatCount = signature === lastActionSignature ? repeatCount + 1 : 1;
-      lastActionSignature = signature;
-      if (repeatCount >= STUCK_REPEAT_LIMIT) {
-        const reason = `repeated the same action (${signature}) ${repeatCount} times in a row with no progress — likely stuck`;
+    const repeat = actionSignature(decision);
+    if (repeat) {
+      repeatCount = repeat.signature === lastActionSignature ? repeatCount + 1 : 1;
+      lastActionSignature = repeat.signature;
+      if (repeatCount >= repeat.limit) {
+        const reason = `repeated the same action (${repeat.signature}) ${repeatCount} times in a row with no progress — likely stuck`;
         steps.push({ decision, note: `stopped: ${reason}` });
         return { flow, outcome: "inconclusive", reason, steps };
       }
