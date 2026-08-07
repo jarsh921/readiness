@@ -38,18 +38,7 @@ export function Hero() {
         </div>
       </div>
 
-      {/*
-        Structurally hidden from the agent's own page-state extraction (see
-        pageState.ts's data-agent-exclude check), not just labeled — the
-        "Example — " accessible-name prefix on ScoreBadge/PunchList below
-        was meant to stop the agent from citing this static demo content as
-        evidence of its own scan's result, but that only works if the model
-        reliably reads and respects the label every time. Found live, more
-        than once: it doesn't always. Excluding the whole section from
-        extraction removes the failure mode at the source instead of
-        depending on the model's judgment.
-      */}
-      <div data-agent-exclude="true" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3">
         <p className="font-mono text-ink-faint">example scan results</p>
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
           <div className="flex flex-wrap items-center gap-4">
