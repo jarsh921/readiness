@@ -82,6 +82,52 @@ describe("runFlow", () => {
     expect(result.steps).toHaveLength(3);
   });
 
+  it("returns inconclusive after filling the same field with a different value 3 times in a row, never submitting", async () => {
+    // Each value is unique, so the exact-match breaker never trips — this
+    // is a distinct failure shape: retyping the same field without ever
+    // clicking submit in between.
+    const fill = vi.fn(async () => {});
+    const llmClient = llmClientReturning([
+      { action: "fill", ref: 16, value: "https://one.example.com" },
+      { action: "fill", ref: 16, value: "https://two.example.com" },
+      { action: "fill", ref: 16, value: "https://three.example.com" },
+    ]);
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver({ fill }),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+      maxSteps: 10,
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("filled the same field");
+    expect(result.reason).toContain("[16]");
+    expect(fill).toHaveBeenCalledTimes(2); // stopped before applying the 3rd repeat
+    expect(result.steps).toHaveLength(3);
+  });
+
+  it("does not trip the fill-same-field breaker when a click resets it in between", async () => {
+    const llmClient = llmClientReturning([
+      { action: "fill", ref: 16, value: "https://one.example.com" },
+      { action: "fill", ref: 16, value: "https://two.example.com" },
+      { action: "click", ref: 25 }, // e.g. clicking Scan — resets the streak
+      { action: "fill", ref: 16, value: "https://three.example.com" },
+      { action: "fill", ref: 16, value: "https://four.example.com" },
+      { action: "finish", outcome: "pass", reason: "done" },
+    ]);
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("pass");
+  });
+
   it("does not trip the repeat breaker when assertVisible checks are interleaved between distinct clicks", async () => {
     const llmClient = llmClientReturning([
       { action: "click", ref: 1 },

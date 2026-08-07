@@ -22,6 +22,14 @@ const STUCK_REPEAT_LIMIT = 3;
 // established rather than acting on it.
 const ASSERT_VISIBLE_REPEAT_LIMIT = 5;
 
+// A different failure shape from the exact-repeat case above: filling the
+// SAME field with a DIFFERENT value each time never trips the exact-match
+// breaker (every signature is unique), but never once clicking submit
+// in between is just as unproductive. Found live: a flow filled the URL
+// field with 7 different made-up URLs in a row, never once re-clicking
+// Scan, and burned the rest of its step budget doing it.
+const FILL_SAME_FIELD_LIMIT = 3;
+
 interface RepeatSignature {
   signature: string;
   limit: number;
@@ -68,6 +76,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
   const rollingLog: string[] = [];
   let lastActionSignature: string | undefined;
   let repeatCount = 0;
+  let lastFillRef: number | undefined;
+  let fillRepeatCount = 0;
 
   for (let stepIndex = 0; stepIndex < maxSteps; stepIndex++) {
     if (!costTracker.hasBudget()) {
@@ -105,6 +115,19 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
         steps.push({ decision, note: `stopped: ${reason}` });
         return { flow, outcome: "inconclusive", reason, steps };
       }
+    }
+
+    if (decision.action === "fill") {
+      fillRepeatCount = decision.ref === lastFillRef ? fillRepeatCount + 1 : 1;
+      lastFillRef = decision.ref;
+      if (fillRepeatCount >= FILL_SAME_FIELD_LIMIT) {
+        const reason = `filled the same field ([${decision.ref}]) ${fillRepeatCount} times in a row with a different value each time, never submitting — likely stuck`;
+        steps.push({ decision, note: `stopped: ${reason}` });
+        return { flow, outcome: "inconclusive", reason, steps };
+      }
+    } else {
+      lastFillRef = undefined;
+      fillRepeatCount = 0;
     }
 
     const note = await applyStep(pageDriver, decision);

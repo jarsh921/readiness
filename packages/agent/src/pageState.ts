@@ -161,11 +161,25 @@ async function extract(page: Page, selector: string): Promise<PageElement[]> {
         return "generic";
       }
 
+      // A file input's role() falls through to the generic "textbox" case
+      // above, same as any real text field — and once it has an accessible
+      // name (as it should, for real screen-reader users), it reads to the
+      // model exactly like a fillable field it can type a URL into. It
+      // isn't: fill() on a file input just times out waiting for an
+      // "editable" state that never comes, and even click() risks opening
+      // an unhandled native OS file-chooser dialog the agent has no real
+      // file to satisfy anyway. Found live: the agent tried to fill() the
+      // folder-picker input with a URL as its very first action, twice.
+      function isFileInput(el: Element): boolean {
+        return el.tagName.toLowerCase() === "input" && (el as HTMLInputElement).type === "file";
+      }
+
       const nodes = Array.from(document.querySelectorAll(selector));
       const out: { ref: number; role: string; name: string }[] = [];
       let ref = 0;
       for (const el of nodes) {
         if (!isRenderedVisible(el)) continue; // hidden/detached — not something the model can act on
+        if (isFileInput(el)) continue; // nothing the agent can meaningfully do with this — see above
         el.setAttribute(refAttr, String(ref));
         out.push({ ref, role: role(el), name: accessibleName(el) });
         ref++;
