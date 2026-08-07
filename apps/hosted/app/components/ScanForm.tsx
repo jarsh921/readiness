@@ -423,7 +423,7 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         <p className="text-xs text-ink-faint">Give us any combination — a URL alone, code alone, or both.</p>
       )}
 
-      <details className="group rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
+      <details open className="group rounded-lg border border-border" onToggle={() => setIntakeTouched(true)}>
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm text-ink-dim hover:text-ink">
           <span>
             Context questions <span className="text-ink-faint">— optional, sharpens analysis</span>
