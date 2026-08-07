@@ -42,14 +42,14 @@ export function Hero() {
         <p className="font-mono text-ink-faint">example scan results</p>
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
           <div className="flex flex-wrap items-center gap-4">
-            <ScoreBadge score={EXAMPLE_SCORE} />
+            <ScoreBadge score={EXAMPLE_SCORE} isExample />
             <p className="font-mono text-sm text-ink-dim">
               {EXAMPLE_FINDINGS.length} findings — <span className="text-tier-red">{severityCounts.red} critical</span>,{" "}
               <span className="text-tier-yellow">{severityCounts.yellow} moderate</span>,{" "}
               <span className="text-tier-green">{severityCounts.green} low</span>
             </p>
           </div>
-          <PunchList findings={EXAMPLE_FINDINGS} />
+          <PunchList findings={EXAMPLE_FINDINGS} isExample />
         </div>
       </div>
     </section>

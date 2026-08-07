@@ -4,13 +4,22 @@ function tierFor(score: number): { text: string; bg: string; border: string; lab
   return { text: "text-tier-red", bg: "bg-tier-red-dim", border: "border-tier-red/40", label: "not ready" };
 }
 
-export function ScoreBadge({ score }: { score: number }) {
+export function ScoreBadge({ score, isExample }: { score: number; isExample?: boolean }) {
   const tier = tierFor(score);
 
   return (
     <div
       role="status"
-      aria-label={`Readiness score: ${score}%, ${tier.label}`}
+      // The example badge is deliberately styled identically to a real
+      // result (see exampleScan.ts) so sighted visitors get an accurate
+      // preview — but that means a screen reader or an agent landing on
+      // this element with no other context has no way to tell it apart
+      // from an actual scan's own status element, which also uses this
+      // exact same generic "Readiness score: N%, ..." label. Found live:
+      // an agent test read this static example badge as if it were the
+      // real result of the scan it had just run. The prefix disambiguates
+      // without changing anything about how it looks.
+      aria-label={`${isExample ? "Example — " : ""}Readiness score: ${score}%, ${tier.label}`}
       className={`flex items-center gap-4 rounded-xl border ${tier.border} ${tier.bg} px-6 py-4`}
     >
       <span className={`font-mono text-5xl font-semibold tabular-nums ${tier.text}`}>{score}%</span>

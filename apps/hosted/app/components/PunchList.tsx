@@ -44,7 +44,7 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "riskReductionPerEffort", label: "Risk/Effort" },
 ];
 
-export function PunchList({ findings }: { findings: ScoredFinding[] }) {
+export function PunchList({ findings, isExample }: { findings: ScoredFinding[]; isExample?: boolean }) {
   const [sortKey, setSortKey] = useState<SortKey>("severity");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
@@ -98,7 +98,15 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
         {sorted.map((f, i) => (
         <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]}`}>
           <details className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <summary
+              className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden"
+              // Same rationale as ScoreBadge's isExample prefix: this row is
+              // visually identical to a real finding by design, so its
+              // accessible name (otherwise just its own text content) needs
+              // an explicit marker or it's indistinguishable from a real
+              // scan's own findings to a screen reader or an agent.
+              aria-label={isExample ? `Example — ${TIER_LABEL[f.remediationTier]} ${DOMAIN_LABEL[f.domain]} ${f.title}` : undefined}
+            >
               <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
               <span className="flex-1 truncate text-sm text-ink">{f.title}</span>
