@@ -26,12 +26,23 @@ const nextConfig = {
   // --fix would scaffold — verified first that this app loads no external
   // fonts/scripts/CDN resources, so a same-origin-only CSP doesn't need any
   // extra allowances.
+  //
+  // 'unsafe-eval' is added ONLY outside production: `next dev`'s webpack
+  // HMR wraps every module in an eval() call for fast refresh, which the
+  // strict policy silently blocks. Found live — this didn't just print a
+  // console warning, it broke React state updates in dev entirely (a form
+  // input's own onChange stopped propagating, so a submit button that
+  // should enable once valid input exists stayed stuck disabled). A real
+  // `next build` doesn't use eval-based bundling, so production stays on
+  // the strict policy — confirmed by testing an actual production build
+  // (next build + next start), not just dev, before trusting either one.
   async headers() {
+    const scriptSrc = process.env.NODE_ENV === "production" ? "'self' 'unsafe-inline'" : "'self' 'unsafe-inline' 'unsafe-eval'";
     return [
       {
         source: "/(.*)",
         headers: [
-          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" },
+          { key: "Content-Security-Policy", value: `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:;` },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
