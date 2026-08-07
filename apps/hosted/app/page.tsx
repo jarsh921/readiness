@@ -12,9 +12,10 @@ import { Hero } from "./components/landing/Hero";
 import { ChecksSection } from "./components/landing/ChecksSection";
 import { HowItWorks } from "./components/landing/HowItWorks";
 import { SiteFooter } from "./components/landing/SiteFooter";
-import { loadHistory, saveHistoryEntry, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
+import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 import { severityTier, effectiveSeverity } from "./lib/severity";
 import { buildFeedbackMailto } from "./lib/feedback";
+import { computeReadinessScore } from "@readiness/scoring";
 
 // Set once via devtools: localStorage.setItem(OWNER_BYPASS_STORAGE_KEY, "<secret>")
 // — matched server-side against OWNER_BYPASS_SECRET to skip the 3-free-run
@@ -25,6 +26,11 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScanResponse | undefined>();
+  // Tracks which saved history entry (if any) `result` came from, so a
+  // dismissal toggle can be written back to the right entry rather than
+  // just the in-memory `result` — undefined for a scan just run this
+  // session that hasn't been persisted as "selected" from history yet.
+  const [currentHistoryEntryId, setCurrentHistoryEntryId] = useState<string | undefined>();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lastParams, setLastParams] = useState<ScanParams | undefined>();
   const [githubConnectNotice, setGithubConnectNotice] = useState<{ kind: "success" | "error"; message: string } | undefined>();
@@ -78,7 +84,9 @@ export default function Home() {
         const scanResponse = data as ScanResponse;
         setResult(scanResponse);
         const target = [params.url, params.file?.name, params.githubRepo].filter(Boolean).join(" + ") || "scan";
-        setHistory(saveHistoryEntry(target, scanResponse));
+        const nextHistory = saveHistoryEntry(target, scanResponse);
+        setHistory(nextHistory);
+        setCurrentHistoryEntryId(nextHistory[0]?.id);
         scanSucceeded = true;
       }
     } catch (err) {
@@ -125,15 +133,41 @@ export default function Home() {
   function handleSelectHistory(entry: HistoryEntry) {
     setError(undefined);
     setResult(entry.response);
+    setCurrentHistoryEntryId(entry.id);
   }
 
   function handleClearHistory() {
     clearHistory();
     setHistory([]);
+    setCurrentHistoryEntryId(undefined);
   }
 
+  function handleToggleDismiss(findingId: string) {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const dismissed = new Set(prev.dismissedFindingIds ?? []);
+      if (dismissed.has(findingId)) {
+        dismissed.delete(findingId);
+      } else {
+        dismissed.add(findingId);
+      }
+      const next: ScanResponse = { ...prev, dismissedFindingIds: [...dismissed] };
+      if (currentHistoryEntryId) {
+        setHistory(updateHistoryEntryResponse(currentHistoryEntryId, next));
+      }
+      return next;
+    });
+  }
+
+  const dismissedIds = new Set(result?.dismissedFindingIds ?? []);
+  const activeFindings = result ? result.findings.filter((f) => !dismissedIds.has(f.id)) : [];
+  // The score returned by /api/scan is the score AT SCAN TIME and is never
+  // mutated — this is the score as of the user's current dismissals,
+  // recomputed with the exact same formula the server used.
+  const displayScore = result ? computeReadinessScore(activeFindings) : undefined;
+
   const severityCounts = result
-    ? result.findings.reduce(
+    ? activeFindings.reduce(
         (acc, f) => {
           acc[severityTier(effectiveSeverity(f))]++;
           return acc;
@@ -142,7 +176,7 @@ export default function Home() {
       )
     : undefined;
 
-  const fixAvailableCount = result ? result.findings.filter((f) => f.remediation.fixAvailable).length : 0;
+  const fixAvailableCount = activeFindings.filter((f) => f.remediation.fixAvailable).length;
 
   return (
     <main className="flex flex-col">
@@ -190,12 +224,13 @@ export default function Home() {
         {result && (
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center gap-4">
-              <ScoreBadge score={result.readinessScore} />
+              <ScoreBadge score={displayScore ?? result.readinessScore} />
               {severityCounts && (
                 <p className="font-mono text-sm text-ink-dim">
-                  {result.findings.length} findings — <span className="text-tier-red">{severityCounts.red} critical</span>,{" "}
+                  {activeFindings.length} findings — <span className="text-tier-red">{severityCounts.red} critical</span>,{" "}
                   <span className="text-tier-yellow">{severityCounts.yellow} moderate</span>,{" "}
                   <span className="text-tier-green">{severityCounts.green} low</span>
+                  {dismissedIds.size > 0 && <span className="text-ink-faint"> ({dismissedIds.size} dismissed)</span>}
                 </p>
               )}
             </div>
@@ -206,7 +241,7 @@ export default function Home() {
               </p>
             )}
 
-            <PunchList findings={result.findings} />
+            <PunchList findings={result.findings} dismissedIds={dismissedIds} onToggleDismiss={handleToggleDismiss} />
 
             <SkippedChecks skipped={result.skipped} />
 

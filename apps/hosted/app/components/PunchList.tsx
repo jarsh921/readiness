@@ -44,7 +44,18 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "riskReductionPerEffort", label: "Risk/Effort" },
 ];
 
-export function PunchList({ findings, isExample }: { findings: ScoredFinding[]; isExample?: boolean }) {
+export function PunchList({
+  findings,
+  isExample,
+  dismissedIds,
+  onToggleDismiss,
+}: {
+  findings: ScoredFinding[];
+  isExample?: boolean;
+  /** Finding IDs the user has reviewed and dismissed — omitted (not just empty) on the example section, where dismissal doesn't apply at all. */
+  dismissedIds?: Set<string>;
+  onToggleDismiss?: (findingId: string) => void;
+}) {
   const [sortKey, setSortKey] = useState<SortKey>("severity");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
@@ -95,8 +106,13 @@ export function PunchList({ findings, isExample }: { findings: ScoredFinding[]; 
       </div>
 
       <ol className="flex flex-col gap-2">
-        {sorted.map((f, i) => (
-        <li key={f.id} className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]}`}>
+        {sorted.map((f, i) => {
+        const dismissed = dismissedIds?.has(f.id) ?? false;
+        return (
+        <li
+          key={f.id}
+          className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]} ${dismissed ? "opacity-50" : ""}`}
+        >
           <details className="group">
             <summary
               className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden"
@@ -109,7 +125,10 @@ export function PunchList({ findings, isExample }: { findings: ScoredFinding[]; 
             >
               <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
-              <span className="flex-1 truncate text-sm text-ink">{f.title}</span>
+              <span className={`flex-1 truncate text-sm text-ink ${dismissed ? "line-through" : ""}`}>{f.title}</span>
+              {dismissed && (
+                <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>
+              )}
               <span className="hidden shrink-0 font-mono text-xs text-ink-faint sm:inline">
                 sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
               </span>
@@ -131,10 +150,35 @@ export function PunchList({ findings, isExample }: { findings: ScoredFinding[]; 
                 <span className="text-ink">{f.remediation.summary}</span>
               </p>
               {f.remediation.guidance && <p className="mt-1 text-xs text-ink-faint">{f.remediation.guidance}</p>}
+              {onToggleDismiss && !isExample && (
+                <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
+                  {dismissed ? (
+                    <>
+                      <span className="text-xs text-ink-faint">Dismissed — not counted toward your score.</span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleDismiss(f.id)}
+                        className="cursor-pointer text-xs text-ink-dim underline-offset-2 hover:underline"
+                      >
+                        Undo
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onToggleDismiss(f.id)}
+                      className="cursor-pointer rounded border border-border px-2 py-1 text-xs text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
+                    >
+                      Confirmed — no change needed
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </details>
         </li>
-      ))}
+        );
+      })}
       </ol>
     </div>
   );

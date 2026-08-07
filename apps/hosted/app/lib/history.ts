@@ -5,6 +5,8 @@ export interface ScanResponse {
   findings: ScoredFinding[];
   skipped: SkippedCheck[];
   repoWarnings?: string[];
+  /** Finding IDs the user has reviewed and dismissed (not relevant / confirmed / no change needed) — readinessScore above is the score AT SCAN TIME and is deliberately never mutated; the displayed score is recomputed client-side excluding these. */
+  dismissedFindingIds?: string[];
 }
 
 export interface HistoryEntry {
@@ -36,6 +38,18 @@ export function loadHistory(): HistoryEntry[] {
 export function saveHistoryEntry(target: string, response: ScanResponse): HistoryEntry[] {
   const entry: HistoryEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), target, response };
   const next = [entry, ...loadHistory()].slice(0, MAX_ENTRIES);
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // storage full or unavailable (private browsing, etc.) — history is a
+    // convenience, not load-bearing, so just drop it silently
+  }
+  return next;
+}
+
+/** Replaces one entry's response in place (e.g. after toggling a finding's dismissed state) — unlike saveHistoryEntry, never creates a new entry or changes ordering. */
+export function updateHistoryEntryResponse(id: string, response: ScanResponse): HistoryEntry[] {
+  const next = loadHistory().map((entry) => (entry.id === id ? { ...entry, response } : entry));
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
