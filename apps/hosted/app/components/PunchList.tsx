@@ -115,7 +115,13 @@ export function PunchList({
         >
           <details className="group">
             <summary
-              className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden"
+              // Stacked on mobile so nothing gets crushed into an
+              // unreadable single line — found live, the title and the
+              // sev/conf/risk-effort line (previously hidden below the sm:
+              // breakpoint entirely) were both effectively unreadable on a
+              // real phone screen. Reverts to the original single-row
+              // layout at sm: and up.
+              className="flex cursor-pointer list-none flex-col gap-1.5 px-4 py-3 [&::-webkit-details-marker]:hidden sm:flex-row sm:items-center sm:gap-3"
               // Same rationale as ScoreBadge's isExample prefix: this row is
               // visually identical to a real finding by design, so its
               // accessible name (otherwise just its own text content) needs
@@ -123,16 +129,18 @@ export function PunchList({
               // scan's own findings to a screen reader or an agent.
               aria-label={isExample ? `Example — ${TIER_LABEL[f.remediationTier]} ${DOMAIN_LABEL[f.domain]} ${f.title}` : undefined}
             >
-              <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
-              <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
-              <span className={`flex-1 truncate text-sm text-ink ${dismissed ? "line-through" : ""}`}>{f.title}</span>
-              {dismissed && (
-                <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>
-              )}
-              <span className="hidden shrink-0 font-mono text-xs text-ink-faint sm:inline">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
+                <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
+                {dismissed && (
+                  <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>
+                )}
+              </div>
+              <span className={`text-sm text-ink sm:flex-1 sm:truncate ${dismissed ? "line-through" : ""}`}>{f.title}</span>
+              <span className="shrink-0 font-mono text-xs text-ink-faint">
                 sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
               </span>
-              <svg className="h-4 w-4 shrink-0 text-ink-faint transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <svg className="h-4 w-4 shrink-0 self-end text-ink-faint transition-transform group-open:rotate-90 sm:self-auto" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                 <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
               </svg>
             </summary>

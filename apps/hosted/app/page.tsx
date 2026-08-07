@@ -163,8 +163,11 @@ export default function Home() {
   const activeFindings = result ? result.findings.filter((f) => !dismissedIds.has(f.id)) : [];
   // The score returned by /api/scan is the score AT SCAN TIME and is never
   // mutated — this is the score as of the user's current dismissals,
-  // recomputed with the exact same formula the server used.
-  const displayScore = result ? computeReadinessScore(activeFindings) : undefined;
+  // recomputed with the exact same formula the server used. The worst-case
+  // ceiling is frozen at the ORIGINAL (pre-dismissal) finding count —
+  // without that, dismissing a finding can lower the score instead of
+  // raising it, since the ceiling itself shrinks along with the numerator.
+  const displayScore = result ? computeReadinessScore(activeFindings, result.findings.length) : undefined;
 
   const severityCounts = result
     ? activeFindings.reduce(
