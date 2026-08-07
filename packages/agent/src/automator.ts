@@ -6,6 +6,29 @@ import type { OriginGuardState } from "./originGuard.js";
 
 const MAX_STEPS_PER_FLOW = 15;
 
+// A loading state can legitimately need several identical assertVisible
+// re-checks in a row (see pageState/llmClient's patience guidance) — but a
+// click/fill/select repeated identically has no such legitimate reason to
+// repeat; if the page didn't change last time, doing the exact same thing
+// again won't either. Found live: 14 consecutive identical clicks on a
+// mailto: link (correctly a no-op — it opens a mail client, not a new page)
+// burned an entire flow's step budget instead of trying anything else.
+const STUCK_REPEAT_LIMIT = 3;
+
+/** undefined for assertVisible/finish — those never count toward the repeat streak. */
+function actionSignature(decision: StepDecision): string | undefined {
+  switch (decision.action) {
+    case "click":
+      return `click:${decision.ref}`;
+    case "fill":
+      return `fill:${decision.ref}:${decision.value}`;
+    case "select":
+      return `select:${decision.ref}:${decision.value}`;
+    default:
+      return undefined;
+  }
+}
+
 export interface RunFlowOptions {
   flow: PlannedFlow;
   pageDriver: PageDriver;
@@ -29,6 +52,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
   const maxSteps = options.maxSteps ?? MAX_STEPS_PER_FLOW;
   const steps: StepLogEntry[] = [];
   const rollingLog: string[] = [];
+  let lastActionSignature: string | undefined;
+  let repeatCount = 0;
 
   for (let stepIndex = 0; stepIndex < maxSteps; stepIndex++) {
     if (!costTracker.hasBudget()) {
@@ -55,6 +80,17 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowResult> {
     if (decision.action === "finish") {
       steps.push({ decision, note: `finished: ${decision.outcome} — ${decision.reason}` });
       return { flow, outcome: decision.outcome, reason: decision.reason, steps };
+    }
+
+    const signature = actionSignature(decision);
+    if (signature) {
+      repeatCount = signature === lastActionSignature ? repeatCount + 1 : 1;
+      lastActionSignature = signature;
+      if (repeatCount >= STUCK_REPEAT_LIMIT) {
+        const reason = `repeated the same action (${signature}) ${repeatCount} times in a row with no progress — likely stuck`;
+        steps.push({ decision, note: `stopped: ${reason}` });
+        return { flow, outcome: "inconclusive", reason, steps };
+      }
     }
 
     const note = await applyStep(pageDriver, decision);

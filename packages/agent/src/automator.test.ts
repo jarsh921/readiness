@@ -45,7 +45,10 @@ function freshOriginGuardState(): OriginGuardState {
 
 describe("runFlow", () => {
   it("returns inconclusive, not failed, when the step cap is hit without a finish decision", async () => {
-    const llmClient = llmClientReturning([{ action: "click", ref: 0 }]); // never finishes
+    // Distinct refs each step — never finishes, but also never repeats the
+    // same action, so this genuinely exhausts maxSteps rather than tripping
+    // the separate repeated-action circuit breaker (covered below).
+    const llmClient = llmClientReturning([{ action: "click", ref: 0 }, { action: "click", ref: 1 }, { action: "click", ref: 2 }]);
     const result = await runFlow({
       flow: FLOW,
       pageDriver: stubPageDriver(),
@@ -58,6 +61,60 @@ describe("runFlow", () => {
     expect(result.outcome).toBe("inconclusive");
     expect(result.reason).toContain("step cap");
     expect(result.steps).toHaveLength(3);
+  });
+
+  it("returns inconclusive once the same click is repeated 3 times in a row, without applying it a 3rd time", async () => {
+    const click = vi.fn(async () => {});
+    const llmClient = llmClientReturning([{ action: "click", ref: 7 }]); // identical decision every step
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver({ click }),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+      maxSteps: 10,
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("repeated the same action");
+    expect(result.reason).toContain("click:7");
+    expect(click).toHaveBeenCalledTimes(2); // stopped before actually applying the 3rd repeat
+    expect(result.steps).toHaveLength(3);
+  });
+
+  it("does not trip the repeat breaker when assertVisible checks are interleaved between distinct clicks", async () => {
+    const llmClient = llmClientReturning([
+      { action: "click", ref: 1 },
+      { action: "assertVisible", ref: 1 },
+      { action: "click", ref: 2 },
+      { action: "assertVisible", ref: 2 },
+      { action: "finish", outcome: "pass", reason: "done" },
+    ]);
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+    });
+
+    expect(result.outcome).toBe("pass");
+  });
+
+  it("does not trip the repeat breaker on repeated assertVisible alone (legitimate patient waiting)", async () => {
+    const llmClient = llmClientReturning([{ action: "assertVisible", ref: 3 }]); // identical every step
+    const result = await runFlow({
+      flow: FLOW,
+      pageDriver: stubPageDriver(),
+      llmClient,
+      costTracker: new CostTracker(100),
+      originGuardState: freshOriginGuardState(),
+      maxSteps: 5,
+    });
+
+    expect(result.outcome).toBe("inconclusive");
+    expect(result.reason).toContain("step cap");
+    expect(result.steps).toHaveLength(5);
   });
 
   it("returns inconclusive, not failed, when the origin guard has already blocked a navigation", async () => {

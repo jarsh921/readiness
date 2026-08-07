@@ -24,10 +24,23 @@ const MAX_FILES_LISTED = 60;
 const MAX_ENTRYPOINT_FILES = 2;
 const MAX_ENTRYPOINT_CHARS = 3000;
 
-/** Used when there's no repo context at all — a URL-only hosted agent-test with no zip uploaded. */
+/**
+ * Used when there's no repo context at all — a URL-only hosted agent-test
+ * with no zip uploaded. Found live: the previous version of this text
+ * ("favoring... browsing main pages, using visible navigation") actively
+ * primed the planner to assume a multi-page site with a real navigation
+ * menu, producing flows like "navigate via main menu" and "explore internal
+ * links" for apps that turned out to be a single page with anchor links
+ * scrolling within that same page — every one of those flows failed, not
+ * because the app was broken, but because the assumed page structure never
+ * existed. Without repo evidence there's no way to know which shape a given
+ * app is, so this should stop assuming either way and push toward flows
+ * that don't presuppose page count or navigation structure at all.
+ */
 export const NO_REPO_CONTEXT_SUMMARY =
-  "No repo source is available for this scan — plan flows based on general knowledge of typical web apps, " +
-  "favoring broad, safe-to-guess flows (browsing main pages, using visible navigation) over anything requiring app-specific knowledge.";
+  "No repo source is available for this scan — plan flows based only on what you observe on the live page itself, not assumptions about typical website structure. " +
+  "Many real apps and tools are a single page with one primary feature and anchor links that scroll within that same page, not separate destination pages — do not assume a nav-looking link leads to a different page, or plan a flow like \"browse the main menu\" or \"explore internal links and return home\" unless you can already see evidence multiple real pages exist. " +
+  "Favor a flow that exercises whatever the page's main visible feature actually is (e.g. filling out and submitting its primary form) over generic multi-page-navigation flows.";
 
 /**
  * Builds the text summary fed into the planner's prompt. Takes a RepoReader
