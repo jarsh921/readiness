@@ -105,8 +105,11 @@ describe("computeFixesForPR", () => {
     expect(fixResults[0]).toMatchObject({
       applied: true,
       skipped: false,
-      files: ["sentry.client.config.ts", "sentry.server.config.ts", "package.json"],
+      files: ["sentry.client.config.ts", "sentry.server.config.ts", "sentry.edge.config.ts", "instrumentation.ts", "package.json"],
     });
+    // No next.config in this fixture, so the withSentryConfig wrap can't
+    // happen — that must be surfaced, not silently dropped.
+    expect(fixResults[0].reason).toContain("next.config");
     const pkg = changedFiles.find((f) => f.path === "package.json");
     expect(JSON.parse(pkg!.newContent).dependencies["@sentry/nextjs"]).toBe("^8.0.0");
   });
@@ -138,7 +141,24 @@ describe("computeFixesForPR", () => {
     expect(fixResults.every((r) => r.applied)).toBe(true);
     const paths = changedFiles.map((f) => f.path).sort();
     expect(paths).toEqual(
-      [".env.example", ".gitignore", "app/error.tsx", "next.config.js", "package.json", "sentry.client.config.ts", "sentry.server.config.ts"].sort(),
+      [
+        ".env.example",
+        ".gitignore",
+        "app/error.tsx",
+        "next.config.js",
+        "package.json",
+        "sentry.client.config.ts",
+        "sentry.server.config.ts",
+        "sentry.edge.config.ts",
+        "instrumentation.ts",
+      ].sort(),
     );
+    // next.config.js gets touched by both the headers fix and the Sentry
+    // wrap — must compose into one entry with both changes, not two
+    // competing entries where the second silently clobbers the first.
+    const nextConfigEntries = changedFiles.filter((f) => f.path === "next.config.js");
+    expect(nextConfigEntries).toHaveLength(1);
+    expect(nextConfigEntries[0].newContent).toContain("headers()");
+    expect(nextConfigEntries[0].newContent).toContain("withSentryConfig(");
   });
 });

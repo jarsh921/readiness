@@ -3,7 +3,7 @@ import type { FixResult } from "./index.js";
 import { computeHeadersInsertion } from "./addSecurityHeaders.js";
 import { ERROR_BOUNDARY_TEMPLATE } from "./addErrorBoundary.js";
 import { computeEnvExampleInsertion } from "./addEnvExample.js";
-import { computeSentryScaffoldFiles } from "./addSentryScaffold.js";
+import { computeSentryScaffoldFiles, computeSentryConfigWrap } from "./addSentryScaffold.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
@@ -57,13 +57,13 @@ async function computeSecurityHeadersFix(repo: RepoHandle, changedFiles: FixedFi
     return { checkId, files: [], applied: false, skipped: true, reason: "no next.config.js/.mjs found" };
   }
 
-  const originalContent = (await repo.readFile(configFile))!;
+  const originalContent = (await currentContent(repo, changedFiles, configFile))!;
   const computed = computeHeadersInsertion(originalContent);
   if (!computed.applicable) {
     return { checkId, files: [configFile], applied: false, skipped: true, reason: computed.reason };
   }
 
-  changedFiles.push({ path: configFile, newContent: computed.newContent });
+  setChangedFile(changedFiles, configFile, computed.newContent);
   return { checkId, files: [configFile], applied: true, skipped: false };
 }
 
@@ -108,14 +108,38 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
 
   const hasClientConfig = (await repo.readFile("sentry.client.config.ts")) !== undefined;
   const hasServerConfig = (await repo.readFile("sentry.server.config.ts")) !== undefined;
-  const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, packageJsonRaw });
+  const hasEdgeConfig = (await repo.readFile("sentry.edge.config.ts")) !== undefined;
+  const hasInstrumentation = (await repo.readFile("instrumentation.ts")) !== undefined || (await repo.readFile("instrumentation.js")) !== undefined;
+  const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, hasEdgeConfig, hasInstrumentation, packageJsonRaw });
 
-  if (computedFiles.length === 0) {
+  const configFile = await findExistingFile(repo, NEXT_CONFIG_CANDIDATES);
+  // Read via currentContent, not repo.readFile directly — if the security-
+  // headers fix already ran this same pass and touched this file, its
+  // change lives in changedFiles, not in the (read-only, never-mutated)
+  // RepoHandle. Reading straight from repo here would silently discard that
+  // change once this fix's own result for the same path got pushed too.
+  const configContent = configFile ? await currentContent(repo, changedFiles, configFile) : undefined;
+  const configWrap = configContent !== undefined ? computeSentryConfigWrap(configContent) : { applicable: false as const, reason: "no next.config.js/.mjs/.ts found" };
+
+  if (computedFiles.length === 0 && !configWrap.applicable) {
     return { checkId, files: [], applied: false, skipped: true, reason: "Sentry config/dependency already present" };
   }
 
   for (const file of computedFiles) changedFiles.push({ path: file.path, newContent: file.content });
-  return { checkId, files: computedFiles.map((f) => f.path), applied: true, skipped: false };
+  const files = computedFiles.map((f) => f.path);
+
+  if (configWrap.applicable && configFile) {
+    setChangedFile(changedFiles, configFile, configWrap.newContent);
+    files.push(configFile);
+  }
+
+  // Same rationale as applySentryScaffoldFix: without the next.config wrap,
+  // client-side error capture silently never starts even with a real DSN.
+  const reason = !configWrap.applicable
+    ? `wrote ${files.length} file(s), but couldn't automatically wrap next.config: ${configWrap.reason}. Client-side error capture won't work until next.config's export is wrapped in withSentryConfig() — add it manually.`
+    : undefined;
+
+  return { checkId, files, applied: true, skipped: false, reason };
 }
 
 async function findExistingFile(repo: RepoHandle, candidates: string[]): Promise<string | undefined> {
@@ -123,4 +147,21 @@ async function findExistingFile(repo: RepoHandle, candidates: string[]): Promise
     if ((await repo.readFile(candidate)) !== undefined) return candidate;
   }
   return undefined;
+}
+
+/** A later fix's view of a file must include any earlier fix's own change to it this same pass — repo itself is read-only and never reflects those. */
+async function currentContent(repo: RepoHandle, changedFiles: FixedFile[], path: string): Promise<string | undefined> {
+  const already = changedFiles.find((f) => f.path === path);
+  if (already) return already.newContent;
+  return repo.readFile(path);
+}
+
+/** Updates an existing changedFiles entry in place instead of pushing a duplicate, so two fixes touching the same path (e.g. next.config.js) compose instead of one silently clobbering the other. */
+function setChangedFile(changedFiles: FixedFile[], path: string, newContent: string): void {
+  const existing = changedFiles.find((f) => f.path === path);
+  if (existing) {
+    existing.newContent = newContent;
+  } else {
+    changedFiles.push({ path, newContent });
+  }
 }
