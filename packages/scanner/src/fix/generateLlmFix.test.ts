@@ -1,0 +1,160 @@
+import { describe, it, expect } from "vitest";
+import type { Finding, RepoHandle } from "@readiness/core";
+import type { LlmFixClient, GenerateFixInput, GenerateFixOutput } from "./llmFixClient.js";
+import { LlmFixBudget } from "./llmCost.js";
+import { generateLlmFix } from "./generateLlmFix.js";
+
+function fakeRepo(files: Record<string, string>): RepoHandle {
+  return {
+    rootDir: "owner/repo",
+    async readFile(path: string) {
+      return files[path];
+    },
+    async glob() {
+      return [];
+    },
+    packageJson: {},
+    resolvedDependencyVersions: new Map(),
+    pythonRequirements: new Map(),
+    mavenDependencies: new Map(),
+    mavenAllCoordinates: new Set(),
+  };
+}
+
+function finding(overrides: Partial<Finding> = {}): Finding {
+  return {
+    id: "reliability.n-plus-one-query:test",
+    checkId: "reliability.n-plus-one-query",
+    domain: "reliability",
+    title: "N+1 query in a loop",
+    detail: "A per-item DB call runs inside a loop.",
+    severity: 6,
+    confidence: 0.8,
+    applicability: 1,
+    remediationTier: "yellow",
+    remediation: { summary: "Batch the query.", fixAvailable: false, guidance: "Replace the per-item call with one findMany(...)." },
+    locator: { file: "src/api/list.ts", line: 12 },
+    ...overrides,
+  };
+}
+
+class FakeLlmFixClient implements LlmFixClient {
+  calls: GenerateFixInput[] = [];
+  constructor(private readonly response: GenerateFixOutput) {}
+  async generateFix(input: GenerateFixInput): Promise<GenerateFixOutput> {
+    this.calls.push(input);
+    return this.response;
+  }
+}
+
+describe("generateLlmFix", () => {
+  it("applies a fix when the model returns an applicable result", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: true, newContent: "const items = await db.findMany({ where: { id: { in: ids } } });" },
+      usage: { inputTokens: 1000, outputTokens: 200 },
+    });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toEqual({ checkId: "reliability.n-plus-one-query", files: ["src/api/list.ts"], applied: true, skipped: false });
+    expect(changedFile).toEqual({ path: "src/api/list.ts", newContent: "const items = await db.findMany({ where: { id: { in: ids } } });" });
+    expect(budget.totalSpent).toBeGreaterThan(0);
+  });
+
+  it("skips with the model's own reason when applicable is false", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: false, reason: "needs the actual ORM's batch API, not shown here" },
+      usage: { inputTokens: 500, outputTokens: 50 },
+    });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "needs the actual ORM's batch API, not shown here" });
+    expect(changedFile).toBeUndefined();
+  });
+
+  it("skips without calling the client when there's no file locator", async () => {
+    const repo = fakeRepo({});
+    const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult } = await generateLlmFix(finding({ locator: undefined }), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "no file locator available for an automated fix" });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("skips without calling the client when the locator file doesn't exist in the repo", async () => {
+    const repo = fakeRepo({});
+    const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "src/api/list.ts not found" });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("skips without calling the client when the file is too large", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "x".repeat(20_000) });
+    const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "src/api/list.ts is too large for an automatic fix — edit manually" });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("skips without calling the client once the budget is exhausted", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
+    const budget = new LlmFixBudget(0); // starts exhausted: hasBudget() is `spent < ceiling`, 0 < 0 is false
+
+    const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("treats a refused/unparseable response as a skip and still records its cost", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({ result: undefined, usage: { inputTokens: 800, outputTokens: 0 } });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "model declined or returned an unusable response" });
+    expect(budget.totalSpent).toBeGreaterThan(0);
+  });
+
+  it("treats an applicable response with no real change as a skip, not an applied fix", async () => {
+    const original = "for (const id of ids) { await db.find(id); }";
+    const repo = fakeRepo({ "src/api/list.ts": original });
+    const client = new FakeLlmFixClient({ result: { applicable: true, newContent: original }, usage: { inputTokens: 500, outputTokens: 100 } });
+    const budget = new LlmFixBudget(1);
+
+    const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
+
+    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "model reported a fix but returned no usable change" });
+    expect(changedFile).toBeUndefined();
+  });
+
+  it("sees an earlier fix in the same batch instead of the stale repo content", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "original content" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: true, newContent: "fixed again" },
+      usage: { inputTokens: 100, outputTokens: 50 },
+    });
+    const budget = new LlmFixBudget(1);
+    const priorChangedFiles = [{ path: "src/api/list.ts", newContent: "already fixed by an earlier finding this batch" }];
+
+    await generateLlmFix(finding(), repo, client, budget, priorChangedFiles);
+
+    expect(client.calls[0].fileContent).toBe("already fixed by an earlier finding this batch");
+  });
+});

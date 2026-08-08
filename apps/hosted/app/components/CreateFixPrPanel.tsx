@@ -8,12 +8,20 @@ interface CreateFixPrResponse {
   prUrl?: string;
   reason?: string;
   filesChanged?: string[];
+  llmFixesIncluded?: boolean;
+  llmFixesSkippedReason?: string;
 }
 
 export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo?: string; fixAvailableCount: number }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<CreateFixPrResponse | undefined>();
+  // Always offered — there's no account/entitlement status to check from the
+  // client yet (see premiumFixAllowlist.ts), the server is the sole
+  // authority on whether this account can actually use it. An unenrolled
+  // account still gets its normal free PR; the response just explains why
+  // the AI fixes weren't added.
+  const [includeLlmFixes, setIncludeLlmFixes] = useState(false);
 
   if (!githubRepo || fixAvailableCount === 0) return null;
 
@@ -28,7 +36,7 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
       const response = await fetch("/api/github/create-fix-pr", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ owner, repo }),
+        body: JSON.stringify({ owner, repo, includeLlmFixes }),
       });
       const data = await response.json();
 
@@ -53,6 +61,16 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
         </p>
       </div>
 
+      <label className="flex items-center gap-2 text-xs text-ink-dim">
+        <input
+          type="checkbox"
+          checked={includeLlmFixes}
+          onChange={(e) => setIncludeLlmFixes(e.target.checked)}
+          className="h-3.5 w-3.5 accent-tier-green"
+        />
+        Also include AI-generated fixes (beta) — for findings with no template fix, reviewed by you before merge
+      </label>
+
       <button
         type="button"
         onClick={handleOpenPr}
@@ -76,11 +94,16 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
           <a href={result.prUrl} target="_blank" rel="noreferrer" className="underline">
             {result.prUrl}
           </a>
+          {result.llmFixesIncluded && " — includes AI-generated fixes"}
         </p>
       )}
 
       {result && !result.prUrl && (
         <p className="rounded-lg border border-tier-yellow/40 bg-tier-yellow-dim px-3 py-2 text-xs text-tier-yellow">{result.reason}</p>
+      )}
+
+      {includeLlmFixes && result?.llmFixesSkippedReason && (
+        <p className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-ink-dim">{result.llmFixesSkippedReason}</p>
       )}
     </div>
   );

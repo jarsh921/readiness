@@ -149,15 +149,27 @@ async function findExistingFile(repo: RepoHandle, candidates: string[]): Promise
   return undefined;
 }
 
-/** A later fix's view of a file must include any earlier fix's own change to it this same pass — repo itself is read-only and never reflects those. */
-async function currentContent(repo: RepoHandle, changedFiles: FixedFile[], path: string): Promise<string | undefined> {
+/**
+ * A later fix's view of a file must include any earlier fix's own change to
+ * it this same pass — repo itself is read-only and never reflects those.
+ * Exported for generateLlmFix.ts, which needs the same "see prior fixes in
+ * this batch" behavior when two LLM-eligible findings touch the same file.
+ */
+export async function currentContent(repo: RepoHandle, changedFiles: FixedFile[], path: string): Promise<string | undefined> {
   const already = changedFiles.find((f) => f.path === path);
   if (already) return already.newContent;
   return repo.readFile(path);
 }
 
-/** Updates an existing changedFiles entry in place instead of pushing a duplicate, so two fixes touching the same path (e.g. next.config.js) compose instead of one silently clobbering the other. */
-function setChangedFile(changedFiles: FixedFile[], path: string, newContent: string): void {
+/**
+ * Updates an existing changedFiles entry in place instead of pushing a
+ * duplicate, so two fixes touching the same path (e.g. next.config.js)
+ * compose instead of one silently clobbering the other. Exported for
+ * computeLlmFixesForPR.ts and the create-fix-pr route, which merge this
+ * function's deterministic output with the LLM path's own changedFiles into
+ * one PR.
+ */
+export function setChangedFile(changedFiles: FixedFile[], path: string, newContent: string): void {
   const existing = changedFiles.find((f) => f.path === path);
   if (existing) {
     existing.newContent = newContent;

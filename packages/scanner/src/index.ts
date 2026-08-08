@@ -9,6 +9,11 @@ import { CHECK_REGISTRY } from "./checks/registry.js";
 
 export * from "./fix/index.js";
 export * from "./fix/computeFixesForPR.js";
+export * from "./fix/computeLlmFixesForPR.js";
+export * from "./fix/generateLlmFix.js";
+export * from "./fix/llmFixClient.js";
+export * from "./fix/llmCost.js";
+export * from "./fix/llmFixAllowlist.js";
 export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
 export * from "./repo/readRepoFromZip.js";
