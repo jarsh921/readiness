@@ -26,7 +26,13 @@ const nextConfig = {
   // Same headers our own security.missing-headers check recommends and
   // --fix would scaffold — verified first that this app loads no external
   // fonts/scripts/CDN resources, so a same-origin-only CSP doesn't need any
-  // extra allowances.
+  // extra allowances beyond Sentry's own ingest host below.
+  //
+  // connect-src needs an explicit allowance for Sentry's ingest domain — it
+  // otherwise falls back to default-src 'self', which would silently block
+  // the browser SDK's own error-reporting requests even with a real DSN
+  // configured. Org-specific (the host segment of the DSN, not per-project),
+  // so this one line covers every project under this Sentry org.
   //
   // 'unsafe-eval' is added ONLY outside production: `next dev`'s webpack
   // HMR wraps every module in an eval() call for fast refresh, which the
@@ -43,7 +49,10 @@ const nextConfig = {
       {
         source: "/(.*)",
         headers: [
-          { key: "Content-Security-Policy", value: `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:;` },
+          {
+            key: "Content-Security-Policy",
+            value: `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://o4511782494535680.ingest.us.sentry.io;`,
+          },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
