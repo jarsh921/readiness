@@ -116,6 +116,22 @@ export async function POST(request: NextRequest) {
           if (!llmFixesIncluded) {
             llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
           }
+
+          // Per-finding outcome, not just the aggregate — an empty
+          // changedFiles result on its own doesn't say whether the model
+          // declined every finding and why, or something else went wrong.
+          // logWarn (not logError) since a finding being skipped is an
+          // expected, non-fatal outcome — declining is by design.
+          for (let i = 0; i < eligibleForLlm.length; i++) {
+            const finding = eligibleForLlm[i];
+            const fixResult = llmFixResults[i];
+            logWarn(
+              "api/github/create-fix-pr",
+              `llm fix ${fixResult.applied ? "applied" : "skipped"} for ${finding.checkId} at ${finding.locator?.file ?? "(no locator)"}`,
+              fixResult.applied ? undefined : fixResult.reason,
+            );
+          }
+          logWarn("api/github/create-fix-pr", `llm fix budget spent this request`, `$${budget.totalSpent.toFixed(4)}`);
         }
       }
     }
