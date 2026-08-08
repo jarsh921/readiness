@@ -117,8 +117,19 @@ export async function readRepoFromGitHub(installationToken: string, owner: strin
   for (const entry of entries) {
     const normalized = normalizeEntryPath(entry.name);
     if (normalized === undefined) continue; // already counted in skipCounts.unsafePath above
-    const relPath = stripPrefix ? normalized.slice(stripPrefix.length + 1) : normalized;
-    files.set(relPath, entry.text);
+    if (stripPrefix) {
+      // An entry that doesn't actually start with the detected prefix is an
+      // outlier (a pax/long-filename tar artifact, observed live against a
+      // real repo) rather than real content under the repo root — drop it
+      // rather than risk slicing a wrong substring into `files` under a
+      // corrupted path. Findings (and, in turn, PR fixes) built from a
+      // corrupted path would silently target a file that doesn't really
+      // exist in the repo instead of the real one.
+      if (!normalized.startsWith(`${stripPrefix}/`)) continue;
+      files.set(normalized.slice(stripPrefix.length + 1), entry.text);
+    } else {
+      files.set(normalized, entry.text);
+    }
   }
 
   const reader: RepoReader = {
@@ -167,11 +178,39 @@ function normalizeEntryPath(rawName: string): string | undefined {
   return normalized;
 }
 
-/** If every path shares one common first segment, return it. */
+/**
+ * Returns the top-level segment shared by the overwhelming majority of
+ * nested paths — a real GitHub tarball wraps everything in one
+ * "{owner}-{repo}-{sha}/" directory, but a small number of outlier entries
+ * (pax extended-header continuation entries for long filenames, etc.) can
+ * slip through nanotar's parse with a different or absent prefix. The
+ * previous version required 100% consensus, which let a single such
+ * outlier silently disable prefix-stripping for the ENTIRE tree — observed
+ * live against a real repo, where every path (and therefore every
+ * finding's locator, and every fix's target path) ended up carrying the
+ * full tarball prefix instead of a real repo-relative path.
+ */
 function findCommonTopLevelPrefix(paths: string[]): string | undefined {
-  if (paths.length === 0) return undefined;
-  const firstSegments = paths.map((p) => p.split("/")[0]);
-  const allNested = paths.every((p) => p.includes("/"));
-  const allSame = firstSegments.every((s) => s === firstSegments[0]);
-  return allNested && allSame && firstSegments[0] ? firstSegments[0] : undefined;
+  const nested = paths.filter((p) => p.includes("/"));
+  if (nested.length === 0) return undefined;
+
+  const counts = new Map<string, number>();
+  for (const p of nested) {
+    const segment = p.split("/")[0];
+    counts.set(segment, (counts.get(segment) ?? 0) + 1);
+  }
+
+  let bestSegment: string | undefined;
+  let bestCount = 0;
+  for (const [segment, count] of counts) {
+    if (count > bestCount) {
+      bestSegment = segment;
+      bestCount = count;
+    }
+  }
+
+  // Require near-total consensus, not just a plurality — a real single-root
+  // tarball's wrapping directory should be shared by essentially every
+  // entry; anything less means this isn't safely strippable.
+  return bestSegment !== undefined && bestCount / nested.length >= 0.9 ? bestSegment : undefined;
 }
