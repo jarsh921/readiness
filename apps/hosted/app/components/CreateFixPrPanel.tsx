@@ -12,7 +12,15 @@ interface CreateFixPrResponse {
   llmFixesSkippedReason?: string;
 }
 
-export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo?: string; fixAvailableCount: number }) {
+export function CreateFixPrPanel({
+  githubRepo,
+  fixAvailableCount,
+  llmFixableCount,
+}: {
+  githubRepo?: string;
+  fixAvailableCount: number;
+  llmFixableCount: number;
+}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<CreateFixPrResponse | undefined>();
@@ -23,7 +31,11 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
   // the AI fixes weren't added.
   const [includeLlmFixes, setIncludeLlmFixes] = useState(false);
 
-  if (!githubRepo || fixAvailableCount === 0) return null;
+  // Render whenever EITHER path has something to offer — a repo with zero
+  // template-fixable findings but several LLM-fixable ones (e.g. only
+  // missing-timeout/rate-limit findings) still needs this panel, just
+  // without a deterministic default fix count.
+  if (!githubRepo || (fixAvailableCount === 0 && llmFixableCount === 0)) return null;
 
   const [owner, repo] = githubRepo.split("/");
 
@@ -57,7 +69,18 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
       <div>
         <p className="text-sm font-medium text-ink">Open a PR with the auto-fixes</p>
         <p className="mt-1 text-xs text-ink-faint">
-          Opens a real pull request on <span className="font-mono">{githubRepo}</span> with {fixAvailableCount} safe, file-level fix{fixAvailableCount === 1 ? "" : "es"} — review and merge it yourself.
+          {fixAvailableCount > 0 ? (
+            <>
+              Opens a real pull request on <span className="font-mono">{githubRepo}</span> with {fixAvailableCount} safe, file-level fix
+              {fixAvailableCount === 1 ? "" : "es"} — review and merge it yourself.
+            </>
+          ) : (
+            <>
+              No template fixes for this scan, but <span className="font-mono">{githubRepo}</span> has {llmFixableCount} finding
+              {llmFixableCount === 1 ? "" : "s"} an AI-generated fix could address — check the box below to include{" "}
+              {llmFixableCount === 1 ? "it" : "them"}.
+            </>
+          )}
         </p>
       </div>
 
@@ -74,10 +97,14 @@ export function CreateFixPrPanel({ githubRepo, fixAvailableCount }: { githubRepo
       <button
         type="button"
         onClick={handleOpenPr}
-        disabled={loading}
+        disabled={loading || (fixAvailableCount === 0 && !includeLlmFixes)}
         className="self-start rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-2 text-sm font-medium text-tier-green transition-opacity enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {loading ? "Opening PR…" : `Open PR with ${fixAvailableCount} auto-fix${fixAvailableCount === 1 ? "" : "es"}`}
+        {loading
+          ? "Opening PR…"
+          : fixAvailableCount > 0
+            ? `Open PR with ${fixAvailableCount} auto-fix${fixAvailableCount === 1 ? "" : "es"}`
+            : "Open PR with AI-generated fixes"}
       </button>
 
       {error && <p className="rounded-lg border border-tier-red/40 bg-tier-red-dim px-3 py-2 text-xs text-tier-red">{error}</p>}

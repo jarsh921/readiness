@@ -15,6 +15,7 @@ import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 import { severityTier, effectiveSeverity } from "./lib/severity";
 import { buildFeedbackMailto } from "./lib/feedback";
+import { LLM_FIXABLE_CHECK_IDS } from "./lib/llmFixableCheckIds";
 import { computeReadinessScore } from "@readiness/scoring";
 
 // Set once via devtools: localStorage.setItem(OWNER_BYPASS_STORAGE_KEY, "<secret>")
@@ -180,6 +181,11 @@ export default function Home() {
     : undefined;
 
   const fixAvailableCount = activeFindings.filter((f) => f.remediation.fixAvailable).length;
+  // Findings the LLM-fix path could attempt — tracked separately from
+  // fixAvailableCount (the free deterministic fixes) since a repo can have
+  // zero of the latter but several of the former, and the fix-PR panel
+  // needs to render for that case too, not just when a template fix exists.
+  const llmFixableCount = activeFindings.filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId)).length;
 
   return (
     <main className="flex flex-col">
@@ -248,7 +254,7 @@ export default function Home() {
 
             <SkippedChecks skipped={result.skipped} />
 
-            <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} />
+            <CreateFixPrPanel githubRepo={lastParams?.githubRepo} fixAvailableCount={fixAvailableCount} llmFixableCount={llmFixableCount} />
 
             <AgentTestPanel loading={agentTestLoading} error={agentTestError} result={agentTestResult} />
 
