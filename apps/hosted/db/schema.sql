@@ -39,3 +39,24 @@ CREATE TABLE IF NOT EXISTS usage_events (
 
 CREATE INDEX IF NOT EXISTS usage_events_account_kind_created_idx
   ON usage_events (account_id, kind, created_at);
+
+-- Phase 2/3: one row per webhook-triggered scan (PR opened/synchronized, or
+-- a push to the default branch). owner/repo are stored directly rather than
+-- joined through accounts — a webhook payload always carries them, and the
+-- dashboard query (account.githubLogin = owner) is a reasonable stand-in for
+-- a real installation-to-account mapping until org installations exist.
+-- findings_summary is JSONB (not a normalized findings table) — this only
+-- ever needs to be read back whole for a summary/trend view, never queried
+-- by individual finding.
+CREATE TABLE IF NOT EXISTS scans (
+  id BIGSERIAL PRIMARY KEY,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  readiness_score INTEGER NOT NULL,
+  findings_summary JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS scans_owner_repo_created_idx
+  ON scans (owner, repo, created_at);

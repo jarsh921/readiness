@@ -24,6 +24,7 @@ export * from "./github/mintInstallationToken.js";
 export * from "./github/githubApiRequest.js";
 export * from "./github/createFixPullRequest.js";
 export * from "./github/findOpenFixPullRequest.js";
+export * from "./github/postCheckRun.js";
 
 export interface RunScanOptions {
   repoPath?: string;
