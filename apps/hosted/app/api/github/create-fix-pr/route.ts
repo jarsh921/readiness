@@ -19,7 +19,8 @@ import {
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort } from "@readiness/scoring";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
-import { isOwnerAllowedForLlmFixes } from "../../../lib/premiumFixAllowlist";
+import { SESSION_COOKIE_NAME, getSessionAccount } from "../../../lib/accounts";
+import { getEntitlement, recordUsage } from "../../../lib/entitlements";
 import { checkRateLimit } from "../../../lib/rateLimit";
 import { logError, logWarn } from "../../../lib/log";
 
@@ -93,14 +94,25 @@ export async function POST(request: NextRequest) {
     let llmFixesIncluded = false;
     let llmFixesSkippedReason: string | undefined;
 
+    let llmAccountId: number | undefined;
+
     if (llmFixesRequested) {
+      const account = await getSessionAccount(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+      const entitlement = account ? await getEntitlement(account.id) : undefined;
+
       if (!process.env.ANTHROPIC_API_KEY) {
         llmFixesSkippedReason = "AI-generated fixes aren't configured on this deployment.";
-      } else if (!isOwnerAllowedForLlmFixes(owner, process.env.PREMIUM_FIX_ALLOWED_OWNERS)) {
-        llmFixesSkippedReason = "AI-generated fixes aren't enabled for this account yet.";
+      } else if (!account || !entitlement) {
+        llmFixesSkippedReason = "Reconnect your GitHub account to enable AI-generated fixes.";
       } else if (!checkRateLimit(`llm-fix:${owner.toLowerCase()}`, LLM_FIX_RATE_LIMIT).allowed) {
         llmFixesSkippedReason = "Too many AI-fix requests for this account recently — try again later.";
+      } else if (entitlement.remaining.llm_fix <= 0) {
+        llmFixesSkippedReason =
+          entitlement.tier === "free"
+            ? "AI-generated fixes are a paid feature — upgrade to enable them."
+            : `You've used all ${entitlement.limits.llm_fix} AI-fix PRs for this billing period.`;
       } else {
+        llmAccountId = account.id;
         eligibleForLlm = rankByRiskReductionPerEffort(result.findings, { sort: "risk" })
           .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))
           .slice(0, MAX_LLM_FINDINGS_PER_PR);
@@ -115,6 +127,13 @@ export async function POST(request: NextRequest) {
           llmFixesIncluded = llmChangedFiles.length > 0;
           if (!llmFixesIncluded) {
             llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
+          } else if (llmAccountId !== undefined) {
+            // "AI-fix PR" is the billed unit (one usage_events row per PR
+            // that ends up including at least one LLM fix), not one row per
+            // finding attempted — matches how the feature is framed to
+            // users ("15 AI-fix PRs/mo"), even though actual $ cost varies
+            // per request.
+            await recordUsage(llmAccountId, "llm_fix", budget.totalSpent);
           }
 
           // Per-finding outcome, not just the aggregate — an empty

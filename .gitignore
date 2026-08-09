@@ -6,3 +6,5 @@ dist/
 scan-output.json
 .next/
 .vercel/
+
+.env*

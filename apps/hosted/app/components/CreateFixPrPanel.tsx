@@ -25,7 +25,7 @@ export function CreateFixPrPanel({
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<CreateFixPrResponse | undefined>();
   // Always offered — there's no account/entitlement status to check from the
-  // client yet (see premiumFixAllowlist.ts), the server is the sole
+  // client yet (see entitlements.ts), the server is the sole
   // authority on whether this account can actually use it. An unenrolled
   // account still gets its normal free PR; the response just explains why
   // the AI fixes weren't added.

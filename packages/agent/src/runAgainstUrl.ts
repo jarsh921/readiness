@@ -37,14 +37,20 @@ export interface RunAgentTestsAgainstUrlOptions {
  * — possibly not even one they control — so it never executes anything
  * beyond navigating a browser to pages that already exist.
  */
-export async function runAgentTestsAgainstUrl(options: RunAgentTestsAgainstUrlOptions): Promise<FlowResult[]> {
+export interface RunAgentTestsAgainstUrlResult {
+  flowResults: FlowResult[];
+  /** total real spend across planning + every flow this run, regardless of outcome — callers that bill per-run (e.g. the hosted app's account-quota path) need the actual number, not just the cost ceiling. */
+  totalSpentUsd: number;
+}
+
+export async function runAgentTestsAgainstUrl(options: RunAgentTestsAgainstUrlOptions): Promise<RunAgentTestsAgainstUrlResult> {
   const llmClient = options.llmClient ?? new AnthropicLlmClient();
   const costTracker = new CostTracker(options.costCeilingUsd);
 
   const repoSummary = options.repo ? await buildRepoSummary(options.repo) : NO_REPO_CONTEXT_SUMMARY;
   const planResult = await planFlows(repoSummary, llmClient, costTracker, { readOnly: options.readOnly });
   if (planResult.refused || planResult.flows.length === 0) {
-    return [];
+    return { flowResults: [], totalSpentUsd: costTracker.totalSpent };
   }
 
   const { launchOptions } = options.chromiumLaunch ?? (await localLaunchOptions());
@@ -99,7 +105,7 @@ export async function runAgentTestsAgainstUrl(options: RunAgentTestsAgainstUrlOp
       originGuardState.blockedUrl = undefined;
     }
 
-    return results;
+    return { flowResults: results, totalSpentUsd: costTracker.totalSpent };
   } finally {
     await browser.close();
   }

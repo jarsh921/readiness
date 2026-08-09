@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { PENDING_INSTALL_COOKIE_NAME, GITHUB_INSTALL_COOKIE_NAME, isValidPendingInstallCookie, serializeGithubInstall } from "../../../lib/githubInstallCookie";
-import { logWarn } from "../../../lib/log";
+import { SESSION_COOKIE_NAME, serializeSession, getOrCreateAccount } from "../../../lib/accounts";
+import { logWarn, logError } from "../../../lib/log";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,11 @@ interface OAuthTokenResponse {
 
 interface UserInstallation {
   id: number;
+}
+
+interface GitHubUser {
+  id: number;
+  login: string;
 }
 
 /**
@@ -88,6 +94,30 @@ export async function GET(request: NextRequest) {
     return redirectError("not-yours");
   }
 
+  // Connecting a repo doubles as signing in — there's no separate "Sign in
+  // with GitHub" flow. Best-effort: a failure here shouldn't block the
+  // GitHub connection itself (that already succeeded above), it just means
+  // no account/session gets created this time — logged, not fatal.
+  let sessionCookieValue: string | undefined;
+  try {
+    const userResponse = await fetch("https://api.github.com/user", {
+      headers: {
+        Authorization: `Bearer ${userToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+    if (userResponse.ok) {
+      const user = (await userResponse.json()) as GitHubUser;
+      const account = await getOrCreateAccount(user.id, user.login);
+      sessionCookieValue = serializeSession({ accountId: account.id, issuedAt: Date.now() });
+    } else {
+      logWarn("api/github/callback", `GET /user -> ${userResponse.status}, skipping account creation`);
+    }
+  } catch (err) {
+    logError("api/github/callback", "failed to create/load account", err);
+  }
+
   const response = NextResponse.redirect(new URL("/?connected=1", request.url));
   response.cookies.set(GITHUB_INSTALL_COOKIE_NAME, serializeGithubInstall({ installationId, verifiedAt: Date.now() }), {
     httpOnly: true,
@@ -96,6 +126,15 @@ export async function GET(request: NextRequest) {
     secure: process.env.NODE_ENV === "production",
     maxAge: 60 * 60 * 24 * 30,
   });
+  if (sessionCookieValue) {
+    response.cookies.set(SESSION_COOKIE_NAME, sessionCookieValue, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24 * 30,
+    });
+  }
   response.cookies.delete(PENDING_INSTALL_COOKIE_NAME);
   return response;
 }

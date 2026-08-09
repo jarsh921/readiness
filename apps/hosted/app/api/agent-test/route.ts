@@ -5,6 +5,8 @@ import { parseTrialState, serializeSigned, remainingRuns, TRIAL_COOKIE_NAME } fr
 import { logError, logWarn } from "../../lib/log";
 import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
 import { hasValidBypassKey, OWNER_BYPASS_HEADER } from "../../lib/ownerBypass";
+import { SESSION_COOKIE_NAME, getSessionAccount } from "../../lib/accounts";
+import { getEntitlement, recordUsage } from "../../lib/entitlements";
 
 // playwright-core's chromium.launch() needs real Node — never let this route
 // get pulled onto the edge runtime.
@@ -36,10 +38,23 @@ export async function POST(request: NextRequest) {
   const bypassed = hasValidBypassKey(request.headers.get(OWNER_BYPASS_HEADER), process.env.OWNER_BYPASS_SECRET);
 
   // Cheapest possible rejection first — check the trial budget before
-  // touching the body at all.
+  // touching the body at all. Two independent buckets: the anonymous
+  // 3-lifetime-run trial cookie (unchanged), and a signed-in account's
+  // monthly subscription quota (new) — either having runs left is enough.
+  // The trial bucket is preferred while it still has runs, so free/
+  // anonymous usage never eats into a subscriber's paid quota by accident.
   const trialState = parseTrialState(request.cookies.get(TRIAL_COOKIE_NAME)?.value);
-  if (!bypassed && remainingRuns(trialState) <= 0) {
-    return NextResponse.json({ error: "You've used your 3 free agent-test runs." }, { status: 429 });
+  const trialHasRuns = remainingRuns(trialState) > 0;
+
+  const account = !trialHasRuns && !bypassed ? await getSessionAccount(request.cookies.get(SESSION_COOKIE_NAME)?.value) : undefined;
+  const entitlement = account ? await getEntitlement(account.id) : undefined;
+  const useAccountQuota = !trialHasRuns && entitlement !== undefined && entitlement.remaining.agent_test > 0;
+
+  if (!bypassed && !trialHasRuns && !useAccountQuota) {
+    return NextResponse.json(
+      { error: "You've used your 3 free agent-test runs. Sign in and subscribe to a paid plan for more." },
+      { status: 429 },
+    );
   }
 
   const clientIp = getClientIp(request);
@@ -98,7 +113,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const flowResults = await runAgentTestsAgainstUrl({
+    const { flowResults, totalSpentUsd } = await runAgentTestsAgainstUrl({
       baseUrl: url,
       repo,
       readOnly: !attested,
@@ -107,19 +122,27 @@ export async function POST(request: NextRequest) {
       deadlineAt: Date.now() + DEADLINE_MS,
     });
 
-    // Only burn a free run once a test actually executed — a request
-    // rejected before this point (missing URL, SSRF, exhausted trials,
-    // no API key) never gets here. A bypassed run doesn't touch the trial
-    // count at all, so it never needs resetting or expires.
-    const nextState = bypassed
-      ? trialState
-      : { count: trialState.count + 1, firstSeen: trialState.count === 0 ? Date.now() : trialState.firstSeen };
+    // Only burn a free run (or account-quota run) once a test actually
+    // executed — a request rejected before this point (missing URL, SSRF,
+    // exhausted trials, no API key) never gets here. A bypassed run touches
+    // neither bucket. useAccountQuota was computed from trialHasRuns's
+    // value *before* this run — that's the bucket that was actually
+    // authorized, so it's the one that gets charged, regardless of whether
+    // the trial cookie's count happens to look nonzero by now.
+    const usedTrialBucket = !bypassed && !useAccountQuota;
+    const nextState = usedTrialBucket
+      ? { count: trialState.count + 1, firstSeen: trialState.count === 0 ? Date.now() : trialState.firstSeen }
+      : trialState;
+    if (useAccountQuota && account) {
+      await recordUsage(account.id, "agent_test", totalSpentUsd);
+    }
+
     const response = NextResponse.json({
       flowResults,
       readOnly: !attested,
       trialRunsRemaining: bypassed ? ("unlimited" as const) : remainingRuns(nextState),
     });
-    if (!bypassed) {
+    if (usedTrialBucket) {
       response.cookies.set(TRIAL_COOKIE_NAME, serializeSigned(nextState), {
         httpOnly: true,
         sameSite: "lax",
