@@ -33,10 +33,21 @@ export interface Account {
  * verification succeeds; connecting a repo *is* signing in in this app,
  * there's no separate login flow.
  */
+// BIGSERIAL/BIGINT columns come back from the Neon driver as strings, not
+// numbers (avoids silent precision loss for values beyond Number's safe
+// integer range) — found live: SessionState.accountId ended up a string at
+// runtime despite being typed number, which made isSessionState's own
+// typeof check reject every real session cookie right after it was set.
+// Account ids are nowhere near unsafe-integer territory, so Number(...) here
+// is safe; convert at the DB boundary so every caller can trust `number`.
 interface AccountRow {
-  id: number;
-  github_user_id: number;
+  id: string;
+  github_user_id: string;
   github_login: string;
+}
+
+function toAccount(row: AccountRow): Account {
+  return { id: Number(row.id), githubUserId: Number(row.github_user_id), githubLogin: row.github_login };
 }
 
 export async function getOrCreateAccount(githubUserId: number, githubLogin: string): Promise<Account> {
@@ -47,14 +58,12 @@ export async function getOrCreateAccount(githubUserId: number, githubLogin: stri
      RETURNING id, github_user_id, github_login`,
     [githubUserId, githubLogin],
   )) as AccountRow[];
-  const row = rows[0];
-  return { id: row.id, githubUserId: row.github_user_id, githubLogin: row.github_login };
+  return toAccount(rows[0]);
 }
 
 export async function getAccount(accountId: number): Promise<Account | undefined> {
   const rows = (await sql()(`SELECT id, github_user_id, github_login FROM accounts WHERE id = $1`, [accountId])) as AccountRow[];
-  const row = rows[0];
-  return row ? { id: row.id, githubUserId: row.github_user_id, githubLogin: row.github_login } : undefined;
+  return rows[0] ? toAccount(rows[0]) : undefined;
 }
 
 /**
