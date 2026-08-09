@@ -26,9 +26,16 @@ async function syncSubscriptionToDb(subscription: Stripe.Subscription): Promise<
     return;
   }
 
-  const priceId = subscription.items.data[0]?.price.id;
+  // current_period_start/end moved from the Subscription object itself onto
+  // each SubscriptionItem as of a newer Stripe API version — found live via
+  // a real TS compile error after upgrading the stripe package to pick up
+  // Managed Payments support. One item per subscription here (this app only
+  // ever creates single-price Checkout sessions), so the first item's
+  // period is the subscription's period.
+  const item = subscription.items.data[0];
+  const priceId = item?.price.id;
   const tier = priceId ? tierFromPriceId(priceId) : undefined;
-  if (!tier) {
+  if (!tier || !item) {
     logWarn("api/billing/webhook", `subscription price ${priceId} doesn't map to a known tier, skipping`, subscription.id);
     return;
   }
@@ -40,8 +47,8 @@ async function syncSubscriptionToDb(subscription: Stripe.Subscription): Promise<
     stripeSubscriptionId: subscription.id,
     tier,
     status: subscription.status,
-    currentPeriodStart: new Date(subscription.current_period_start * 1000),
-    currentPeriodEnd: new Date(subscription.current_period_end * 1000),
+    currentPeriodStart: new Date(item.current_period_start * 1000),
+    currentPeriodEnd: new Date(item.current_period_end * 1000),
   });
 }
 

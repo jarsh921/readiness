@@ -43,9 +43,9 @@ function subscriptionUpdatedPayload(priceId: string): string {
         object: "subscription",
         customer: "cus_123",
         status: "active",
-        current_period_start: 1700000000,
-        current_period_end: 1702592000,
-        items: { object: "list", data: [{ price: { id: priceId } }] },
+        // current_period_start/end live on the subscription item, not the
+        // subscription itself, as of a newer Stripe API version.
+        items: { object: "list", data: [{ price: { id: priceId }, current_period_start: 1700000000, current_period_end: 1702592000 }] },
         metadata: { accountId: "42" },
       },
     },
