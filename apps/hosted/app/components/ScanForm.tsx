@@ -130,6 +130,9 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
     }
     setFile(picked);
     setFileError(undefined);
+    // Mutually exclusive with a selected GitHub repo — see the comment in
+    // runFolderZip for why.
+    setSelectedGithubRepo(undefined);
   }
 
   async function runFolderZip(build: () => Promise<BuildProjectZipResult>, skippedKind: "files" | "directories") {
@@ -147,6 +150,11 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
         );
       } else {
         setFile(result.file);
+        // Mutually exclusive with a selected GitHub repo — only one project
+        // source can actually get scanned (see api/scan/route.ts), so
+        // picking one here clears the other rather than leaving it looking
+        // selected while being silently ignored.
+        setSelectedGithubRepo(undefined);
         setFolderZipSummary({ includedCount: result.includedCount, skippedCount: result.skippedCount, skippedKind });
       }
     } catch (err) {
@@ -328,7 +336,18 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
               {githubStatus && githubStatus.connected && githubStatus.repos && githubStatus.repos.length > 0 && (
                 <select
                   value={selectedGithubRepo ?? ""}
-                  onChange={(e) => setSelectedGithubRepo(e.target.value || undefined)}
+                  onChange={(e) => {
+                    const repo = e.target.value || undefined;
+                    setSelectedGithubRepo(repo);
+                    // Mutually exclusive with an uploaded folder/zip — see
+                    // the comment in runFolderZip for why.
+                    if (repo) {
+                      setFile(undefined);
+                      setFileError(undefined);
+                      setFolderZipSummary(undefined);
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    }
+                  }}
                   className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-tier-green focus:outline-none focus:ring-1 focus:ring-tier-green"
                 >
                   <option value="">— none —</option>

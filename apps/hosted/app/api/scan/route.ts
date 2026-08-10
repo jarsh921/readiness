@@ -105,6 +105,12 @@ export async function POST(request: NextRequest) {
   if (!url && !file && !githubRepo) {
     return NextResponse.json({ error: "Provide a URL, a zipped project, and/or a connected GitHub repo to scan." }, { status: 400 });
   }
+  // Exactly one project source, not both — a zip and a GitHub repo can't
+  // both be scanned in one request, and silently preferring one over the
+  // other would waste whichever upload got discarded with no explanation.
+  if (file && githubRepo) {
+    return NextResponse.json({ error: "Provide either an uploaded project or a GitHub repo, not both." }, { status: 400 });
+  }
 
   const intakeRaw = formData.get("intake");
   let intakeParsed: Partial<IntakeAnswers> | undefined;
