@@ -20,6 +20,12 @@ export interface GenerateFixInput {
   findingGuidance?: string;
   filePath: string;
   fileContent: string;
+  /**
+   * A human's reply to a question this same finding declined with on an
+   * earlier attempt (see the PR-comment Q&A flow) — folded into the prompt
+   * as the answer that should unblock the fix this time.
+   */
+  additionalContext?: string;
 }
 
 export interface GenerateFixOutput {
@@ -43,14 +49,18 @@ export interface LlmFixClient {
 // upstream in generateLlmFix.ts, so a real fix response isn't truncated.
 const MAX_TOKENS = 16000;
 
+export const DEFAULT_LLM_FIX_MODEL = "claude-opus-5";
+
 export class AnthropicLlmFixClient implements LlmFixClient {
   private readonly client: Anthropic;
+  private readonly model: string;
 
-  constructor() {
+  constructor(model: string = DEFAULT_LLM_FIX_MODEL) {
     // Bare constructor — resolves ANTHROPIC_API_KEY from the environment,
     // same as packages/agent/src/llmClient.ts's AnthropicLlmClient. The
     // route checks the key is present before ever constructing this client.
     this.client = new Anthropic();
+    this.model = model;
   }
 
   async generateFix(input: GenerateFixInput): Promise<GenerateFixOutput> {
@@ -59,7 +69,7 @@ export class AnthropicLlmFixClient implements LlmFixClient {
     let response;
     try {
       response = await this.client.messages.parse({
-        model: "claude-opus-5",
+        model: this.model,
         max_tokens: MAX_TOKENS,
         output_config: { format: zodOutputFormat(LlmFixResultSchema) },
         messages: [{ role: "user", content: buildFixPrompt(input) }],
@@ -100,8 +110,14 @@ function buildFixPrompt(input: GenerateFixInput): string {
     "--- current file content ---",
     input.fileContent,
     "--- end file content ---",
+    input.additionalContext
+      ? `\nA developer answered this question about an earlier attempt at this same fix: ${input.additionalContext}\nUse that answer to complete the fix now — it exists specifically to unblock whatever you were missing before.`
+      : undefined,
     "",
     "If you can produce a safe, correct, minimal fix for this exact finding using only what's shown above, set applicable to true and return the FULL new file content in newContent — every line of the file, unchanged except for your fix. Never return a diff or a partial excerpt.",
-    "If you cannot safely fix this from the file content alone — it genuinely needs information not shown here, the finding doesn't actually apply to what you see, or a correct fix would require touching files not shown to you — set applicable to false and explain why in reason. Do not guess or produce a partial/best-effort fix in that case; declining is the correct, safe choice.",
+    "If you cannot safely fix this from the file content alone, set applicable to false and explain why in reason:",
+    "- If a human with repo context could unblock you by answering ONE direct question (e.g. which package actually declares a dependency, what a config value should be, what the intended behavior is), phrase reason as that exact question — specific enough to answer in a sentence, addressed to the developer, not a general explanation of the problem.",
+    "- If the finding doesn't actually apply to what you see, or no answer a human could give would make this safely fixable from this file alone (e.g. it genuinely requires editing other files), explain why in reason as a normal explanation, not a question.",
+    "Do not guess or produce a partial/best-effort fix in either case — declining is the correct, safe choice.",
   ].filter((line): line is string => line !== undefined).join("\n");
 }

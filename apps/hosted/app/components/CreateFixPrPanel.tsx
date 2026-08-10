@@ -10,6 +10,7 @@ interface CreateFixPrResponse {
   filesChanged?: string[];
   llmFixesIncluded?: boolean;
   llmFixesSkippedReason?: string;
+  llmFixesUpgradeRequired?: boolean;
 }
 
 export function CreateFixPrPanel({
@@ -94,6 +95,13 @@ export function CreateFixPrPanel({
         Also include AI-generated fixes (beta) — for findings with no template fix, reviewed by you before merge
       </label>
 
+      {llmFixableCount > 0 && (
+        <p className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-ink-faint">
+          This is a one-time run. <a href="/account#plans" className="text-ink-dim underline underline-offset-2">Subscribe</a> and we&apos;ll
+          open AI-fix PRs like this automatically every time we scan {githubRepo} — on every push and pull request, no action needed.
+        </p>
+      )}
+
       <button
         type="button"
         onClick={handleOpenPr}
@@ -130,7 +138,18 @@ export function CreateFixPrPanel({
       )}
 
       {includeLlmFixes && result?.llmFixesSkippedReason && (
-        <p className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-ink-dim">{result.llmFixesSkippedReason}</p>
+        <p className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-xs text-ink-dim">
+          {result.llmFixesSkippedReason}
+          {result.llmFixesUpgradeRequired && (
+            <>
+              {" "}
+              <a href="/account#plans" className="underline underline-offset-2">
+                See plans
+              </a>
+              .
+            </>
+          )}
+        </p>
       )}
     </div>
   );

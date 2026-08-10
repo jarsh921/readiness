@@ -25,6 +25,8 @@ export * from "./github/githubApiRequest.js";
 export * from "./github/createFixPullRequest.js";
 export * from "./github/findOpenFixPullRequest.js";
 export * from "./github/postCheckRun.js";
+export * from "./github/postIssueComment.js";
+export * from "./github/addCommitToFixPR.js";
 
 export interface RunScanOptions {
   repoPath?: string;

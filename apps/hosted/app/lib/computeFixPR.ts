@@ -1,0 +1,173 @@
+import type { ScoredFinding } from "@readiness/core";
+import {
+  runScan,
+  readRepoFromGitHub,
+  computeFixesForPR,
+  computeLlmFixesForPR,
+  AnthropicLlmFixClient,
+  LlmFixBudget,
+  LLM_FIXABLE_CHECK_IDS,
+  setChangedFile,
+  type FixedFile,
+  type FixResult,
+  createFixPullRequest,
+  findOpenFixPullRequest,
+} from "@readiness/scanner";
+import { rankByRiskReductionPerEffort } from "@readiness/scoring";
+import { recordUsage } from "./entitlements";
+import { postLlmFixQuestions } from "./postLlmFixQuestions";
+import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "./llmFixConfig";
+import { logWarn } from "./log";
+
+// Capped independently of the cost ceiling — bounds wall-clock time (each
+// call is sequential, see computeLlmFixesForPR.ts) as much as spend.
+const MAX_LLM_FINDINGS_PER_PR = 8;
+
+export interface ComputeFixPRInput {
+  token: string;
+  owner: string;
+  repoName: string;
+  /** Caller has already checked rate-limit/entitlement — this just gates whether the LLM path runs at all. */
+  includeLlmFixes: boolean;
+  /** Required when includeLlmFixes is true — whose quota to bill and who gets AI-fix question comments. */
+  accountId?: number;
+}
+
+export interface ComputeFixPRResult {
+  opened: boolean;
+  reused: boolean;
+  prUrl?: string;
+  filesChanged: string[];
+  llmFixesIncluded: boolean;
+  llmFixesSkippedReason?: string;
+}
+
+/**
+ * The core "scan a repo, compute fixes, open a PR" logic shared by the
+ * manual "Open PR with AI-generated fixes" button (create-fix-pr/route.ts)
+ * and the automatic push-triggered flow (webhook/route.ts's push handler)
+ * for subscribed accounts. Each caller owns its own gating/messaging
+ * (session vs. webhook-resolved account, free-tier upsell copy, etc.) and
+ * passes in only whether the LLM path should run at all — this function
+ * doesn't re-check entitlement or rate limits itself.
+ */
+export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFixPRResult> {
+  // Cheap single API call before doing any real work — if a PR from a prior
+  // run is still open, reuse it instead of opening a duplicate (and instead
+  // of spending anything on the LLM path below).
+  const existing = await findOpenFixPullRequest({ token: input.token, owner: input.owner, repo: input.repoName });
+  if (existing) {
+    return { opened: false, reused: true, prUrl: existing.prUrl, filesChanged: [], llmFixesIncluded: false };
+  }
+
+  const { repo } = await readRepoFromGitHub(input.token, input.owner, input.repoName);
+  const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
+
+  const fixableFindings = result.findings.filter((f) => f.remediation.fixAvailable);
+  const { changedFiles: deterministicChangedFiles } = await computeFixesForPR(fixableFindings, repo);
+
+  let llmChangedFiles: FixedFile[] = [];
+  let llmFixResults: FixResult[] = [];
+  let eligibleForLlm: ScoredFinding[] = [];
+  let llmFixesSkippedReason: string | undefined;
+
+  if (input.includeLlmFixes && input.accountId !== undefined) {
+    eligibleForLlm = rankByRiskReductionPerEffort(result.findings, { sort: "risk" })
+      .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))
+      .slice(0, MAX_LLM_FINDINGS_PER_PR);
+
+    if (eligibleForLlm.length === 0) {
+      llmFixesSkippedReason = "No AI-fixable findings for this repo right now.";
+    } else {
+      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
+      const llmResult = await computeLlmFixesForPR(eligibleForLlm, repo, new AnthropicLlmFixClient(llmFixModel()), budget);
+      llmFixResults = llmResult.fixResults;
+      llmChangedFiles = llmResult.changedFiles;
+      if (llmChangedFiles.length === 0) {
+        llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
+      } else {
+        // "AI-fix PR" is the billed unit (one usage_events row per PR that
+        // ends up including at least one LLM fix), not one row per finding
+        // attempted — matches how the feature is framed to users ("15
+        // AI-fix PRs/mo"), even though actual $ cost varies per request.
+        await recordUsage(input.accountId, "llm_fix", budget.totalSpent);
+      }
+
+      // Per-finding outcome, not just the aggregate — an empty changedFiles
+      // result on its own doesn't say whether the model declined every
+      // finding and why, or something else went wrong. logWarn (not
+      // logError) since a finding being skipped is an expected, non-fatal
+      // outcome — declining is by design.
+      for (let i = 0; i < eligibleForLlm.length; i++) {
+        const finding = eligibleForLlm[i];
+        const fixResult = llmFixResults[i];
+        logWarn(
+          "lib/computeFixPR",
+          `llm fix ${fixResult.applied ? "applied" : "skipped"} for ${finding.checkId} at ${finding.locator?.file ?? "(no locator)"}`,
+          fixResult.applied ? undefined : fixResult.reason,
+        );
+      }
+      logWarn("lib/computeFixPR", `llm fix budget spent this request`, `$${budget.totalSpent.toFixed(4)}`);
+    }
+  }
+
+  // Merge onto the deterministic set by path rather than concatenating — the
+  // two check-id sets are disjoint today (see llmFixAllowlist.ts), but this
+  // keeps a future overlap composing instead of one silently clobbering the
+  // other, same contract computeFixesForPR.ts already relies on internally.
+  const allChangedFiles: FixedFile[] = [...deterministicChangedFiles];
+  for (const f of llmChangedFiles) setChangedFile(allChangedFiles, f.path, f.newContent);
+
+  if (allChangedFiles.length === 0) {
+    return { opened: false, reused: false, filesChanged: [], llmFixesIncluded: false, llmFixesSkippedReason };
+  }
+
+  const checkIds = [...new Set(fixableFindings.map((f) => f.checkId))];
+  const llmFixSummaries = eligibleForLlm
+    .map((finding, i) => ({ finding, result: llmFixResults[i] }))
+    .filter((entry): entry is { finding: ScoredFinding; result: FixResult } => entry.result?.applied === true);
+
+  const { prUrl, number: prNumber } = await createFixPullRequest({
+    token: input.token,
+    owner: input.owner,
+    repo: input.repoName,
+    files: allChangedFiles,
+    title: `readiness: apply ${allChangedFiles.length} auto-fix${allChangedFiles.length === 1 ? "" : "es"}`,
+    body: [
+      "Opened automatically by [readiness](https://github.com/apps/stopslop-scanner) after a scan.",
+      "",
+      `Addresses: ${[...checkIds, ...llmFixSummaries.map(({ finding }) => finding.checkId)].join(", ")}`,
+      "",
+      `Files changed: ${allChangedFiles.map((f) => `\`${f.path}\``).join(", ")}`,
+      ...(llmFixSummaries.length > 0
+        ? [
+            "",
+            "---",
+            "",
+            `**AI-generated fixes (${llmFixSummaries.length}) — review carefully, these were written by an LLM, not a template:**`,
+            ...llmFixSummaries.map(({ finding, result }) => `- \`${result.files.join(", ")}\` — ${finding.remediation.summary}`),
+          ]
+        : []),
+    ].join("\n"),
+  });
+
+  // Best-effort, doesn't affect the response below either way — the PR
+  // itself already succeeded by this point. Only findings the model itself
+  // declined (not a structural skip) get a question; see postLlmFixQuestions.ts.
+  if (input.accountId !== undefined && llmFixResults.length > 0) {
+    try {
+      await postLlmFixQuestions({ token: input.token, owner: input.owner, repo: input.repoName, prNumber, accountId: input.accountId, llmFixResults });
+    } catch (err) {
+      logWarn("lib/computeFixPR", "failed to post AI-fix follow-up questions", err);
+    }
+  }
+
+  return {
+    opened: true,
+    reused: false,
+    prUrl,
+    filesChanged: allChangedFiles.map((f) => f.path),
+    llmFixesIncluded: llmChangedFiles.length > 0,
+    llmFixesSkippedReason,
+  };
+}

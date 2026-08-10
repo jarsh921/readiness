@@ -37,27 +37,29 @@ export async function generateLlmFix(
   client: LlmFixClient,
   budget: LlmFixBudget,
   changedFiles: FixedFile[] = [],
+  additionalContext?: string,
 ): Promise<GenerateLlmFixResult> {
   const checkId = finding.checkId;
+  const findingId = finding.id;
   const filePath = finding.locator?.file;
 
   if (!filePath) {
-    return { fixResult: { checkId, files: [], applied: false, skipped: true, reason: "no file locator available for an automated fix" } };
+    return { fixResult: { checkId, findingId, files: [], applied: false, skipped: true, reason: "no file locator available for an automated fix" } };
   }
 
   const fileContent = await currentContent(repo, changedFiles, filePath);
   if (fileContent === undefined) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: `${filePath} not found` } };
+    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} not found` } };
   }
 
   if (fileContent.length > MAX_FILE_CHARS) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: `${filePath} is too large for an automatic fix — edit manually` } };
+    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} is too large for an automatic fix — edit manually` } };
   }
 
   // Checked before spending anything on this finding — a request already at
   // its ceiling shouldn't make one more call just to immediately discard it.
   if (!budget.hasBudget()) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" } };
+    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" } };
   }
 
   const { result, usage } = await client.generateFix({
@@ -66,28 +68,39 @@ export async function generateLlmFix(
     findingGuidance: finding.remediation.guidance,
     filePath,
     fileContent,
+    additionalContext,
   });
   // Recorded regardless of outcome below — a call the model declined, or one
   // that came back unparseable, still spent real input/output tokens.
   budget.record(usage);
 
   if (!result) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
+    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
   }
 
   if (!result.applicable) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: result.reason ?? "model determined this finding isn't safely fixable" } };
+    return {
+      fixResult: {
+        checkId,
+        findingId,
+        files: [filePath],
+        applied: false,
+        skipped: true,
+        reason: result.reason ?? "model determined this finding isn't safely fixable",
+        declineNeedsHumanInput: true,
+      },
+    };
   }
 
   // A response claiming applicable:true but with nothing (or a no-op) in
   // newContent is treated as a skip, not a bug to surface loudly — the same
   // "declining is safe" contract as an explicit applicable:false.
   if (!result.newContent || result.newContent === fileContent) {
-    return { fixResult: { checkId, files: [filePath], applied: false, skipped: true, reason: "model reported a fix but returned no usable change" } };
+    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "model reported a fix but returned no usable change" } };
   }
 
   return {
-    fixResult: { checkId, files: [filePath], applied: true, skipped: false },
+    fixResult: { checkId, findingId, files: [filePath], applied: true, skipped: false },
     changedFile: { path: filePath, newContent: result.newContent },
   };
 }

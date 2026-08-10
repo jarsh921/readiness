@@ -11,6 +11,16 @@ export interface FixResult {
   skipped: boolean;
   reason?: string;
   diffs?: Array<{ file: string; diff: string }>;
+  /**
+   * True only when `reason` is the LLM's own judgment call on this finding
+   * (generateLlmFix.ts), as opposed to a structural guardrail skip (no
+   * locator, file too large, budget exhausted) or a refusal/unparseable
+   * response — those aren't things a human answering a question could
+   * unblock, so the PR-comment Q&A flow only posts a question for this case.
+   */
+  declineNeedsHumanInput?: boolean;
+  /** The originating Finding's own stable id (`${checkId}:${locatorHash}`) — LLM path only, used to re-locate the same finding on a reply-triggered retry. */
+  findingId?: string;
 }
 
 export interface ApplyFixesOptions {

@@ -58,7 +58,13 @@ describe("generateLlmFix", () => {
 
     const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
 
-    expect(fixResult).toEqual({ checkId: "reliability.n-plus-one-query", files: ["src/api/list.ts"], applied: true, skipped: false });
+    expect(fixResult).toEqual({
+      checkId: "reliability.n-plus-one-query",
+      findingId: "reliability.n-plus-one-query:test",
+      files: ["src/api/list.ts"],
+      applied: true,
+      skipped: false,
+    });
     expect(changedFile).toEqual({ path: "src/api/list.ts", newContent: "const items = await db.findMany({ where: { id: { in: ids } } });" });
     expect(budget.totalSpent).toBeGreaterThan(0);
   });
@@ -73,7 +79,12 @@ describe("generateLlmFix", () => {
 
     const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
 
-    expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: "needs the actual ORM's batch API, not shown here" });
+    expect(fixResult).toMatchObject({
+      applied: false,
+      skipped: true,
+      reason: "needs the actual ORM's batch API, not shown here",
+      declineNeedsHumanInput: true,
+    });
     expect(changedFile).toBeUndefined();
   });
 
@@ -156,5 +167,18 @@ describe("generateLlmFix", () => {
     await generateLlmFix(finding(), repo, client, budget, priorChangedFiles);
 
     expect(client.calls[0].fileContent).toBe("already fixed by an earlier finding this batch");
+  });
+
+  it("passes additionalContext through to the client — the reply-triggered-retry path", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: true, newContent: "fixed using the answer" },
+      usage: { inputTokens: 100, outputTokens: 50 },
+    });
+    const budget = new LlmFixBudget(1);
+
+    await generateLlmFix(finding(), repo, client, budget, [], "the ORM is Prisma, its batch API is findMany");
+
+    expect(client.calls[0].additionalContext).toBe("the ORM is Prisma, its batch API is findMany");
   });
 });

@@ -47,6 +47,12 @@ function evictOldest(): void {
   if (oldestKey) buckets.delete(oldestKey);
 }
 
+// Shared between api/github/create-fix-pr/route.ts (the manual flow) and
+// api/github/webhook/route.ts (the reply-triggered retry) — both hit the
+// same LLM-fix budget for a given owner, so they need to share one bucket,
+// not two separately-configured ones that happen to look alike.
+export const LLM_FIX_RATE_LIMIT = { limit: 3, windowMs: 60 * 60 * 1000 };
+
 /** Vercel sets x-forwarded-for on every request; the first hop is the real client. Falls back to a constant so local dev (no header) still works — just shares one bucket across all local requests. */
 export function getClientIp(request: Request): string {
   const forwardedFor = request.headers.get("x-forwarded-for");

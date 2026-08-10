@@ -25,7 +25,7 @@ describe("createFixPullRequest", () => {
       if (url.endsWith("/git/trees")) return jsonResponse({ sha: "new-tree-sha" });
       if (url.endsWith("/git/commits")) return jsonResponse({ sha: "new-commit-sha" });
       if (url.endsWith("/git/refs")) return jsonResponse({ ref: "refs/heads/x" });
-      if (url.endsWith("/pulls")) return jsonResponse({ html_url: "https://github.com/acme/widgets/pull/42" });
+      if (url.endsWith("/pulls")) return jsonResponse({ html_url: "https://github.com/acme/widgets/pull/42", number: 42 });
 
       throw new Error(`unexpected URL in test: ${url}`);
     });
@@ -44,6 +44,7 @@ describe("createFixPullRequest", () => {
     });
 
     expect(result.prUrl).toBe("https://github.com/acme/widgets/pull/42");
+    expect(result.number).toBe(42);
     expect(result.branchName).toMatch(/^readiness-fixes-[0-9a-f]{8}$/);
 
     // Two blobs (one per file), then tree, commit, ref, pulls — plus the two GETs up front.

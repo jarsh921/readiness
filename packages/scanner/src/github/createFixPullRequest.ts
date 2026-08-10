@@ -16,6 +16,7 @@ export interface CreateFixPullRequestOptions {
 export interface CreateFixPullRequestResult {
   prUrl: string;
   branchName: string;
+  number: number;
 }
 
 /**
@@ -70,10 +71,10 @@ export async function createFixPullRequest(opts: CreateFixPullRequestOptions): P
     body: { ref: `refs/heads/${branchName}`, sha: commit.sha },
   });
 
-  const pr = await githubApiRequest<{ html_url: string }>(token, `/repos/${owner}/${repo}/pulls`, {
+  const pr = await githubApiRequest<{ html_url: string; number: number }>(token, `/repos/${owner}/${repo}/pulls`, {
     method: "POST",
     body: { title: opts.title, head: branchName, base: defaultBranch, body: opts.body },
   });
 
-  return { prUrl: pr.html_url, branchName };
+  return { prUrl: pr.html_url, branchName, number: pr.number };
 }

@@ -60,3 +60,26 @@ CREATE TABLE IF NOT EXISTS scans (
 
 CREATE INDEX IF NOT EXISTS scans_owner_repo_created_idx
   ON scans (owner, repo, created_at);
+
+-- One row per AI-fix decline that got posted as a question comment on a fix
+-- PR (see api/github/webhook/route.ts's issue_comment handling). account_id
+-- is what lets a reply-triggered retry — arriving async, with no session —
+-- know whose quota to check and bill. finding_id is Finding's own stable
+-- per-instance id (`${checkId}:${locatorHash}`), reused here rather than
+-- inventing a new key. marker is the hidden token embedded in the posted
+-- comment's body, used to match a reply back to this specific question via
+-- GitHub's "Quote reply" (see the design note in the webhook route).
+CREATE TABLE IF NOT EXISTS pending_llm_fix_questions (
+  id BIGSERIAL PRIMARY KEY,
+  account_id BIGINT NOT NULL REFERENCES accounts(id),
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  pr_number INTEGER NOT NULL,
+  finding_id TEXT NOT NULL,
+  comment_id BIGINT NOT NULL,
+  marker TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS pending_llm_fix_questions_pr_idx
+  ON pending_llm_fix_questions (owner, repo, pr_number);

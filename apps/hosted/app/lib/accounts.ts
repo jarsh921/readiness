@@ -67,6 +67,20 @@ export async function getAccount(accountId: number): Promise<Account | undefined
 }
 
 /**
+ * The stand-in for a real installation-to-account mapping described in
+ * schema.sql's comment on the `scans` table: a webhook payload only ever
+ * carries `owner`/`repo`, never our internal account id, so push/PR events
+ * resolve the account by matching `owner` against the login the account
+ * signed in with. Case-insensitive — GitHub logins are case-insensitive too.
+ */
+export async function getAccountByGithubLogin(githubLogin: string): Promise<Account | undefined> {
+  const rows = (await sql()(`SELECT id, github_user_id, github_login FROM accounts WHERE lower(github_login) = lower($1)`, [
+    githubLogin,
+  ])) as AccountRow[];
+  return rows[0] ? toAccount(rows[0]) : undefined;
+}
+
+/**
  * Reads and validates the session cookie, then loads the real account row —
  * every paid-feature route, billing route, and server-rendered page's
  * single entry point for "who is this." Returns undefined for any failure
