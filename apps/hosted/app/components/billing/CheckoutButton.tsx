@@ -18,6 +18,7 @@ export function CheckoutButton({ tier, label }: { tier: "pro" | "team"; label: s
       const data = await response.json();
       if (!response.ok || !data.url) {
         setError(data.error ?? "Couldn't start checkout.");
+        setLoading(false);
         return;
       }
       window.location.href = data.url;

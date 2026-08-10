@@ -1,15 +1,9 @@
 import { cookies } from "next/headers";
 import { SESSION_COOKIE_NAME, getSessionAccount } from "../lib/accounts";
-import { getEntitlement } from "../lib/entitlements";
+import { getEntitlement, TIER_DISPLAY_PRICES } from "../lib/entitlements";
 import { getScanHistory } from "../lib/scans";
 import { CheckoutButton } from "../components/billing/CheckoutButton";
 import { PortalButton } from "../components/billing/PortalButton";
-
-// Display-only figures — Stripe (via the STRIPE_PRICE_ID_PRO/TEAM env vars)
-// is the actual source of truth for what gets charged. Keep these in sync
-// with whatever Prices are configured there; a mismatch here is a copy bug,
-// not a billing bug.
-const TIER_DISPLAY_PRICES = { pro: "$29/mo", team: "$79/mo" };
 
 export default async function AccountPage() {
   const cookieStore = await cookies();
@@ -59,7 +53,7 @@ export default async function AccountPage() {
         </ul>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">
+      <div id="plans" className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5 scroll-mt-8">
         <p className="text-sm font-medium text-ink">Plans</p>
         <p className="text-xs text-ink-faint">Scanning always stays free. Paid plans unlock AI-generated fixes and more agent-test runs.</p>
         <div className="flex flex-col gap-2 sm:flex-row">

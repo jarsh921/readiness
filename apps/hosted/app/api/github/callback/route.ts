@@ -29,6 +29,13 @@ interface GitHubUser {
  */
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
+  // Present when GitHub routed the user through a fresh install
+  // (/apps/{slug}/installations/new); absent when they came through the
+  // plain OAuth-authorize entry point because the App was already installed
+  // on their account (api/github/connect's normal path — see the comment
+  // there). Either way `code` is required; installationId gets resolved
+  // below from the verified /user/installations call when the query string
+  // doesn't supply one.
   const installationIdRaw = url.searchParams.get("installation_id");
   const code = url.searchParams.get("code");
 
@@ -42,12 +49,8 @@ export async function GET(request: NextRequest) {
   if (!isValidPendingInstallCookie(request.cookies.get(PENDING_INSTALL_COOKIE_NAME)?.value)) {
     return redirectError("expired");
   }
-  if (!installationIdRaw || !code) {
+  if (!code) {
     return redirectError("incomplete");
-  }
-  const installationId = Number(installationIdRaw);
-  if (!Number.isFinite(installationId)) {
-    return redirectError("invalid");
   }
 
   const clientId = process.env.GITHUB_APP_CLIENT_ID;
@@ -90,8 +93,26 @@ export async function GET(request: NextRequest) {
     return redirectError("verify-failed", err);
   }
 
-  if (!ownedInstallationIds.includes(installationId)) {
-    return redirectError("not-yours");
+  // GET /user/installations, authenticated with userToken, is inherently
+  // scoped to installations of THIS App that this user can access — so it's
+  // trustworthy on its own for resolving which installation to use, not
+  // just for checking a query-supplied id against.
+  let installationId: number;
+  if (installationIdRaw) {
+    const parsed = Number(installationIdRaw);
+    if (!Number.isFinite(parsed)) return redirectError("invalid");
+    if (!ownedInstallationIds.includes(parsed)) return redirectError("not-yours");
+    installationId = parsed;
+  } else if (ownedInstallationIds.length === 1) {
+    installationId = ownedInstallationIds[0];
+  } else if (ownedInstallationIds.length === 0) {
+    return redirectError("no-installation");
+  } else {
+    // Same GitHub user has this App installed on more than one account/org
+    // they can access — nothing in this OAuth-only flow says which one they
+    // meant, so ask them to go through /apps/{slug}/installations/new
+    // instead, which does carry an explicit installation_id.
+    return redirectError("ambiguous-installation");
   }
 
   // Connecting a repo doubles as signing in — there's no separate "Sign in

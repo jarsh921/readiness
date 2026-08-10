@@ -22,6 +22,12 @@ export const TIER_LIMITS: Record<Tier, Record<UsageKind, number>> = {
   team: { llm_fix: 50, agent_test: 50 },
 };
 
+// Display-only figures — Stripe (via the STRIPE_PRICE_ID_PRO/TEAM env vars)
+// is the actual source of truth for what gets charged. Shared between
+// account/page.tsx and the landing page's pricing section so the two never
+// drift out of copy sync.
+export const TIER_DISPLAY_PRICES: Record<"pro" | "team", string> = { pro: "$29/mo", team: "$79/mo" };
+
 export interface Entitlement {
   tier: Tier;
   limits: Record<UsageKind, number>;

@@ -11,6 +11,7 @@ import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { Hero } from "./components/landing/Hero";
 import { ChecksSection } from "./components/landing/ChecksSection";
 import { HowItWorks } from "./components/landing/HowItWorks";
+import { Pricing } from "./components/landing/Pricing";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
 import { severityTier, effectiveSeverity } from "./lib/severity";
@@ -53,7 +54,11 @@ export default function Home() {
           ? "That installation doesn't belong to your GitHub account."
           : reason === "expired"
             ? "That connection attempt expired — try again."
-            : "Couldn't connect GitHub — try again.";
+            : reason === "no-installation"
+              ? "GitHub didn't report an installation for your account — try connecting again."
+              : reason === "ambiguous-installation"
+                ? "SlopStopper is installed on more than one of your accounts — reconnect from github.com/settings/installations for the one you want."
+                : "Couldn't connect GitHub — try again.";
       setGithubConnectNotice({ kind: "error", message });
       window.history.replaceState({}, "", window.location.pathname);
     }
@@ -194,6 +199,7 @@ export default function Home() {
         <Hero />
         <ChecksSection />
         <HowItWorks />
+        <Pricing />
       </div>
 
       <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
