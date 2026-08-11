@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import type { Finding } from "@readiness/core";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import {
@@ -21,7 +21,10 @@ import { severityTier, effectiveSeverity } from "../../../lib/severity";
 import { getAccount, getAccountByGithubLogin } from "../../../lib/accounts";
 import { getEntitlement, recordUsage } from "../../../lib/entitlements";
 import { checkRateLimit, LLM_FIX_RATE_LIMIT } from "../../../lib/rateLimit";
-import { findPendingQuestionsForPR, resolvePendingQuestion } from "../../../lib/pendingQuestions";
+import { findPendingQuestionsForPR, findPendingQuestionByCommentId, resolvePendingQuestion, type PendingQuestion } from "../../../lib/pendingQuestions";
+import { parseTaggedReplies } from "../../../lib/replyTags";
+import { dismissCheckboxWasJustChecked } from "../../../lib/dismissCheckbox";
+import { getDismissedFindingIds, createDismissal } from "../../../lib/dismissedFindings";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
 import { logError, logWarn } from "../../../lib/log";
@@ -59,6 +62,10 @@ interface IssueCommentEventPayload {
   comment: { id: number; body: string; user: { login: string; type?: string } };
   repository: WebhookRepository;
   installation?: { id: number };
+  /** Who triggered this delivery — for an "edited" action this is whoever made the edit (e.g. checked a checkbox), not comment.user, which stays the original author. */
+  sender: { login: string };
+  /** Only present on an "edited" action — the comment's body before the edit. */
+  changes?: { body?: { from: string } };
 }
 
 const SCANNED_PULL_REQUEST_ACTIONS = new Set(["opened", "synchronize", "reopened"]);
@@ -114,14 +121,23 @@ function extractReplyText(commentBody: string): string {
 }
 
 /**
- * A human reply to one of our AI-fix question comments (see
- * lib/postLlmFixQuestions.ts) — matched to the specific pending question via
- * a hidden marker (GitHub's "Quote reply" preserves it invisibly), falling
- * back to the oldest still-open question on the PR if the reply doesn't
- * quote one. Retries that one finding with the reply as additional context,
- * and pushes a follow-up commit onto the same PR on success.
+ * A human reply to one or more of our AI-fix question comments (see
+ * lib/postLlmFixQuestions.ts). Matched to specific pending question(s) via,
+ * in order: a hidden marker if present (rarely — found live that GitHub's
+ * "Quote reply" quotes the rendered comment, not its raw source, so the
+ * marker essentially never survives it); numbered tags like "2:" parsed by
+ * lib/replyTags.ts, which can match several questions in one comment; or,
+ * with no number at all, auto-matching the sole open question if there's
+ * only one. A reply that's genuinely ambiguous (no number, more than one
+ * question open) gets a clarifying reply asking for the number instead of a
+ * guess — this function never silently guesses wrong. Retries each matched
+ * finding with its answer as additional context, and pushes a follow-up
+ * commit onto the same PR for each one that succeeds.
  */
 async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId: string, privateKey: string): Promise<NextResponse> {
+  if (payload.action === "edited") {
+    return handleIssueCommentEdited(payload, appId, privateKey);
+  }
   if (payload.action !== "created") {
     return NextResponse.json({ ok: true, skipped: `issue_comment action "${payload.action}" not handled` });
   }
@@ -144,14 +160,10 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
     return NextResponse.json({ ok: true, skipped: "no pending AI-fix questions on this PR" });
   }
 
-  const markerMatch = payload.comment.body.match(QUESTION_MARKER_PATTERN);
-  const matched = (markerMatch && pending.find((q) => q.marker === markerMatch[1])) ?? pending[0];
-
-  // Authorization: this app is scoped to personal-account installations, so
-  // requiring the commenter to be the same GitHub login that requested the
-  // original PR is the correct v1 check — no collaborator-permission lookup
-  // needed.
-  const account = await getAccount(matched.accountId);
+  // Every pending question on one PR was posted for the same account (the
+  // one whose scan produced this PR) — one check up front covers all of
+  // them, regardless of which question(s) end up matched below.
+  const account = await getAccount(pending[0].accountId);
   if (!account || account.githubLogin.toLowerCase() !== payload.comment.user.login.toLowerCase()) {
     logWarn("api/github/webhook", "issue_comment reply from an unauthorized commenter, ignoring", {
       owner,
@@ -173,14 +185,50 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
     return NextResponse.json({ ok: true, skipped: "reply had no text after stripping quote/marker" });
   }
 
+  const markerMatch = payload.comment.body.match(QUESTION_MARKER_PATTERN);
+  const markerMatched = markerMatch && pending.find((q) => q.marker === markerMatch[1]);
+
+  let matches: Array<{ question: PendingQuestion; text: string }>;
+  if (markerMatched) {
+    matches = [{ question: markerMatched, text: replyText }];
+  } else {
+    const tagged = parseTaggedReplies(replyText, new Set(pending.map((q) => q.questionNumber)));
+    if (tagged.length > 0) {
+      // A repeated tag (unusual, but not invalid) keeps only its last
+      // occurrence — the same "most recent instruction wins" a human reader
+      // would apply.
+      const byNumber = new Map<number, string>();
+      for (const t of tagged) byNumber.set(t.questionNumber, t.text);
+      matches = [...byNumber.entries()].map(([questionNumber, text]) => ({
+        question: pending.find((q) => q.questionNumber === questionNumber)!,
+        text,
+      }));
+    } else if (pending.length === 1) {
+      matches = [{ question: pending[0], text: replyText }];
+    } else {
+      // Genuinely ambiguous — more than one question open, and nothing in
+      // the reply says which one this answers. Ask, rather than guess.
+      try {
+        const { token } = await mintInstallationToken({ appId, privateKey, installationId });
+        const body = [
+          `There are ${pending.length} open questions on this PR and I couldn't tell which one this answers. Reply starting with the question number, like \`2: your answer\` — you can answer more than one in the same comment by starting each answer on its own numbered line.`,
+          "",
+          "Open questions:",
+          ...pending.map((q) => `- **${q.questionNumber}** — \`${q.findingId.split(":")[0]}\``),
+        ].join("\n");
+        await postIssueComment({ token, owner, repo: repoName, prNumber, body });
+      } catch (err) {
+        logWarn("api/github/webhook", "failed to post clarification comment for an ambiguous reply", err);
+      }
+      return NextResponse.json({ ok: true, skipped: "ambiguous reply — asked for the question number" });
+    }
+  }
+
   try {
     const { token } = await mintInstallationToken({ appId, privateKey, installationId });
 
-    // Same shared bucket the manual "Open PR" flow uses (lib/rateLimit.ts) —
-    // a reply-triggered retry spends exactly like an interactive one.
-    if (!checkRateLimit(`llm-fix:${owner.toLowerCase()}`, LLM_FIX_RATE_LIMIT).allowed) {
-      await postIssueComment({ token, owner, repo: repoName, prNumber, body: "Too many AI-fix requests for this account recently — try again in a bit." });
-      return NextResponse.json({ ok: true, skipped: "rate limited" });
+    if (!process.env.ANTHROPIC_API_KEY) {
+      return NextResponse.json({ ok: true, skipped: "AI-generated fixes aren't configured on this deployment" });
     }
 
     const entitlement = await getEntitlement(account.id);
@@ -198,58 +246,82 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
       return NextResponse.json({ ok: true, skipped: "quota exhausted" });
     }
 
-    if (!process.env.ANTHROPIC_API_KEY) {
-      return NextResponse.json({ ok: true, skipped: "AI-generated fixes aren't configured on this deployment" });
-    }
-
-    // Re-scan fresh at the PR's current head rather than trusting anything
-    // stored from when the question was first posted — same "never trust
-    // stale data" posture as the rest of this route.
+    // Re-scan once, fresh at the PR's current head — every matched question
+    // is on this same PR at this same head, so one scan covers all of them
+    // (same "never trust stale data" posture as the rest of this route).
     const pr = await githubApiRequest<{ head: { sha: string } }>(token, `/repos/${owner}/${repoName}/pulls/${prNumber}`);
     const { repo } = await readRepoFromGitHub(token, owner, repoName, pr.head.sha);
     const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
-    const finding = result.findings.find((f) => f.id === matched.findingId);
 
-    if (!finding) {
+    const label = (questionNumber: number, text: string) => (matches.length > 1 ? `Question ${questionNumber}: ${text}` : text);
+    let appliedCount = 0;
+    let declinedCount = 0;
+    const deferred: number[] = [];
+
+    for (const { question, text } of matches) {
+      const finding = result.findings.find((f) => f.id === question.findingId);
+      if (!finding) {
+        await postIssueComment({
+          token,
+          owner,
+          repo: repoName,
+          prNumber,
+          body: label(question.questionNumber, "That finding isn't present in the latest scan anymore — nothing left to fix here."),
+        });
+        await resolvePendingQuestion(question.id);
+        continue;
+      }
+
+      // Same shared bucket the manual "Open PR" flow uses (lib/rateLimit.ts)
+      // — checked per matched question, since one comment answering several
+      // questions spends like that many separate interactive retries, not
+      // just one.
+      if (!checkRateLimit(`llm-fix:${owner.toLowerCase()}`, LLM_FIX_RATE_LIMIT).allowed) {
+        deferred.push(question.questionNumber);
+        continue;
+      }
+
+      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
+      const { fixResult, changedFile } = await generateLlmFix(finding, repo, new AnthropicLlmFixClient(llmFixModel()), budget, [], text);
+
+      // v1 is one round of Q&A per finding — a continued decline gets
+      // posted as the final word here, not a fresh question.
+      if (fixResult.applied && changedFile) {
+        await addCommitToFixPR({
+          token,
+          owner,
+          repo: repoName,
+          prNumber,
+          files: [changedFile],
+          commitMessage: `SlopStopper: address follow-up for ${fixResult.checkId}`,
+        });
+        await recordUsage(account.id, "llm_fix", budget.totalSpent);
+        await postIssueComment({ token, owner, repo: repoName, prNumber, body: label(question.questionNumber, "Thanks — pushed a fix based on that. 👍") });
+        appliedCount++;
+      } else {
+        await postIssueComment({
+          token,
+          owner,
+          repo: repoName,
+          prNumber,
+          body: label(question.questionNumber, `Still couldn't safely fix this one: ${fixResult.reason ?? "no usable fix from that answer either."}`),
+        });
+        declinedCount++;
+      }
+      await resolvePendingQuestion(question.id);
+    }
+
+    if (deferred.length > 0) {
       await postIssueComment({
         token,
         owner,
         repo: repoName,
         prNumber,
-        body: "That finding isn't present in the latest scan anymore — nothing left to fix here.",
-      });
-      await resolvePendingQuestion(matched.id);
-      return NextResponse.json({ ok: true, resolved: "finding no longer present" });
-    }
-
-    const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
-    const { fixResult, changedFile } = await generateLlmFix(finding, repo, new AnthropicLlmFixClient(llmFixModel()), budget, [], replyText);
-
-    // v1 is one round of Q&A per finding — a continued decline gets posted
-    // as the final word here, not a fresh question.
-    if (fixResult.applied && changedFile) {
-      await addCommitToFixPR({
-        token,
-        owner,
-        repo: repoName,
-        prNumber,
-        files: [changedFile],
-        commitMessage: `readiness: address follow-up for ${fixResult.checkId}`,
-      });
-      await recordUsage(account.id, "llm_fix", budget.totalSpent);
-      await postIssueComment({ token, owner, repo: repoName, prNumber, body: "Thanks — pushed a fix based on that. 👍" });
-    } else {
-      await postIssueComment({
-        token,
-        owner,
-        repo: repoName,
-        prNumber,
-        body: `Still couldn't safely fix this one: ${fixResult.reason ?? "no usable fix from that answer either."}`,
+        body: `Too many AI-fix requests for this account recently — question${deferred.length === 1 ? "" : "s"} ${deferred.join(", ")} will need to wait; reply again later to retry.`,
       });
     }
-    await resolvePendingQuestion(matched.id);
 
-    return NextResponse.json({ ok: true, applied: fixResult.applied });
+    return NextResponse.json({ ok: true, applied: appliedCount, declined: declinedCount, deferred: deferred.length });
   } catch (err) {
     if (err instanceof GitHubRepoFetchError || err instanceof GitHubPullRequestError) {
       logWarn("api/github/webhook", "issue_comment handling rejected", err.message);
@@ -259,6 +331,76 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
     const message = err instanceof Error ? err.message : "Webhook processing failed.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
+}
+
+/**
+ * GitHub comments have no real interactive buttons — a markdown task-list
+ * checkbox is the only control that's actually clickable, and toggling one
+ * edits the comment in place (same mechanism Dependabot's own comment
+ * commands use), firing "edited" rather than "created". This reacts to the
+ * "dismiss this finding" checkbox (lib/dismissCheckbox.ts) on one of our own
+ * AI-fix question comments transitioning from unchecked to checked: records
+ * a permanent dismissal (lib/dismissedFindings.ts) so this exact finding
+ * stops showing up on any future scan, automated or manual, and resolves
+ * the pending question so no reply is expected for it anymore.
+ */
+async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId: string, privateKey: string): Promise<NextResponse> {
+  if (!payload.issue.pull_request) {
+    return NextResponse.json({ ok: true, skipped: "comment is on an issue, not a PR" });
+  }
+  if (!(payload.comment.user.type === "Bot" || payload.comment.user.login.endsWith("[bot]"))) {
+    return NextResponse.json({ ok: true, skipped: "not our own bot's comment" });
+  }
+  if (!dismissCheckboxWasJustChecked(payload.changes?.body?.from, payload.comment.body)) {
+    return NextResponse.json({ ok: true, skipped: "no dismiss checkbox newly checked" });
+  }
+
+  const owner = payload.repository.owner.login;
+  const repoName = payload.repository.name;
+  const prNumber = payload.issue.number;
+
+  const pending = await findPendingQuestionByCommentId(payload.comment.id);
+  if (!pending) {
+    return NextResponse.json({ ok: true, skipped: "comment isn't tied to a pending AI-fix question" });
+  }
+
+  // Same authorization posture as answering a question: only the account
+  // that opened this PR can dismiss a finding on it. sender — not
+  // comment.user, which is always the bot — is who actually checked the box.
+  const account = await getAccount(pending.accountId);
+  if (!account || account.githubLogin.toLowerCase() !== payload.sender.login.toLowerCase()) {
+    logWarn("api/github/webhook", "dismiss checkbox checked by an unauthorized user, ignoring", {
+      owner,
+      repoName,
+      prNumber,
+      editor: payload.sender.login,
+    });
+    return NextResponse.json({ ok: true, skipped: "editor isn't the account that opened this PR" });
+  }
+
+  const installationId = payload.installation?.id;
+  if (!installationId) {
+    logWarn("api/github/webhook", "issue_comment.edited event carried no installation id, skipping", { owner, repoName });
+    return NextResponse.json({ ok: true, skipped: "no installation id on event" });
+  }
+
+  await createDismissal(owner, repoName, pending.findingId);
+  await resolvePendingQuestion(pending.id);
+
+  try {
+    const { token } = await mintInstallationToken({ appId, privateKey, installationId });
+    await postIssueComment({
+      token,
+      owner,
+      repo: repoName,
+      prNumber,
+      body: "Got it — marked as no change needed. I won't flag or ask about this finding again.",
+    });
+  } catch (err) {
+    logWarn("api/github/webhook", "failed to post dismiss confirmation comment", err);
+  }
+
+  return NextResponse.json({ ok: true, dismissed: true });
 }
 
 /**
@@ -274,6 +416,14 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
  * from the default branch's current state (readRepoFromGitHub with no ref),
  * matching the manual button's own scope; fixing a finding live on a PR's
  * own feature branch is a different, unbuilt feature.
+ *
+ * Always called via next/server's after(), never awaited inline in the
+ * request path — found live: GitHub's own webhook client gives up waiting
+ * for a response after ~10s ("context deadline exceeded"), and a scan plus
+ * several sequential LLM fix-generation calls (computeLlmFixesForPR.ts) can
+ * easily take longer than that. after() lets the free scan + check run
+ * return a response to GitHub immediately, while this keeps running in the
+ * background against the same maxDuration budget.
  */
 async function attemptAutoFixPR(token: string, owner: string, repoName: string): Promise<void> {
   try {
@@ -386,6 +536,14 @@ export async function POST(request: NextRequest) {
     const { repo } = await readRepoFromGitHub(token, owner, repoName, headSha);
     const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
 
+    // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
+    // doesn't count toward the score or appear in the check run here, same
+    // as it doesn't count toward the score in the interactive UI — dropped
+    // before scoring/summarizing, not just hidden from a rendered list,
+    // since there's no interactive view of this path to hide it in.
+    const dismissedIds = await getDismissedFindingIds(owner, repoName);
+    if (dismissedIds.size > 0) result.findings = result.findings.filter((f) => !dismissedIds.has(f.id));
+
     const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
     const readinessScore = computeReadinessScore(ranked);
     const summary = buildFindingsSummary(result.findings);
@@ -398,12 +556,15 @@ export async function POST(request: NextRequest) {
     const { checkRunUrl } = await postCheckRun({ token, owner, repo: repoName, headSha, ...output });
     await recordScan(owner, repoName, headSha, readinessScore, summary);
 
-    // Fire-and-forget from the response's perspective in spirit, but
-    // awaited so Vercel doesn't tear down the function before it finishes —
-    // attemptAutoFixPR never throws (see its own try/catch), so this can't
-    // turn a successful free scan into a failed webhook response.
+    // Scheduled via after(), not awaited — GitHub's webhook client times
+    // out (and marks the delivery failed) if it doesn't get a response
+    // within ~10s, which a scan plus several sequential LLM calls can
+    // easily exceed. after() returns the response below right away while
+    // this keeps running in the background; attemptAutoFixPR never throws
+    // (see its own try/catch), so a failure here can't retroactively affect
+    // the response already sent.
     if (isDefaultBranchPush) {
-      await attemptAutoFixPR(token, owner, repoName);
+      after(() => attemptAutoFixPR(token, owner, repoName));
     }
 
     return NextResponse.json({ ok: true, checkRunUrl });

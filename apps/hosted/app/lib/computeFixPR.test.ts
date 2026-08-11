@@ -30,6 +30,9 @@ vi.mock("./entitlements.js", async (importOriginal) => {
 const postLlmFixQuestionsMock = vi.fn();
 vi.mock("./postLlmFixQuestions.js", () => ({ postLlmFixQuestions: postLlmFixQuestionsMock }));
 
+const getDismissedFindingIdsMock = vi.fn();
+vi.mock("./dismissedFindings.js", () => ({ getDismissedFindingIds: getDismissedFindingIdsMock }));
+
 const { computeFixPR } = await import("./computeFixPR.js");
 
 function finding(checkId: string, id: string, fixAvailable: boolean): Finding {
@@ -57,6 +60,7 @@ describe("computeFixPR", () => {
     createFixPullRequestMock.mockReset().mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/9", branchName: "readiness-fixes-x", number: 9 });
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
+    getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
   });
 
   it("reuses an already-open fix PR instead of computing anything new", async () => {
@@ -74,6 +78,41 @@ describe("computeFixPR", () => {
     expect(result.opened).toBe(false);
     expect(result.reused).toBe(false);
     expect(createFixPullRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("never fixes, asks about, or opens a PR for a finding confirmed 'no change needed'", async () => {
+    getDismissedFindingIdsMock.mockResolvedValue(new Set(["security.missing-headers:1"]));
+    runScanMock.mockResolvedValue({
+      findings: [finding("security.missing-headers", "security.missing-headers:1", true)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false });
+
+    expect(getDismissedFindingIdsMock).toHaveBeenCalledWith("acme", "widgets");
+    expect(computeFixesForPRMock).toHaveBeenCalledWith([], expect.anything());
+    expect(result.opened).toBe(false);
+    expect(createFixPullRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("still fixes an undismissed finding when only some findings on the repo are dismissed", async () => {
+    getDismissedFindingIdsMock.mockResolvedValue(new Set(["security.missing-headers:1"]));
+    runScanMock.mockResolvedValue({
+      findings: [finding("security.missing-headers", "security.missing-headers:1", true), finding("security.missing-headers", "security.missing-headers:2", true)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false });
+
+    expect(computeFixesForPRMock).toHaveBeenCalledWith([expect.objectContaining({ id: "security.missing-headers:2" })], expect.anything());
+    expect(result.opened).toBe(true);
   });
 
   it("opens a PR from deterministic fixes alone when includeLlmFixes is false", async () => {
@@ -165,6 +204,71 @@ describe("computeFixPR", () => {
     );
     // A pure decline with no changed files shouldn't bill the account.
     expect(recordUsageMock).not.toHaveBeenCalled();
+  });
+
+  it("opens a placeholder PR with no diff when nothing is fixable but the model raised a real question", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [
+        {
+          checkId: "reliability.n-plus-one-query",
+          findingId: "reliability.n-plus-one-query:1",
+          files: [],
+          applied: false,
+          skipped: true,
+          reason: "Which ORM is this?",
+          declineNeedsHumanInput: true,
+        },
+      ],
+      changedFiles: [],
+    });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(result.opened).toBe(true);
+    expect(result.filesChanged).toEqual([]);
+    expect(result.llmFixesIncluded).toBe(false);
+    expect(createFixPullRequestMock).toHaveBeenCalledWith(expect.objectContaining({ files: [], allowEmpty: true }));
+    expect(postLlmFixQuestionsMock).toHaveBeenCalledWith(expect.objectContaining({ token: "t", owner: "acme", repo: "widgets", prNumber: 9, accountId: 7 }));
+    // No file changes at all — never bill for this run.
+    expect(recordUsageMock).not.toHaveBeenCalled();
+  });
+
+  it("still opens no PR at all when nothing is fixable and nothing is question-worthy either (a structural skip, not a real decline)", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [
+        {
+          checkId: "reliability.n-plus-one-query",
+          findingId: "reliability.n-plus-one-query:1",
+          files: ["big.py"],
+          applied: false,
+          skipped: true,
+          reason: "big.py is too large for an automatic fix — edit manually",
+          // declineNeedsHumanInput deliberately absent — a structural
+          // guardrail skip, not a genuine question a human could answer.
+        },
+      ],
+      changedFiles: [],
+    });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(result.opened).toBe(false);
+    expect(createFixPullRequestMock).not.toHaveBeenCalled();
+    expect(postLlmFixQuestionsMock).not.toHaveBeenCalled();
   });
 
   it("doesn't attempt the LLM path at all when includeLlmFixes is true but no accountId is given", async () => {

@@ -17,6 +17,7 @@ import { rankByRiskReductionPerEffort } from "@readiness/scoring";
 import { recordUsage } from "./entitlements";
 import { postLlmFixQuestions } from "./postLlmFixQuestions";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "./llmFixConfig";
+import { getDismissedFindingIds } from "./dismissedFindings";
 import { logWarn } from "./log";
 
 // Capped independently of the cost ceiling — bounds wall-clock time (each
@@ -62,6 +63,14 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
 
   const { repo } = await readRepoFromGitHub(input.token, input.owner, input.repoName);
   const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
+
+  // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
+  // never gets fixed, asked about, or counted toward whether this run has
+  // anything to do — dropped before either fix path even sees it, for both
+  // the manual button and the automatic push trigger that share this
+  // function.
+  const dismissedIds = await getDismissedFindingIds(input.owner, input.repoName);
+  if (dismissedIds.size > 0) result.findings = result.findings.filter((f) => !dismissedIds.has(f.id));
 
   const fixableFindings = result.findings.filter((f) => f.remediation.fixAvailable);
   const { changedFiles: deterministicChangedFiles } = await computeFixesForPR(fixableFindings, repo);
@@ -118,8 +127,45 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   const allChangedFiles: FixedFile[] = [...deterministicChangedFiles];
   for (const f of llmChangedFiles) setChangedFile(allChangedFiles, f.path, f.newContent);
 
+  const questionWorthy = llmFixResults.filter((r) => r.declineNeedsHumanInput && r.reason && r.findingId);
+
   if (allChangedFiles.length === 0) {
-    return { opened: false, reused: false, filesChanged: [], llmFixesIncluded: false, llmFixesSkippedReason };
+    // Nothing safely fixable yet — but if the model raised real questions a
+    // human could answer to unblock a fix, don't just drop them: open a
+    // placeholder PR (empty commit, no diff — allowEmpty on
+    // createFixPullRequest) so the questions have somewhere to live and get
+    // answered through the normal reply-and-retry flow. If an answer later
+    // unlocks a real fix, it lands here as a follow-up commit, same as any
+    // other declined finding. Otherwise (nothing fixable AND nothing worth
+    // asking about — e.g. every finding was a structural skip like "file
+    // too large") there's genuinely nothing to surface, so no PR opens.
+    if (questionWorthy.length === 0 || input.accountId === undefined) {
+      return { opened: false, reused: false, filesChanged: [], llmFixesIncluded: false, llmFixesSkippedReason };
+    }
+
+    const { prUrl, number: prNumber } = await createFixPullRequest({
+      token: input.token,
+      owner: input.owner,
+      repo: input.repoName,
+      files: [],
+      allowEmpty: true,
+      title: `SlopStopper: ${questionWorthy.length} question${questionWorthy.length === 1 ? "" : "s"} about possible fixes`,
+      body: [
+        "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
+        "",
+        "No fix could be safely generated yet, but the model had specific questions that — once answered — may unblock one. See the comment(s) below and reply on GitHub; I'll retry and push a commit here if it works out.",
+        "",
+        "This PR has no changes yet.",
+      ].join("\n"),
+    });
+
+    try {
+      await postLlmFixQuestions({ token: input.token, owner: input.owner, repo: input.repoName, prNumber, accountId: input.accountId, llmFixResults });
+    } catch (err) {
+      logWarn("lib/computeFixPR", "failed to post AI-fix follow-up questions", err);
+    }
+
+    return { opened: true, reused: false, prUrl, filesChanged: [], llmFixesIncluded: false, llmFixesSkippedReason };
   }
 
   const checkIds = [...new Set(fixableFindings.map((f) => f.checkId))];
@@ -132,9 +178,9 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     owner: input.owner,
     repo: input.repoName,
     files: allChangedFiles,
-    title: `readiness: apply ${allChangedFiles.length} auto-fix${allChangedFiles.length === 1 ? "" : "es"}`,
+    title: `SlopStopper: apply ${allChangedFiles.length} auto-fix${allChangedFiles.length === 1 ? "" : "es"}`,
     body: [
-      "Opened automatically by [readiness](https://github.com/apps/stopslop-scanner) after a scan.",
+      "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
       "",
       `Addresses: ${[...checkIds, ...llmFixSummaries.map(({ finding }) => finding.checkId)].join(", ")}`,
       "",

@@ -1,5 +1,6 @@
 import { postIssueComment, type FixResult } from "@readiness/scanner";
 import { createPendingQuestion, createQuestionMarker } from "./pendingQuestions";
+import { DISMISS_CHECKBOX_LINE } from "./dismissCheckbox";
 import { logWarn } from "./log";
 
 // Same spirit as create-fix-pr/route.ts's MAX_LLM_FINDINGS_PER_PR — bounds
@@ -35,15 +36,31 @@ export async function postLlmFixQuestions(input: PostLlmFixQuestionsInput): Prom
   const questionWorthy = input.llmFixResults.filter((r) => r.declineNeedsHumanInput && r.reason && r.findingId);
   const toPost = questionWorthy.slice(0, MAX_QUESTIONS_PER_PR);
 
-  for (const result of toPost) {
+  for (let i = 0; i < toPost.length; i++) {
+    const result = toPost[i];
+    const questionNumber = i + 1;
     const marker = createQuestionMarker();
     const file = result.files[0];
+    // Not "use Quote reply to disambiguate" — found live that GitHub's Quote
+    // reply strips the hidden marker below entirely (it quotes the
+    // rendered comment, not its raw source), so that never actually worked
+    // as a disambiguation mechanism. The reliable match is this question's
+    // own number: a reply that starts with "N:" is parsed and matched
+    // exactly (see lib/replyTags.ts), in any order, and one comment can
+    // answer several questions at once by starting each answer on its own
+    // "N:" line. A reply with no number only auto-matches when this is the
+    // only question still open; otherwise the webhook posts a clarifying
+    // comment asking for the number rather than guessing.
     const body = [
-      `**AI-fix question** — \`${result.checkId}\`${file ? ` in \`${file}\`` : ""}`,
+      `**AI-fix question${toPost.length > 1 ? ` (${questionNumber} of ${toPost.length})` : ""}** — \`${result.checkId}\`${file ? ` in \`${file}\`` : ""}`,
       "",
       result.reason,
       "",
-      "Reply with an answer and I'll retry the fix — if there are multiple open questions on this PR, use GitHub's \"Quote reply\" on this comment so I know which one you're answering.",
+      toPost.length > 1
+        ? `Reply starting with \`${questionNumber}:\` and I'll retry the fix — e.g. \`${questionNumber}: it's declared in apps/api/package.json\`. This PR has more than one open question; you can answer several in one comment by starting each answer on its own \`N:\` line.`
+        : "Reply with an answer and I'll retry the fix.",
+      "",
+      DISMISS_CHECKBOX_LINE,
       `<!-- readiness-question:${marker} -->`,
     ].join("\n");
 
@@ -58,6 +75,7 @@ export async function postLlmFixQuestions(input: PostLlmFixQuestionsInput): Prom
         findingId: result.findingId!,
         commentId,
         marker,
+        questionNumber,
       });
     } catch (err) {
       logWarn("lib/postLlmFixQuestions", `failed to post question for ${result.checkId}`, err);

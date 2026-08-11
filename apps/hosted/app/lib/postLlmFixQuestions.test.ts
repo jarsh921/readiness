@@ -49,6 +49,9 @@ describe("postLlmFixQuestions", () => {
     expect(postedBody).toContain("security.dependency-cves");
     expect(postedBody).toContain("Which workspace package actually declares postcss?");
     expect(postedBody).toMatch(/<!-- readiness-question:.+ -->/);
+    // The only interactive control GitHub comments actually support — see
+    // lib/dismissCheckbox.ts.
+    expect(postedBody).toContain("- [ ] No change needed — dismiss this finding");
 
     expect(createPendingQuestionMock).toHaveBeenCalledTimes(1);
     expect(createPendingQuestionMock.mock.calls[0][0]).toMatchObject({
@@ -59,6 +62,45 @@ describe("postLlmFixQuestions", () => {
       findingId: "security.dependency-cves:abc123",
       commentId: 555,
     });
+  });
+
+  it("single-question comment has no ordinal and doesn't tell users to Quote reply (GitHub strips the marker from it, found live)", async () => {
+    await postLlmFixQuestions({
+      token: "t",
+      owner: "acme",
+      repo: "widgets",
+      prNumber: 7,
+      accountId: 42,
+      llmFixResults: [declinedResult()],
+    });
+
+    const postedBody = postIssueCommentMock.mock.calls[0][0].body as string;
+    expect(postedBody).not.toContain("Quote reply");
+    expect(postedBody).not.toMatch(/\(\d+ of \d+\)/);
+  });
+
+  it("numbers each question and tells users to tag their reply with its number when there's more than one open on the same PR", async () => {
+    await postLlmFixQuestions({
+      token: "t",
+      owner: "acme",
+      repo: "widgets",
+      prNumber: 7,
+      accountId: 42,
+      llmFixResults: [declinedResult({ checkId: "first", findingId: "first:1" }), declinedResult({ checkId: "second", findingId: "second:1" })],
+    });
+
+    expect(postIssueCommentMock).toHaveBeenCalledTimes(2);
+    const firstBody = postIssueCommentMock.mock.calls[0][0].body as string;
+    const secondBody = postIssueCommentMock.mock.calls[1][0].body as string;
+
+    expect(firstBody).toContain("(1 of 2)");
+    expect(secondBody).toContain("(2 of 2)");
+    expect(firstBody).toContain("Reply starting with `1:`");
+    expect(secondBody).toContain("Reply starting with `2:`");
+    expect(firstBody).not.toContain("Quote reply");
+
+    expect(createPendingQuestionMock).toHaveBeenNthCalledWith(1, expect.objectContaining({ findingId: "first:1", questionNumber: 1 }));
+    expect(createPendingQuestionMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ findingId: "second:1", questionNumber: 2 }));
   });
 
   it("skips findings that weren't declined by the model itself (structural guardrail skips)", async () => {

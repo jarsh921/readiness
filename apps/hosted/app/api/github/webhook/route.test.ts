@@ -1,6 +1,28 @@
 import { createHmac } from "node:crypto";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import type { Finding } from "@readiness/core";
+import { DISMISS_CHECKBOX_LINE } from "../../../lib/dismissCheckbox.js";
+
+// next/server's real after() requires an actual Next.js request-execution
+// context — throws with "called outside a request scope" when the route's
+// POST() is invoked directly the way these tests do. Mocked to just queue
+// the callback so a test can explicitly await it once POST() itself has
+// resolved (see flushAfterCallbacks), mirroring how the real thing runs
+// after the response, not blocking it.
+const afterCallbacks: Promise<unknown>[] = [];
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return {
+    ...actual,
+    after: (fn: () => unknown) => {
+      afterCallbacks.push(Promise.resolve().then(fn));
+    },
+  };
+});
+async function flushAfterCallbacks() {
+  await Promise.all(afterCallbacks);
+  afterCallbacks.length = 0;
+}
 
 const mintInstallationTokenMock = vi.fn();
 const readRepoFromGitHubMock = vi.fn();
@@ -43,6 +65,10 @@ vi.mock("../../../lib/accounts.js", async (importOriginal) => {
 const computeFixPRMock = vi.fn();
 vi.mock("../../../lib/computeFixPR.js", () => ({ computeFixPR: computeFixPRMock }));
 
+const getDismissedFindingIdsMock = vi.fn();
+const createDismissalMock = vi.fn();
+vi.mock("../../../lib/dismissedFindings.js", () => ({ getDismissedFindingIds: getDismissedFindingIdsMock, createDismissal: createDismissalMock }));
+
 const getEntitlementMock = vi.fn();
 const recordUsageMock = vi.fn();
 vi.mock("../../../lib/entitlements.js", async (importOriginal) => {
@@ -51,10 +77,16 @@ vi.mock("../../../lib/entitlements.js", async (importOriginal) => {
 });
 
 const findPendingQuestionsForPRMock = vi.fn();
+const findPendingQuestionByCommentIdMock = vi.fn();
 const resolvePendingQuestionMock = vi.fn();
 vi.mock("../../../lib/pendingQuestions.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../lib/pendingQuestions.js")>();
-  return { ...actual, findPendingQuestionsForPR: findPendingQuestionsForPRMock, resolvePendingQuestion: resolvePendingQuestionMock };
+  return {
+    ...actual,
+    findPendingQuestionsForPR: findPendingQuestionsForPRMock,
+    findPendingQuestionByCommentId: findPendingQuestionByCommentIdMock,
+    resolvePendingQuestion: resolvePendingQuestionMock,
+  };
 });
 
 // Real checkRateLimit is a module-level in-memory Map shared across every
@@ -116,6 +148,7 @@ const PENDING_QUESTION = {
   findingId: "security.dependency-cves:xyz",
   commentId: 555,
   marker: "abcDEF123",
+  questionNumber: 1,
   createdAt: new Date("2026-08-01T00:00:00Z"),
 };
 
@@ -128,6 +161,32 @@ function issueCommentRequest(overrides: { body?: string; login?: string; userTyp
     comment: { id: 999, body: overrides.body ?? "The ORM is Prisma.", user: { login: overrides.login ?? "jarsh921", type: overrides.userType } },
     repository: REPO,
     installation: overrides.installationId === null ? undefined : { id: overrides.installationId ?? 1 },
+  });
+}
+
+const UNCHECKED_QUESTION_BODY = ["**AI-fix question** — `security.dependency-cves`", "", "some reason", "", DISMISS_CHECKBOX_LINE].join("\n");
+const CHECKED_QUESTION_BODY = UNCHECKED_QUESTION_BODY.replace("- [ ]", "- [x]");
+
+function dismissCheckboxRequest(overrides: {
+  oldBody?: string;
+  newBody?: string;
+  commentUserLogin?: string;
+  sender?: string;
+  commentId?: number;
+  isPR?: boolean;
+}) {
+  return webhookRequest("issue_comment", {
+    action: "edited",
+    issue: { number: 3, pull_request: overrides.isPR === false ? undefined : {} },
+    comment: {
+      id: overrides.commentId ?? 999,
+      body: overrides.newBody ?? CHECKED_QUESTION_BODY,
+      user: { login: overrides.commentUserLogin ?? "stopslop-scanner[bot]", type: overrides.commentUserLogin ? "User" : "Bot" },
+    },
+    changes: { body: { from: overrides.oldBody ?? UNCHECKED_QUESTION_BODY } },
+    sender: { login: overrides.sender ?? "jarsh921" },
+    repository: REPO,
+    installation: { id: 1 },
   });
 }
 
@@ -152,6 +211,10 @@ describe("POST /api/github/webhook", () => {
     resolvePendingQuestionMock.mockReset().mockResolvedValue(undefined);
     checkRateLimitMock.mockReset().mockReturnValue({ allowed: true });
     computeFixPRMock.mockReset().mockResolvedValue({ opened: false, reused: false, filesChanged: [], llmFixesIncluded: false });
+    getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
+    createDismissalMock.mockReset().mockResolvedValue(undefined);
+    findPendingQuestionByCommentIdMock.mockReset().mockResolvedValue(PENDING_QUESTION);
+    afterCallbacks.length = 0;
   });
 
   it("rejects a request with an invalid signature", async () => {
@@ -226,6 +289,30 @@ describe("POST /api/github/webhook", () => {
     expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }));
   });
 
+  it("excludes a finding confirmed 'no change needed' from the check run's score and summary", async () => {
+    getDismissedFindingIdsMock.mockResolvedValue(new Set(["N+1 query:1"]));
+    runScanMock.mockResolvedValue({
+      findings: [finding("N+1 query", 6), finding("Another N+1", 5)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+
+    const request = webhookRequest("pull_request", {
+      action: "opened",
+      repository: REPO,
+      pull_request: { head: { sha: "pr-sha" } },
+      installation: { id: 42 },
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await POST(request as any);
+
+    expect(getDismissedFindingIdsMock).toHaveBeenCalledWith("acme", "widgets");
+    // Only the non-dismissed finding counts toward what gets recorded.
+    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }));
+  });
+
   it("includes a delta against the previous scan when one exists", async () => {
     runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
     getPreviousScanMock.mockResolvedValue({
@@ -263,6 +350,7 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
+      await flushAfterCallbacks();
 
       expect(getAccountByGithubLoginMock).toHaveBeenCalledWith("acme");
       expect(computeFixPRMock).toHaveBeenCalledWith({ token: "ghs_test", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
@@ -273,6 +361,7 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
+      await flushAfterCallbacks();
 
       expect(computeFixPRMock).not.toHaveBeenCalled();
     });
@@ -282,6 +371,7 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
+      await flushAfterCallbacks();
 
       expect(computeFixPRMock).not.toHaveBeenCalled();
     });
@@ -291,6 +381,7 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
+      await flushAfterCallbacks();
 
       expect(computeFixPRMock).not.toHaveBeenCalled();
     });
@@ -300,6 +391,7 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
+      await flushAfterCallbacks();
 
       expect(computeFixPRMock).not.toHaveBeenCalled();
     });
@@ -309,11 +401,12 @@ describe("POST /api/github/webhook", () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(request as any);
+      await flushAfterCallbacks();
 
       expect(computeFixPRMock).not.toHaveBeenCalled();
     });
 
-    it("still returns the normal check-run response even if the auto-fix attempt throws", async () => {
+    it("returns a successful check-run response regardless of the auto-fix attempt, and a later failure there doesn't surface as an unhandled rejection", async () => {
       computeFixPRMock.mockRejectedValue(new Error("boom"));
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -322,6 +415,13 @@ describe("POST /api/github/webhook", () => {
 
       expect(response.status).toBe(200);
       expect(data.ok).toBe(true);
+
+      // Scheduled via after() (see the mock above) rather than awaited
+      // inline — asserting the queued callback resolves cleanly here is
+      // really asserting attemptAutoFixPR's own try/catch swallows the
+      // rejection instead of letting it become an unhandled rejection.
+      await expect(flushAfterCallbacks()).resolves.toBeUndefined();
+      expect(computeFixPRMock).toHaveBeenCalled();
     });
   });
 
@@ -382,7 +482,7 @@ describe("POST /api/github/webhook", () => {
       const data = await response.json();
 
       expect(response.status).toBe(200);
-      expect(data.applied).toBe(true);
+      expect(data.applied).toBe(1);
 
       // The quoted line and the marker are stripped before reaching the model.
       const retryArgs = generateLlmFixMock.mock.calls[0];
@@ -396,25 +496,101 @@ describe("POST /api/github/webhook", () => {
       expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
     });
 
-    it("falls back to the oldest pending question when the reply doesn't quote a marker", async () => {
-      const secondPending = { ...PENDING_QUESTION, id: 2, marker: "otherMarker", createdAt: new Date("2026-08-02T00:00:00Z") };
+    it("asks for the question number instead of guessing when a reply is untagged and more than one question is open", async () => {
+      const secondPending = { ...PENDING_QUESTION, id: 2, marker: "otherMarker", questionNumber: 2, createdAt: new Date("2026-08-02T00:00:00Z") };
+      findPendingQuestionsForPRMock.mockResolvedValue([PENDING_QUESTION, secondPending]);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(issueCommentRequest({ body: "It's Prisma, no number here." }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("ambiguous reply");
+      expect(resolvePendingQuestionMock).not.toHaveBeenCalled();
+      expect(generateLlmFixMock).not.toHaveBeenCalled();
+      const clarification = postIssueCommentMock.mock.calls[0][0].body as string;
+      expect(clarification).toContain("2 open questions");
+      expect(clarification).toContain("**1**");
+      expect(clarification).toContain("**2**");
+    });
+
+    it("matches a specific question via a numbered tag, regardless of posting order", async () => {
+      const secondPending = {
+        ...PENDING_QUESTION,
+        id: 2,
+        marker: "otherMarker",
+        questionNumber: 2,
+        findingId: "reliability.n-plus-one-query:abc",
+        createdAt: new Date("2026-08-02T00:00:00Z"),
+      };
       findPendingQuestionsForPRMock.mockResolvedValue([PENDING_QUESTION, secondPending]);
       runScanMock.mockResolvedValue({
-        findings: [{ ...finding("dep cve", 8), id: "security.dependency-cves:xyz", checkId: "security.dependency-cves" }],
+        findings: [
+          { ...finding("dep cve", 8), id: "security.dependency-cves:xyz", checkId: "security.dependency-cves" },
+          { ...finding("n+1", 6), id: "reliability.n-plus-one-query:abc", checkId: "reliability.n-plus-one-query" },
+        ],
         skipped: [],
         intake: {},
         passiveSignals: {},
         uncoveredProjects: [],
       });
       generateLlmFixMock.mockResolvedValue({
-        fixResult: { checkId: "security.dependency-cves", findingId: "security.dependency-cves:xyz", files: [], applied: false, skipped: true, reason: "still can't tell" },
+        fixResult: { checkId: "reliability.n-plus-one-query", findingId: "reliability.n-plus-one-query:abc", files: [], applied: false, skipped: true, reason: "still can't tell" },
       });
 
+      // Tags question 2 specifically, even though question 1 is older.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await POST(issueCommentRequest({ body: "It's Prisma, no quote here." }) as any);
+      await POST(issueCommentRequest({ body: "2: it's in the reports endpoint" }) as any);
 
-      // No marker in the body -> resolves the oldest (PENDING_QUESTION, id 1), not secondPending.
+      expect(generateLlmFixMock).toHaveBeenCalledTimes(1);
+      expect(generateLlmFixMock.mock.calls[0][5]).toBe("it's in the reports endpoint");
+      expect(resolvePendingQuestionMock).toHaveBeenCalledWith(2);
+      expect(resolvePendingQuestionMock).not.toHaveBeenCalledWith(1);
+    });
+
+    it("answers more than one question tagged in a single comment", async () => {
+      const secondPending = {
+        ...PENDING_QUESTION,
+        id: 2,
+        marker: "otherMarker",
+        questionNumber: 2,
+        findingId: "reliability.n-plus-one-query:abc",
+        createdAt: new Date("2026-08-02T00:00:00Z"),
+      };
+      findPendingQuestionsForPRMock.mockResolvedValue([PENDING_QUESTION, secondPending]);
+      runScanMock.mockResolvedValue({
+        findings: [
+          { ...finding("dep cve", 8), id: "security.dependency-cves:xyz", checkId: "security.dependency-cves" },
+          { ...finding("n+1", 6), id: "reliability.n-plus-one-query:abc", checkId: "reliability.n-plus-one-query" },
+        ],
+        skipped: [],
+        intake: {},
+        passiveSignals: {},
+        uncoveredProjects: [],
+      });
+      generateLlmFixMock
+        .mockResolvedValueOnce({
+          fixResult: { checkId: "security.dependency-cves", findingId: "security.dependency-cves:xyz", files: ["package.json"], applied: true, skipped: false },
+          changedFile: { path: "package.json", newContent: "{}" },
+        })
+        .mockResolvedValueOnce({
+          fixResult: { checkId: "reliability.n-plus-one-query", findingId: "reliability.n-plus-one-query:abc", files: [], applied: false, skipped: true, reason: "still unfixable" },
+        });
+
+      const body = "1: it's declared in apps/api/package.json\n2: it's in the reports endpoint";
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(issueCommentRequest({ body }) as any);
+      const data = await response.json();
+
+      expect(data.applied).toBe(1);
+      expect(data.declined).toBe(1);
+      expect(generateLlmFixMock).toHaveBeenCalledTimes(2);
+      expect(generateLlmFixMock.mock.calls[0][5]).toBe("it's declared in apps/api/package.json");
+      expect(generateLlmFixMock.mock.calls[1][5]).toBe("it's in the reports endpoint");
       expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
+      expect(resolvePendingQuestionMock).toHaveBeenCalledWith(2);
+      // One comment per question, each labeled since more than one was answered.
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Question 1: Thanks") }));
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Question 2: Still couldn't") }));
     });
 
     it("posts the model's continued decline as the final word without retrying further", async () => {
@@ -433,7 +609,8 @@ describe("POST /api/github/webhook", () => {
       const response = await POST(issueCommentRequest({}) as any);
       const data = await response.json();
 
-      expect(data.applied).toBe(false);
+      expect(data.applied).toBe(0);
+      expect(data.declined).toBe(1);
       expect(addCommitToFixPRMock).not.toHaveBeenCalled();
       expect(recordUsageMock).not.toHaveBeenCalled();
       expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("still unfixable") }));
@@ -451,6 +628,111 @@ describe("POST /api/github/webhook", () => {
       expect(generateLlmFixMock).not.toHaveBeenCalled();
       expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("used all 15") }));
       expect(resolvePendingQuestionMock).not.toHaveBeenCalled();
+    });
+
+    it("defers (without resolving) whichever tagged questions hit the shared rate limit mid-batch", async () => {
+      const secondPending = {
+        ...PENDING_QUESTION,
+        id: 2,
+        marker: "otherMarker",
+        questionNumber: 2,
+        findingId: "reliability.n-plus-one-query:abc",
+        createdAt: new Date("2026-08-02T00:00:00Z"),
+      };
+      findPendingQuestionsForPRMock.mockResolvedValue([PENDING_QUESTION, secondPending]);
+      runScanMock.mockResolvedValue({
+        findings: [
+          { ...finding("dep cve", 8), id: "security.dependency-cves:xyz", checkId: "security.dependency-cves" },
+          { ...finding("n+1", 6), id: "reliability.n-plus-one-query:abc", checkId: "reliability.n-plus-one-query" },
+        ],
+        skipped: [],
+        intake: {},
+        passiveSignals: {},
+        uncoveredProjects: [],
+      });
+      // Allowed for question 1's attempt, exhausted by question 2's.
+      checkRateLimitMock.mockReset().mockReturnValueOnce({ allowed: true }).mockReturnValueOnce({ allowed: false });
+      generateLlmFixMock.mockResolvedValueOnce({
+        fixResult: { checkId: "security.dependency-cves", findingId: "security.dependency-cves:xyz", files: ["package.json"], applied: true, skipped: false },
+        changedFile: { path: "package.json", newContent: "{}" },
+      });
+
+      const body = "1: it's declared in apps/api/package.json\n2: it's in the reports endpoint";
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(issueCommentRequest({ body }) as any);
+      const data = await response.json();
+
+      expect(data.applied).toBe(1);
+      expect(data.deferred).toBe(1);
+      expect(generateLlmFixMock).toHaveBeenCalledTimes(1);
+      expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
+      expect(resolvePendingQuestionMock).not.toHaveBeenCalledWith(2);
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("question 2 will need to wait") }));
+    });
+  });
+
+  describe("issue_comment.edited (dismiss checkbox)", () => {
+    it("dismisses the finding when the checkbox is newly checked, resolves the pending question, and confirms", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({}) as any);
+      const data = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(data.dismissed).toBe(true);
+      expect(createDismissalMock).toHaveBeenCalledWith("acme", "widgets", "security.dependency-cves:xyz");
+      expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("marked as no change needed") }));
+      // No LLM call for a dismissal — it's a pure record-and-confirm path.
+      expect(generateLlmFixMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores an edit to a comment that isn't our own bot's", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({ commentUserLogin: "jarsh921" }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("not our own bot's comment");
+      expect(createDismissalMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores an edit where the checkbox wasn't newly checked (e.g. unrelated text edit)", async () => {
+      const editedElsewhere = UNCHECKED_QUESTION_BODY.replace("some reason", "an edited reason");
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({ oldBody: UNCHECKED_QUESTION_BODY, newBody: editedElsewhere }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("no dismiss checkbox newly checked");
+      expect(createDismissalMock).not.toHaveBeenCalled();
+    });
+
+    it("no-ops when the edited comment isn't tied to any pending question", async () => {
+      findPendingQuestionByCommentIdMock.mockResolvedValue(undefined);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({}) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("isn't tied to a pending AI-fix question");
+      expect(createDismissalMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects when whoever checked the box isn't the account that opened the PR", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({ sender: "some-other-user" }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("editor isn't the account");
+      expect(createDismissalMock).not.toHaveBeenCalled();
+      expect(resolvePendingQuestionMock).not.toHaveBeenCalled();
+    });
+
+    it("no-ops on a comment that isn't on a PR", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({ isPR: false }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("not a PR");
+      expect(createDismissalMock).not.toHaveBeenCalled();
     });
   });
 });

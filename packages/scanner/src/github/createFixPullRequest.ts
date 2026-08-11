@@ -11,6 +11,15 @@ export interface CreateFixPullRequestOptions {
   files: FixedFile[];
   title: string;
   body: string;
+  /**
+   * Allows `files` to be empty, producing a commit whose tree is identical
+   * to the base branch's — used when there's no fix ready yet but the model
+   * raised questions worth surfacing on a PR anyway (see computeFixPR.ts),
+   * so a later reply can still land a real commit on this same PR once
+   * answered. Defaults to false so every other caller keeps the original
+   * guardrail against accidentally opening a no-op PR.
+   */
+  allowEmpty?: boolean;
 }
 
 export interface CreateFixPullRequestResult {
@@ -29,7 +38,7 @@ export interface CreateFixPullRequestResult {
  */
 export async function createFixPullRequest(opts: CreateFixPullRequestOptions): Promise<CreateFixPullRequestResult> {
   const { token, owner, repo, files } = opts;
-  if (files.length === 0) {
+  if (files.length === 0 && !opts.allowEmpty) {
     throw new GitHubPullRequestError("No changed files to commit.");
   }
 
@@ -42,27 +51,36 @@ export async function createFixPullRequest(opts: CreateFixPullRequestOptions): P
   const baseCommit = await githubApiRequest<{ tree: { sha: string } }>(token, `/repos/${owner}/${repo}/git/commits/${baseCommitSha}`);
   const baseTreeSha = baseCommit.tree.sha;
 
-  const blobs = await Promise.all(
-    files.map(async (file) => {
-      const blob = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/blobs`, {
-        method: "POST",
-        body: { content: file.newContent, encoding: "utf-8" },
-      });
-      return { path: file.path, sha: blob.sha };
-    }),
-  );
+  // GitHub's Create a Tree endpoint rejects an empty `tree` array outright
+  // (422 "Invalid tree info") — found live trying to build an allowEmpty
+  // commit — so the empty case skips the Trees API entirely and reuses the
+  // base tree's own sha directly, rather than asking the API to build a
+  // "new" tree identical to base.
+  let treeSha = baseTreeSha;
+  if (files.length > 0) {
+    const blobs = await Promise.all(
+      files.map(async (file) => {
+        const blob = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/blobs`, {
+          method: "POST",
+          body: { content: file.newContent, encoding: "utf-8" },
+        });
+        return { path: file.path, sha: blob.sha };
+      }),
+    );
 
-  const tree = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/trees`, {
-    method: "POST",
-    body: {
-      base_tree: baseTreeSha,
-      tree: blobs.map((b) => ({ path: b.path, mode: "100644", type: "blob", sha: b.sha })),
-    },
-  });
+    const tree = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/trees`, {
+      method: "POST",
+      body: {
+        base_tree: baseTreeSha,
+        tree: blobs.map((b) => ({ path: b.path, mode: "100644", type: "blob", sha: b.sha })),
+      },
+    });
+    treeSha = tree.sha;
+  }
 
   const commit = await githubApiRequest<{ sha: string }>(token, `/repos/${owner}/${repo}/git/commits`, {
     method: "POST",
-    body: { message: opts.title, tree: tree.sha, parents: [baseCommitSha] },
+    body: { message: opts.title, tree: treeSha, parents: [baseCommitSha] },
   });
 
   const branchName = `readiness-fixes-${randomBytes(4).toString("hex")}`;

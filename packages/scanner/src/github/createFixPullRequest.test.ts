@@ -67,6 +67,45 @@ describe("createFixPullRequest", () => {
     await expect(createFixPullRequest({ token: "t", owner: "a", repo: "b", files: [], title: "x", body: "y" })).rejects.toThrow(GitHubPullRequestError);
   });
 
+  it("allows an empty-diff PR when allowEmpty is set, reusing the base tree directly rather than calling the Trees API", async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(init.body as string) : undefined;
+      calls.push({ url, method, body });
+
+      if (url.endsWith("/repos/acme/widgets")) return jsonResponse({ default_branch: "main" });
+      if (url.endsWith("/git/ref/heads/main")) return jsonResponse({ object: { sha: "base-commit-sha" } });
+      if (url.endsWith("/git/commits/base-commit-sha")) return jsonResponse({ tree: { sha: "base-tree-sha" } });
+      // Deliberately no /git/trees handler — GitHub's real Create a Tree
+      // endpoint rejects an empty `tree` array with a 422, so the empty
+      // path must never call it at all (see the source comment).
+      if (url.endsWith("/git/commits")) return jsonResponse({ sha: "empty-commit-sha" });
+      if (url.endsWith("/git/refs")) return jsonResponse({ ref: "refs/heads/x" });
+      if (url.endsWith("/pulls")) return jsonResponse({ html_url: "https://github.com/acme/widgets/pull/7", number: 7 });
+
+      throw new Error(`unexpected URL in test: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await createFixPullRequest({
+      token: "ghs_test",
+      owner: "acme",
+      repo: "widgets",
+      files: [],
+      allowEmpty: true,
+      title: "readiness: 2 questions about possible fixes",
+      body: "No fix ready yet.",
+    });
+
+    expect(result.prUrl).toBe("https://github.com/acme/widgets/pull/7");
+    expect(calls.filter((c) => c.url.endsWith("/git/blobs"))).toHaveLength(0);
+    expect(calls.filter((c) => c.url.endsWith("/git/trees"))).toHaveLength(0);
+    const commitCall = calls.find((c) => c.url.endsWith("/git/commits") && c.method === "POST")!;
+    expect((commitCall.body as { tree: string }).tree).toBe("base-tree-sha");
+  });
+
   it("throws GitHubPullRequestError when a GitHub API call fails", async () => {
     vi.stubGlobal(
       "fetch",

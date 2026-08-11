@@ -66,9 +66,15 @@ CREATE INDEX IF NOT EXISTS scans_owner_repo_created_idx
 -- is what lets a reply-triggered retry — arriving async, with no session —
 -- know whose quota to check and bill. finding_id is Finding's own stable
 -- per-instance id (`${checkId}:${locatorHash}`), reused here rather than
--- inventing a new key. marker is the hidden token embedded in the posted
--- comment's body, used to match a reply back to this specific question via
--- GitHub's "Quote reply" (see the design note in the webhook route).
+-- inventing a new key. marker is a hidden token embedded in the posted
+-- comment's body, kept as a first-try match but not relied on — GitHub's
+-- "Quote reply" was found live to strip it, so it never actually survives a
+-- normal reply. question_number (the "N" in the comment's visible "N of M")
+-- is the primary, reliable match: a reply that opens with that number (see
+-- lib/replyTags.ts) matches this row exactly regardless of reply order or
+-- how many other questions are still open — it's stored per-row (not
+-- recomputed from array position) so it stays correct as sibling questions
+-- on the same PR get resolved out of order.
 CREATE TABLE IF NOT EXISTS pending_llm_fix_questions (
   id BIGSERIAL PRIMARY KEY,
   account_id BIGINT NOT NULL REFERENCES accounts(id),
@@ -78,8 +84,43 @@ CREATE TABLE IF NOT EXISTS pending_llm_fix_questions (
   finding_id TEXT NOT NULL,
   comment_id BIGINT NOT NULL,
   marker TEXT NOT NULL UNIQUE,
+  question_number INTEGER NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS pending_llm_fix_questions_pr_idx
   ON pending_llm_fix_questions (owner, repo, pr_number);
+
+-- A finding a human reviewed and confirmed doesn't need action ("Confirmed —
+-- no change needed" in PunchList.tsx). Previously this only lived in the
+-- browser's localStorage (lib/history.ts) — real, but scoped to one scan's
+-- result in one browser, so it never reached the webhook-triggered automatic
+-- scan or the AI-fix flow, both of which would re-flag and re-ask about the
+-- exact same finding on the very next push. This table is what those paths
+-- (webhook/route.ts, lib/computeFixPR.ts, api/scan/route.ts) now check
+-- before surfacing or fixing a finding for a GitHub-connected repo. Manual
+-- dismissals only for now (v1) — not wired to an AI-fix decline, since
+-- inferring "genuinely not applicable" vs. "still needs work" from the
+-- model's free-text reason isn't reliable enough to auto-suppress on. Keyed
+-- by owner/repo directly (not account_id), same reasoning as scans/
+-- pending_llm_fix_questions — no real installation-to-account mapping yet.
+-- finding_id is Finding's own id (checkId + a locator like file path, or
+-- file+match-index for some checks — see each check's own id construction),
+-- reused as-is rather than inventing a new key. No separate invalidation
+-- logic on top: most checks key by something that only changes when the
+-- underlying issue itself does (a package/version, a file path), so a
+-- dismissal keeps applying to the same real-world finding across rescans;
+-- a few checks key by a match's index within a file, where an unrelated
+-- edit above it could in principle shift the index and the dismissal along
+-- with it — an accepted rough edge, not a guarantee.
+CREATE TABLE IF NOT EXISTS dismissed_findings (
+  id BIGSERIAL PRIMARY KEY,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  finding_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (owner, repo, finding_id)
+);
+
+CREATE INDEX IF NOT EXISTS dismissed_findings_owner_repo_idx
+  ON dismissed_findings (owner, repo);
