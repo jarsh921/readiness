@@ -1,5 +1,5 @@
 import { NextResponse, after, type NextRequest } from "next/server";
-import type { Finding } from "@readiness/core";
+import type { Finding, RepoHandle } from "@readiness/core";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import {
   mintInstallationToken,
@@ -32,9 +32,14 @@ import { logError, logWarn } from "../../../lib/log";
 export const runtime = "nodejs";
 // A repo fetch + full static scan + a Checks API call, plus — for a push
 // from a subscribed account — the same potentially-several-sequential-LLM-
-// calls attemptAutoFixPR/computeFixPR does. Same generous headroom as
-// create-fix-pr's own bump to 120 for that reason.
-export const maxDuration = 120;
+// calls attemptAutoFixPR/computeFixPR does. Bumped from 120 to 300 after a
+// real ~40MB production repo's auto-fix attempt (re-scan + several
+// sequential LLM calls) got cut off by the Vercel function's own timeout
+// even though the free scan itself finished in seconds — 300s is Hobby's
+// own ceiling under Fluid Compute (on by default for new projects as of
+// mid-2026), so this does NOT require Pro — verify current limits at
+// https://vercel.com/docs/functions/limitations before assuming otherwise.
+export const maxDuration = 300;
 
 interface WebhookRepository {
   name: string;
@@ -424,8 +429,14 @@ async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId
  * easily take longer than that. after() lets the free scan + check run
  * return a response to GitHub immediately, while this keeps running in the
  * background against the same maxDuration budget.
+ *
+ * Takes the push handler's own already-fetched repo/findings (post
+ * dismissed-findings filtering) rather than re-fetching and re-scanning —
+ * found live that for a real ~40MB repo, that redundant second pass was a
+ * meaningful chunk of why the whole attempt could run long enough to hit
+ * even the bumped 300s function timeout.
  */
-async function attemptAutoFixPR(token: string, owner: string, repoName: string): Promise<void> {
+async function attemptAutoFixPR(token: string, owner: string, repoName: string, precomputed: { repo: RepoHandle; findings: Finding[] }): Promise<void> {
   try {
     // account.githubLogin = owner is the stand-in for a real
     // installation-to-account mapping (see accounts.ts) — an app can be
@@ -447,7 +458,7 @@ async function attemptAutoFixPR(token: string, owner: string, repoName: string):
       return;
     }
 
-    const result = await computeFixPR({ token, owner, repoName, includeLlmFixes: true, accountId: account.id });
+    const result = await computeFixPR({ token, owner, repoName, includeLlmFixes: true, accountId: account.id, precomputed });
     if (result.opened) {
       logWarn("api/github/webhook", "auto-fix PR opened", { owner, repoName, prUrl: result.prUrl });
     } else if (!result.reused) {
@@ -564,7 +575,7 @@ export async function POST(request: NextRequest) {
     // (see its own try/catch), so a failure here can't retroactively affect
     // the response already sent.
     if (isDefaultBranchPush) {
-      after(() => attemptAutoFixPR(token, owner, repoName));
+      after(() => attemptAutoFixPR(token, owner, repoName, { repo, findings: result.findings }));
     }
 
     return NextResponse.json({ ok: true, checkRunUrl });

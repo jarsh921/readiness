@@ -87,7 +87,7 @@ describe("readRepoFromGitHub", () => {
     // The size check runs on the raw response bytes before gunzip is ever
     // attempted, so this doesn't need to be a real gzip stream — oversized
     // garbage bytes exercise the same early-rejection path.
-    const oversized = new Uint8Array(21 * 1024 * 1024);
+    const oversized = new Uint8Array(51 * 1024 * 1024);
     stubFetch(new Response(oversized, { status: 200 }));
     await expect(readRepoFromGitHub("token", "acme", "widgets")).rejects.toBeInstanceOf(GitHubRepoFetchError);
   });

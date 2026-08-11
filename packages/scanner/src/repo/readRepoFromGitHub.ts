@@ -14,8 +14,14 @@ export class GitHubRepoFetchError extends Error {}
 // than assuming one, same posture as readRepoFromZip.ts's MAX_COMPRESSED_BYTES
 // (which is driven by Vercel's request-body limit — not applicable here,
 // since this is an outbound fetch from GitHub, not an inbound upload, so the
-// cap is a deliberate choice, not an external constraint).
-const MAX_COMPRESSED_BYTES = 20 * 1024 * 1024;
+// cap is a deliberate choice, not an external constraint). Raised from an
+// initial 20MB after a real 37.7MB production frontend repo got rejected
+// outright — the decompressed-total (MAX_TOTAL_UNCOMPRESSED_BYTES) and
+// per-entry-count (MAX_ENTRIES) budgets below are the actual backstop
+// against a runaway-large repo either way: both skip individual oversized
+// files with a warning rather than rejecting the whole repo, so this cap
+// only needs to bound the initial fetch/decompress step, not total memory.
+const MAX_COMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_ENTRIES = 5000;

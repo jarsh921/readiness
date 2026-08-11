@@ -1,4 +1,4 @@
-import type { ScoredFinding } from "@readiness/core";
+import type { Finding, RepoHandle, ScoredFinding } from "@readiness/core";
 import {
   runScan,
   readRepoFromGitHub,
@@ -32,6 +32,20 @@ export interface ComputeFixPRInput {
   includeLlmFixes: boolean;
   /** Required when includeLlmFixes is true — whose quota to bill and who gets AI-fix question comments. */
   accountId?: number;
+  /**
+   * Skips this function's own repo fetch + scan (and the dismissed-findings
+   * lookup) when the caller already has a fresh one on hand — the
+   * push-triggered webhook path runs the free scan for the check run
+   * moments earlier and can hand its result straight in, rather than
+   * fetching and re-scanning the same repo state twice. Found live: for a
+   * real ~40MB repo, that redundant second pass was a meaningful chunk of
+   * why the whole auto-fix attempt ran long enough to hit the function's own
+   * timeout. `findings` must already be filtered for dismissals (see
+   * lib/dismissedFindings.ts) — this function trusts it rather than
+   * re-filtering. Omit for a caller with no pre-existing scan (the manual
+   * "Open PR" button), which still does its own fetch + scan + filter.
+   */
+  precomputed?: { repo: RepoHandle; findings: Finding[] };
 }
 
 export interface ComputeFixPRResult {
@@ -61,18 +75,24 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     return { opened: false, reused: true, prUrl: existing.prUrl, filesChanged: [], llmFixesIncluded: false };
   }
 
-  const { repo } = await readRepoFromGitHub(input.token, input.owner, input.repoName);
-  const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
+  let repo: RepoHandle;
+  let findings: Finding[];
+  if (input.precomputed) {
+    ({ repo, findings } = input.precomputed);
+  } else {
+    ({ repo } = await readRepoFromGitHub(input.token, input.owner, input.repoName));
+    const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
 
-  // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
-  // never gets fixed, asked about, or counted toward whether this run has
-  // anything to do — dropped before either fix path even sees it, for both
-  // the manual button and the automatic push trigger that share this
-  // function.
-  const dismissedIds = await getDismissedFindingIds(input.owner, input.repoName);
-  if (dismissedIds.size > 0) result.findings = result.findings.filter((f) => !dismissedIds.has(f.id));
+    // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
+    // never gets fixed, asked about, or counted toward whether this run has
+    // anything to do — dropped before either fix path even sees it, for
+    // both the manual button and the automatic push trigger that share
+    // this function.
+    const dismissedIds = await getDismissedFindingIds(input.owner, input.repoName);
+    findings = dismissedIds.size > 0 ? result.findings.filter((f) => !dismissedIds.has(f.id)) : result.findings;
+  }
 
-  const fixableFindings = result.findings.filter((f) => f.remediation.fixAvailable);
+  const fixableFindings = findings.filter((f) => f.remediation.fixAvailable);
   const { changedFiles: deterministicChangedFiles } = await computeFixesForPR(fixableFindings, repo);
 
   let llmChangedFiles: FixedFile[] = [];
@@ -81,7 +101,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   let llmFixesSkippedReason: string | undefined;
 
   if (input.includeLlmFixes && input.accountId !== undefined) {
-    eligibleForLlm = rankByRiskReductionPerEffort(result.findings, { sort: "risk" })
+    eligibleForLlm = rankByRiskReductionPerEffort(findings, { sort: "risk" })
       .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))
       .slice(0, MAX_LLM_FINDINGS_PER_PR);
 

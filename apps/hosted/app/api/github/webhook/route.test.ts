@@ -353,7 +353,17 @@ describe("POST /api/github/webhook", () => {
       await flushAfterCallbacks();
 
       expect(getAccountByGithubLoginMock).toHaveBeenCalledWith("acme");
-      expect(computeFixPRMock).toHaveBeenCalledWith({ token: "ghs_test", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+      // Reuses the push handler's own already-fetched repo/findings rather
+      // than computeFixPR doing its own redundant fetch+scan — see the
+      // comment on attemptAutoFixPR.
+      expect(computeFixPRMock).toHaveBeenCalledWith({
+        token: "ghs_test",
+        owner: "acme",
+        repoName: "widgets",
+        includeLlmFixes: true,
+        accountId: 7,
+        precomputed: { repo: {}, findings: [] },
+      });
     });
 
     it("skips when no account is signed up for the repo owner", async () => {

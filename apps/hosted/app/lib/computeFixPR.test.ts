@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Finding } from "@readiness/core";
+import type { Finding, RepoHandle } from "@readiness/core";
 
 const findOpenFixPullRequestMock = vi.fn();
 const readRepoFromGitHubMock = vi.fn();
@@ -78,6 +78,26 @@ describe("computeFixPR", () => {
     expect(result.opened).toBe(false);
     expect(result.reused).toBe(false);
     expect(createFixPullRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("skips its own fetch/scan/dismissed-lookup entirely when given a precomputed repo+findings", async () => {
+    const precomputedRepo = { readFile: vi.fn(), glob: vi.fn() } as unknown as RepoHandle;
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    const result = await computeFixPR({
+      token: "t",
+      owner: "acme",
+      repoName: "widgets",
+      includeLlmFixes: false,
+      precomputed: { repo: precomputedRepo, findings: [finding("security.missing-headers", "security.missing-headers:1", true)] },
+    });
+
+    expect(result.opened).toBe(true);
+    expect(readRepoFromGitHubMock).not.toHaveBeenCalled();
+    expect(runScanMock).not.toHaveBeenCalled();
+    expect(getDismissedFindingIdsMock).not.toHaveBeenCalled();
+    // The precomputed repo handle itself flows through to the fix computation.
+    expect(computeFixesForPRMock).toHaveBeenCalledWith(expect.any(Array), precomputedRepo);
   });
 
   it("never fixes, asks about, or opens a PR for a finding confirmed 'no change needed'", async () => {
