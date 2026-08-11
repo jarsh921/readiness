@@ -105,13 +105,32 @@ export interface CrawlResult {
   }>;
 }
 
+export interface ResolvedDependencyVersion {
+  version: string;
+  /**
+   * The node_modules path this exact version was resolved at (e.g.
+   * "node_modules/next/node_modules/sharp") — set when parsed from a real
+   * lockfile, omitted for the no-lockfile package.json-range fallback. Lets
+   * a finding point at exactly where a vulnerable nested/transitive copy
+   * lives without a reader (human or LLM) having to search a whole lockfile
+   * for it.
+   */
+  path?: string;
+}
+
 export interface RepoHandle {
   rootDir: string;
   readFile(path: string): Promise<string | undefined>;
   glob(pattern: string | string[]): Promise<string[]>;
   packageJson: Record<string, unknown>;
-  /** parsed from package-lock.json when present; name -> resolved version */
-  resolvedDependencyVersions: Map<string, string>;
+  /**
+   * parsed from package-lock.json when present; name -> every distinct
+   * resolved version found anywhere in the tree (not just one arbitrary
+   * copy) — a package can be resolved at multiple versions simultaneously
+   * when a transitive dependency pins an older one than the top-level
+   * declaration, and any one of those copies being vulnerable is real risk.
+   */
+  resolvedDependencyVersions: Map<string, ResolvedDependencyVersion[]>;
   /** parsed from requirements*.txt exact `==` pins; package name -> version */
   pythonRequirements: Map<string, string>;
   /** parsed from pom.xml(s), resolved versions only; "groupId:artifactId" -> version */

@@ -58,10 +58,10 @@ export interface DependencyVulnResult {
  * temporary OSV outage shouldn't crash the whole scan.
  */
 export async function queryOsvForDependencies(
-  resolvedVersions: Map<string, string>,
+  resolvedVersions: Iterable<[string, string]>,
   ecosystem: OsvEcosystem = "npm",
 ): Promise<DependencyVulnResult[]> {
-  const entries = [...resolvedVersions.entries()];
+  const entries = [...resolvedVersions];
   if (entries.length === 0) return [];
 
   try {

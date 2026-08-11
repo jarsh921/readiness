@@ -12,6 +12,7 @@ import {
   type FixResult,
   createFixPullRequest,
   findOpenFixPullRequest,
+  regenerateLockfile,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort } from "@readiness/scoring";
 import { recordUsage } from "./entitlements";
@@ -147,6 +148,30 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   const allChangedFiles: FixedFile[] = [...deterministicChangedFiles];
   for (const f of llmChangedFiles) setChangedFile(allChangedFiles, f.path, f.newContent);
 
+  // A fix that changes package.json's dependency ranges or "overrides"
+  // (dependency-CVE fixes always do) leaves package-lock.json stale unless
+  // it's regenerated to match — found live: `npm ci`, which both GitHub
+  // Actions CI and Vercel's build use, hard-fails on a mismatched lockfile,
+  // breaking every check and the preview deploy on the PR. If regeneration
+  // itself fails (npm unavailable, network error, real resolution conflict)
+  // this doesn't block the PR — it still opens with the working fixes, just
+  // with an explicit warning so the human reviewer knows to run
+  // `npm install` before merging instead of hitting a silent CI failure.
+  let lockfileWarning: string | undefined;
+  const packageJsonChange = allChangedFiles.find((f) => f.path === "package.json");
+  if (packageJsonChange) {
+    const originalLockContent = await repo.readFile("package-lock.json");
+    if (originalLockContent !== undefined) {
+      const lockResult = await regenerateLockfile(packageJsonChange.newContent, originalLockContent);
+      if (lockResult.packageLockContent) {
+        setChangedFile(allChangedFiles, "package-lock.json", lockResult.packageLockContent);
+      } else {
+        lockfileWarning = `⚠️ package.json changed but package-lock.json couldn't be regenerated automatically (${lockResult.error ?? "unknown error"}) — run \`npm install\` locally and push the updated lockfile before merging, or CI/the preview deploy will fail on the mismatch.`;
+        logWarn("lib/computeFixPR", "lockfile regeneration failed", lockResult.error);
+      }
+    }
+  }
+
   const questionWorthy = llmFixResults.filter((r) => r.declineNeedsHumanInput && r.reason && r.findingId);
 
   if (allChangedFiles.length === 0) {
@@ -205,6 +230,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
       `Addresses: ${[...checkIds, ...llmFixSummaries.map(({ finding }) => finding.checkId)].join(", ")}`,
       "",
       `Files changed: ${allChangedFiles.map((f) => `\`${f.path}\``).join(", ")}`,
+      ...(lockfileWarning ? ["", lockfileWarning] : []),
       ...(llmFixSummaries.length > 0
         ? [
             "",

@@ -14,6 +14,7 @@ export * from "./fix/generateLlmFix.js";
 export * from "./fix/llmFixClient.js";
 export * from "./fix/llmCost.js";
 export * from "./fix/llmFixAllowlist.js";
+export * from "./fix/regenerateLockfile.js";
 export * from "./live/urlGuard.js";
 export * from "./live/launchChromium.js";
 export * from "./repo/readRepoFromZip.js";

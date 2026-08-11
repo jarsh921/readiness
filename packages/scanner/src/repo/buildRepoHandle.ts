@@ -1,4 +1,4 @@
-import type { RepoHandle, RepoReader } from "@readiness/core";
+import type { RepoHandle, RepoReader, ResolvedDependencyVersion } from "@readiness/core";
 import { parseLockfileResolvedVersions } from "./lockfile.js";
 import { parsePythonRequirements } from "./pythonManifest.js";
 import { parseMavenDependencies } from "./mavenManifest.js";
@@ -32,17 +32,18 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
   };
 }
 
-function fallbackVersionsFromPackageJson(packageJson: Record<string, unknown>): Map<string, string> {
+function fallbackVersionsFromPackageJson(packageJson: Record<string, unknown>): Map<string, ResolvedDependencyVersion[]> {
   // No lockfile: fall back to package.json ranges. Findings derived from
   // these should be marked lower-confidence by the calling check, since a
-  // range like "^4.17.15" is not the actually-installed version.
-  const versions = new Map<string, string>();
+  // range like "^4.17.15" is not the actually-installed version. No `path`
+  // — there's no lockfile to point at.
+  const versions = new Map<string, ResolvedDependencyVersion[]>();
   for (const field of ["dependencies", "devDependencies"]) {
     const deps = packageJson[field];
     if (deps && typeof deps === "object") {
       for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
         if (typeof range === "string") {
-          versions.set(name, range.replace(/^[\^~>=<]+/, ""));
+          versions.set(name, [{ version: range.replace(/^[\^~>=<]+/, "") }]);
         }
       }
     }

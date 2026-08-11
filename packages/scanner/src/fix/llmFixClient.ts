@@ -65,8 +65,15 @@ const MAX_TOOL_ROUNDS = 4;
 // Caps how much of a requested file's content is handed back through
 // read_file — keeps one oversized lockfile from dominating the prompt for
 // the rest of the loop. Generous relative to Opus 5's context window; this
-// exists to bound a single tool result, not overall spend.
-const MAX_TOOL_READ_CHARS = 60_000;
+// exists to bound a single tool result, not overall spend. Found live at
+// 60,000: a real (not even unusually large) package-lock.json — ~385,000
+// chars — blew straight through that cap, forcing the model to decline a
+// genuinely fixable finding with a question instead of confirming it from
+// the file. Raised well past that; dependencyCves.ts also now puts the
+// specific resolved node_modules path directly in the finding text so most
+// lockfile questions shouldn't need a read_file call here at all — this cap
+// is now mainly defense-in-depth for other large files.
+const MAX_TOOL_READ_CHARS = 500_000;
 
 const READ_FILE_TOOL: Anthropic.Tool = {
   name: "read_file",

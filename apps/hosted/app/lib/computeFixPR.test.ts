@@ -7,6 +7,7 @@ const runScanMock = vi.fn();
 const computeFixesForPRMock = vi.fn();
 const computeLlmFixesForPRMock = vi.fn();
 const createFixPullRequestMock = vi.fn();
+const regenerateLockfileMock = vi.fn();
 
 vi.mock("@readiness/scanner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@readiness/scanner")>();
@@ -18,6 +19,7 @@ vi.mock("@readiness/scanner", async (importOriginal) => {
     computeFixesForPR: computeFixesForPRMock,
     computeLlmFixesForPR: computeLlmFixesForPRMock,
     createFixPullRequest: createFixPullRequestMock,
+    regenerateLockfile: regenerateLockfileMock,
   };
 });
 
@@ -58,6 +60,7 @@ describe("computeFixPR", () => {
     computeFixesForPRMock.mockReset().mockResolvedValue({ fixResults: [], changedFiles: [] });
     computeLlmFixesForPRMock.mockReset().mockResolvedValue({ fixResults: [], changedFiles: [] });
     createFixPullRequestMock.mockReset().mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/9", branchName: "readiness-fixes-x", number: 9 });
+    regenerateLockfileMock.mockReset();
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
@@ -289,6 +292,72 @@ describe("computeFixPR", () => {
     expect(result.opened).toBe(false);
     expect(createFixPullRequestMock).not.toHaveBeenCalled();
     expect(postLlmFixQuestionsMock).not.toHaveBeenCalled();
+  });
+
+  it("regenerates package-lock.json when a fix changes package.json and the repo has a lockfile", async () => {
+    const readFile = vi.fn(async (path: string) => (path === "package-lock.json" ? '{"lockfileVersion":3}' : undefined));
+    readRepoFromGitHubMock.mockResolvedValue({ repo: { readFile } });
+    runScanMock.mockResolvedValue({
+      findings: [finding("security.dependency-cves", "security.dependency-cves:1", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [{ checkId: "security.dependency-cves", findingId: "security.dependency-cves:1", files: ["package.json"], applied: true, skipped: false }],
+      changedFiles: [{ path: "package.json", newContent: '{"overrides":{"sharp":"^0.35.3"}}' }],
+    });
+    regenerateLockfileMock.mockResolvedValue({ packageLockContent: '{"lockfileVersion":3,"regenerated":true}' });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(regenerateLockfileMock).toHaveBeenCalledWith('{"overrides":{"sharp":"^0.35.3"}}', '{"lockfileVersion":3}');
+    expect(result.filesChanged.sort()).toEqual(["package-lock.json", "package.json"]);
+    const filesCommitted = createFixPullRequestMock.mock.calls[0][0].files as Array<{ path: string; newContent: string }>;
+    expect(filesCommitted.find((f) => f.path === "package-lock.json")?.newContent).toBe('{"lockfileVersion":3,"regenerated":true}');
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).not.toContain("couldn't be regenerated");
+  });
+
+  it("still opens the PR with a warning note when lockfile regeneration fails, instead of dropping the fix", async () => {
+    const readFile = vi.fn(async (path: string) => (path === "package-lock.json" ? '{"lockfileVersion":3}' : undefined));
+    readRepoFromGitHubMock.mockResolvedValue({ repo: { readFile } });
+    runScanMock.mockResolvedValue({
+      findings: [finding("security.dependency-cves", "security.dependency-cves:1", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [{ checkId: "security.dependency-cves", findingId: "security.dependency-cves:1", files: ["package.json"], applied: true, skipped: false }],
+      changedFiles: [{ path: "package.json", newContent: '{"overrides":{"sharp":"^0.35.3"}}' }],
+    });
+    regenerateLockfileMock.mockResolvedValue({ error: "spawn npm ENOENT" });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(result.opened).toBe(true);
+    expect(result.filesChanged).toEqual(["package.json"]);
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).toContain("couldn't be regenerated");
+    expect(prBody).toContain("npm install");
+  });
+
+  it("doesn't attempt lockfile regeneration when package.json wasn't touched", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("security.missing-headers", "security.missing-headers:1", true)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false });
+
+    expect(regenerateLockfileMock).not.toHaveBeenCalled();
   });
 
   it("doesn't attempt the LLM path at all when includeLlmFixes is true but no accountId is given", async () => {

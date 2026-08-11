@@ -23,13 +23,22 @@ export const dependencyCvesCheck: Check = {
 
     if (repo.resolvedDependencyVersions.size > 0) {
       const hasLockfile = (await repo.readFile("package-lock.json")) !== undefined;
+      const pairs: Array<[string, string]> = [];
+      const resolvedPaths = new Map<string, string>();
+      for (const [name, versions] of repo.resolvedDependencyVersions) {
+        for (const entry of versions) {
+          pairs.push([name, entry.version]);
+          if (entry.path) resolvedPaths.set(`${name}@${entry.version}`, entry.path);
+        }
+      }
       findings.push(
-        ...(await findingsFor(repo.resolvedDependencyVersions, "npm", {
+        ...(await findingsFor(pairs, "npm", {
           confidence: hasLockfile ? 0.9 : 0.5,
           locatorFile: "package.json",
           lowConfidenceNote: hasLockfile
             ? undefined
             : "No package-lock.json found — checked against the package.json version range, not the exact resolved version, so confidence is lower.",
+          resolvedPaths,
         })),
       );
     }
@@ -58,9 +67,9 @@ export const dependencyCvesCheck: Check = {
 };
 
 async function findingsFor(
-  versions: Map<string, string>,
+  versions: Iterable<[string, string]>,
   ecosystem: OsvEcosystem,
-  opts: { confidence: number; locatorFile: string; lowConfidenceNote?: string },
+  opts: { confidence: number; locatorFile: string; lowConfidenceNote?: string; resolvedPaths?: Map<string, string> },
 ): Promise<Finding[]> {
   const results = await queryOsvForDependencies(versions, ecosystem);
 
@@ -79,12 +88,23 @@ async function findingsFor(
     // admitting it doesn't know.
     const ids = result.vulnerabilities.map((v) => (v.fixedVersion ? `${v.id} (patched in ${v.fixedVersion})` : v.id)).join(", ");
 
+    // When this exact version came from a specific node_modules path (a
+    // transitive/nested copy distinct from what package.json declares at
+    // the top level), say so directly — otherwise a fix (human or LLM) has
+    // to search the whole lockfile to find which dependency pins this
+    // version, and a real lockfile is often too large to hand an LLM in
+    // full (see llmFixClient.ts's MAX_TOOL_READ_CHARS).
+    const path = opts.resolvedPaths?.get(`${result.packageName}@${result.version}`);
+    const pathNote = path ? ` Resolved via \`${path}\` — this may be a transitive/nested copy, not the top-level declared range.` : "";
+
     return {
       id: `security.dependency-cves:${ecosystem}:${result.packageName}@${result.version}`,
       checkId: "security.dependency-cves",
       domain: "security",
       title: `${result.packageName}@${result.version} has known vulnerabilities`,
-      detail: opts.lowConfidenceNote ? `OSV.dev lists: ${ids}. ${opts.lowConfidenceNote}` : `OSV.dev lists: ${ids}.`,
+      detail: opts.lowConfidenceNote
+        ? `OSV.dev lists: ${ids}. ${opts.lowConfidenceNote}`
+        : `OSV.dev lists: ${ids}.${pathNote}`,
       severity: worst,
       confidence: opts.confidence,
       applicability: 1,
@@ -92,7 +112,11 @@ async function findingsFor(
       remediation: {
         summary: `Upgrade ${result.packageName} to a patched version.`,
         fixAvailable: false,
-        guidance: `Check ${result.packageName}'s changelog for a patched release addressing ${ids}, and confirm the upgrade doesn't break existing usage before bumping.`,
+        guidance: `Check ${result.packageName}'s changelog for a patched release addressing ${ids}, and confirm the upgrade doesn't break existing usage before bumping.${
+          path
+            ? ` If ${result.packageName} isn't a direct dependency in package.json, add an "overrides" entry (npm) forcing it to a safe version instead of trying to edit a range that isn't there.`
+            : ""
+        }`,
       },
       locator: { file: opts.locatorFile },
     };
