@@ -22,11 +22,13 @@
     "nanotar": "^0.3.0",
     "playwright": "^1.48.2",
     "playwright-core": "^1.62.1",
+    "semver": "^7.8.5",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/diff": "^5.2.3",
     "@types/micromatch": "^4.0.10",
+    "@types/semver": "^7.7.1",
     "axe-core": "^4.10.0"
   }
 }

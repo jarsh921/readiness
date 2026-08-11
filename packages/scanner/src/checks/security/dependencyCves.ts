@@ -69,7 +69,15 @@ async function findingsFor(
       (max, v) => (SEVERITY_MAP[v.severity] > max ? SEVERITY_MAP[v.severity] : max),
       1,
     );
-    const ids = result.vulnerabilities.map((v) => v.id).join(", ");
+    // fixedVersion (when OSV's own range data pins one down) is folded
+    // into the id list itself, not a separate field, so it automatically
+    // reaches both `detail` and `guidance` below — both a human reading
+    // the PR and the LLM fix prompt (findingDetail/findingGuidance) get
+    // the real patched version instead of the model having to guess one
+    // from training-data recall, which — found live — it will sometimes
+    // do with a fabricated but plausible-sounding number rather than
+    // admitting it doesn't know.
+    const ids = result.vulnerabilities.map((v) => (v.fixedVersion ? `${v.id} (patched in ${v.fixedVersion})` : v.id)).join(", ");
 
     return {
       id: `security.dependency-cves:${ecosystem}:${result.packageName}@${result.version}`,
