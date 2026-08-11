@@ -69,6 +69,7 @@ export async function generateLlmFix(
     filePath,
     fileContent,
     additionalContext,
+    repo,
   });
   // Recorded regardless of outcome below — a call the model declined, or one
   // that came back unparseable, still spent real input/output tokens.

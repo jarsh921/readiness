@@ -18,7 +18,7 @@ import {
 import { verifyGithubWebhookSignature } from "../../../lib/githubWebhook";
 import { getPreviousScan, recordScan, type FindingsSummary, type ScanRecord } from "../../../lib/scans";
 import { severityTier, effectiveSeverity } from "../../../lib/severity";
-import { getAccount, getAccountByGithubLogin } from "../../../lib/accounts";
+import { getAccount, getAccountByGithubLogin, type Account } from "../../../lib/accounts";
 import { getEntitlement, recordUsage } from "../../../lib/entitlements";
 import { checkRateLimit, LLM_FIX_RATE_LIMIT } from "../../../lib/rateLimit";
 import {
@@ -258,6 +258,48 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
       return NextResponse.json({ ok: true, skipped: "quota exhausted" });
     }
 
+    // Scheduled via after(), not awaited — this does a fresh repo fetch +
+    // scan plus a (now potentially multi-round, tool-calling — see
+    // llmFixClient.ts) LLM retry per matched question, which can easily
+    // exceed the ~10s GitHub's webhook client waits before marking the
+    // delivery failed. Found live: the work still completes successfully
+    // server-side even after the client times out, but that's not something
+    // to depend on — after() returns the response below immediately while
+    // this keeps running in the background against the route's own 300s
+    // budget. processReplyMatches never throws (own try/catch), so a
+    // failure here can't retroactively affect the response already sent.
+    after(() => processReplyMatches(token, owner, repoName, prNumber, matches, account));
+
+    return NextResponse.json({ ok: true, scheduled: matches.length });
+  } catch (err) {
+    if (err instanceof GitHubRepoFetchError || err instanceof GitHubPullRequestError) {
+      logWarn("api/github/webhook", "issue_comment handling rejected", err.message);
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    logError("api/github/webhook", "failed to process issue_comment reply", err);
+    const message = err instanceof Error ? err.message : "Webhook processing failed.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+/**
+ * The actual re-scan + retry work for one or more answered questions on a
+ * PR, split out so it can run via after() (see the call site above) instead
+ * of blocking the webhook response. Best-effort and self-contained: any
+ * failure is caught here, logged, and — unlike the push-triggered auto-fix
+ * path, which has no PR yet to comment on — surfaced back to the user as a
+ * PR comment, since they're actively waiting on a reply to a specific
+ * question rather than a background scan they don't know is running.
+ */
+async function processReplyMatches(
+  token: string,
+  owner: string,
+  repoName: string,
+  prNumber: number,
+  matches: Array<{ question: PendingQuestion; text: string }>,
+  account: Account,
+): Promise<void> {
+  try {
     // Re-scan once, fresh at the PR's current head — every matched question
     // is on this same PR at this same head, so one scan covers all of them
     // (same "never trust stale data" posture as the rest of this route).
@@ -266,8 +308,6 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
     const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
 
     const label = (questionNumber: number, text: string) => (matches.length > 1 ? `Question ${questionNumber}: ${text}` : text);
-    let appliedCount = 0;
-    let declinedCount = 0;
     const deferred: number[] = [];
 
     for (const { question, text } of matches) {
@@ -309,7 +349,6 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
         });
         await recordUsage(account.id, "llm_fix", budget.totalSpent);
         await postIssueComment({ token, owner, repo: repoName, prNumber, body: label(question.questionNumber, "Thanks — pushed a fix based on that. 👍") });
-        appliedCount++;
       } else {
         await postIssueComment({
           token,
@@ -318,7 +357,6 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
           prNumber,
           body: label(question.questionNumber, `Still couldn't safely fix this one: ${fixResult.reason ?? "no usable fix from that answer either."}`),
         });
-        declinedCount++;
       }
       await resolvePendingQuestion(question.id);
     }
@@ -332,16 +370,20 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
         body: `Too many AI-fix requests for this account recently — question${deferred.length === 1 ? "" : "s"} ${deferred.join(", ")} will need to wait; reply again later to retry.`,
       });
     }
-
-    return NextResponse.json({ ok: true, applied: appliedCount, declined: declinedCount, deferred: deferred.length });
   } catch (err) {
-    if (err instanceof GitHubRepoFetchError || err instanceof GitHubPullRequestError) {
-      logWarn("api/github/webhook", "issue_comment handling rejected", err.message);
-      return NextResponse.json({ error: err.message }, { status: 400 });
+    logError("api/github/webhook", "failed to process issue_comment reply in background", err);
+    const message = err instanceof GitHubRepoFetchError || err instanceof GitHubPullRequestError ? err.message : undefined;
+    try {
+      await postIssueComment({
+        token,
+        owner,
+        repo: repoName,
+        prNumber,
+        body: message ? `Couldn't retry this fix: ${message}` : "Something went wrong retrying this fix — please try replying again.",
+      });
+    } catch (postErr) {
+      logWarn("api/github/webhook", "failed to post the failure notice itself", postErr);
     }
-    logError("api/github/webhook", "failed to process issue_comment reply", err);
-    const message = err instanceof Error ? err.message : "Webhook processing failed.";
-    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 

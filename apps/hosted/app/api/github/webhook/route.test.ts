@@ -503,9 +503,10 @@ describe("POST /api/github/webhook", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(issueCommentRequest({ body }) as any);
       const data = await response.json();
+      await flushAfterCallbacks();
 
       expect(response.status).toBe(200);
-      expect(data.applied).toBe(1);
+      expect(data.scheduled).toBe(1);
 
       // The quoted line and the marker are stripped before reaching the model.
       const retryArgs = generateLlmFixMock.mock.calls[0];
@@ -563,6 +564,7 @@ describe("POST /api/github/webhook", () => {
       // Tags question 2 specifically, even though question 1 is older.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(issueCommentRequest({ body: "2: it's in the reports endpoint" }) as any);
+      await flushAfterCallbacks();
 
       expect(generateLlmFixMock).toHaveBeenCalledTimes(1);
       expect(generateLlmFixMock.mock.calls[0][5]).toBe("it's in the reports endpoint");
@@ -603,9 +605,9 @@ describe("POST /api/github/webhook", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(issueCommentRequest({ body }) as any);
       const data = await response.json();
+      await flushAfterCallbacks();
 
-      expect(data.applied).toBe(1);
-      expect(data.declined).toBe(1);
+      expect(data.scheduled).toBe(2);
       expect(generateLlmFixMock).toHaveBeenCalledTimes(2);
       expect(generateLlmFixMock.mock.calls[0][5]).toBe("it's declared in apps/api/package.json");
       expect(generateLlmFixMock.mock.calls[1][5]).toBe("it's in the reports endpoint");
@@ -631,13 +633,29 @@ describe("POST /api/github/webhook", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(issueCommentRequest({}) as any);
       const data = await response.json();
+      await flushAfterCallbacks();
 
-      expect(data.applied).toBe(0);
-      expect(data.declined).toBe(1);
+      expect(data.scheduled).toBe(1);
       expect(addCommitToFixPRMock).not.toHaveBeenCalled();
       expect(recordUsageMock).not.toHaveBeenCalled();
       expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("still unfixable") }));
       expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
+    });
+
+    it("posts a failure notice when the deferred retry itself throws, instead of leaving the reply unanswered", async () => {
+      runScanMock.mockRejectedValue(new Error("scan blew up"));
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(issueCommentRequest({}) as any);
+      const data = await response.json();
+      await flushAfterCallbacks();
+
+      // The immediate response already promised scheduling — a later
+      // background failure can't retroactively change it.
+      expect(response.status).toBe(200);
+      expect(data.scheduled).toBe(1);
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Something went wrong retrying this fix") }));
+      expect(resolvePendingQuestionMock).not.toHaveBeenCalled();
     });
 
     it("posts an explanatory comment and skips the retry when the account's quota is exhausted", async () => {
@@ -684,9 +702,9 @@ describe("POST /api/github/webhook", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(issueCommentRequest({ body }) as any);
       const data = await response.json();
+      await flushAfterCallbacks();
 
-      expect(data.applied).toBe(1);
-      expect(data.deferred).toBe(1);
+      expect(data.scheduled).toBe(2);
       expect(generateLlmFixMock).toHaveBeenCalledTimes(1);
       expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
       expect(resolvePendingQuestionMock).not.toHaveBeenCalledWith(2);
