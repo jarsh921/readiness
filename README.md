@@ -113,3 +113,4 @@ npm test          # vitest — parser/scoring unit tests
 ```
 
 Real-world verification for new checks: seed the relevant fixture under `fixtures/`, then run the CLI against it and against a real repo you have on hand — the fixtures alone won't catch everything (several bugs in this codebase were only found by testing against real code, not synthetic fixtures).
+
