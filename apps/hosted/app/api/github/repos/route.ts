@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 interface InstallationRepo {
   full_name: string;
   private: boolean;
+  homepage: string | null;
 }
 
 /** Serves both "is GitHub connected" status and the repo-picker's data — the client needs both anyway, and both require the same cookie check + token mint. */
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
     const data = (await reposResponse.json()) as { repositories: InstallationRepo[] };
     return NextResponse.json({
       connected: true,
-      repos: data.repositories.map((r) => ({ fullName: r.full_name, private: r.private })),
+      repos: data.repositories.map((r) => ({ fullName: r.full_name, private: r.private, homepage: r.homepage || undefined })),
       // Lets the client deep-link straight to GitHub's own
       // "Configure" page for this installation (github.com/settings/
       // installations/{id}) — the only place a repo can actually be

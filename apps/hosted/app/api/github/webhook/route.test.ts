@@ -32,6 +32,9 @@ const postIssueCommentMock = vi.fn();
 const addCommitToFixPRMock = vi.fn();
 const generateLlmFixMock = vi.fn();
 const githubApiRequestMock = vi.fn();
+const checkUrlIsSafeToCrawlMock = vi.fn();
+const localLaunchOptionsMock = vi.fn();
+const serverlessLaunchOptionsMock = vi.fn();
 
 vi.mock("@readiness/scanner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@readiness/scanner")>();
@@ -45,6 +48,9 @@ vi.mock("@readiness/scanner", async (importOriginal) => {
     addCommitToFixPR: addCommitToFixPRMock,
     generateLlmFix: generateLlmFixMock,
     githubApiRequest: githubApiRequestMock,
+    checkUrlIsSafeToCrawl: checkUrlIsSafeToCrawlMock,
+    localLaunchOptions: localLaunchOptionsMock,
+    serverlessLaunchOptions: serverlessLaunchOptionsMock,
   };
 });
 
@@ -64,6 +70,9 @@ vi.mock("../../../lib/accounts.js", async (importOriginal) => {
 
 const computeFixPRMock = vi.fn();
 vi.mock("../../../lib/computeFixPR.js", () => ({ computeFixPR: computeFixPRMock }));
+
+const getLiveUrlMock = vi.fn();
+vi.mock("../../../lib/repoLiveUrls.js", () => ({ getLiveUrl: getLiveUrlMock }));
 
 const getDismissedFindingIdsMock = vi.fn();
 const createDismissalMock = vi.fn();
@@ -226,6 +235,10 @@ describe("POST /api/github/webhook", () => {
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
     createDismissalMock.mockReset().mockResolvedValue(undefined);
     removeDismissalMock.mockReset().mockResolvedValue(undefined);
+    getLiveUrlMock.mockReset().mockResolvedValue(undefined);
+    checkUrlIsSafeToCrawlMock.mockReset().mockResolvedValue({ allowed: true });
+    localLaunchOptionsMock.mockReset().mockResolvedValue({ executablePath: "local-chromium" });
+    serverlessLaunchOptionsMock.mockReset().mockResolvedValue({ executablePath: "serverless-chromium" });
     findPendingQuestionByCommentIdMock.mockReset().mockResolvedValue(PENDING_QUESTION);
     afterCallbacks.length = 0;
   });
@@ -347,6 +360,72 @@ describe("POST /api/github/webhook", () => {
     // improvement over the previous 70 — asserting the delta text reflects
     // real movement, not just that a delta exists.
     expect(checkRunArgs.summary).toMatch(/\+\d+ since last scan/);
+  });
+
+  describe("live URL on automatic scans", () => {
+    function pushRequest() {
+      return webhookRequest("push", { ref: "refs/heads/main", after: "new-sha", repository: REPO, installation: { id: 1 } });
+    }
+
+    beforeEach(() => {
+      runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    });
+
+    it("runs the static scan synchronously, unaffected, when no live URL is configured", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(pushRequest() as any);
+      const data = await response.json();
+
+      expect(data.ok).toBe(true);
+      expect(data.checkRunUrl).toBeDefined();
+      expect(checkUrlIsSafeToCrawlMock).not.toHaveBeenCalled();
+      expect(runScanMock).toHaveBeenCalledWith(expect.objectContaining({ url: undefined }));
+    });
+
+    it("defers the scan via after() and returns immediately when a live URL passes the SSRF pre-flight", async () => {
+      getLiveUrlMock.mockResolvedValue("https://example.com");
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(pushRequest() as any);
+      const data = await response.json();
+
+      // The immediate response is the fast ack, not the eventual check run —
+      // the real work is scheduled via after(), not awaited inline.
+      expect(data).toEqual({ ok: true, scheduled: true });
+
+      await flushAfterCallbacks();
+
+      expect(checkUrlIsSafeToCrawlMock).toHaveBeenCalledWith("https://example.com");
+      expect(runScanMock).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com", chromiumLaunch: { executablePath: "local-chromium" } }));
+      expect(postCheckRunMock).toHaveBeenCalledTimes(1);
+      expect(recordScanMock).toHaveBeenCalled();
+    });
+
+    it("falls back to the fast synchronous static scan when the saved live URL fails the SSRF pre-flight at scan time", async () => {
+      getLiveUrlMock.mockResolvedValue("http://169.254.169.254/");
+      checkUrlIsSafeToCrawlMock.mockResolvedValue({ allowed: false, reason: '"169.254.169.254" is a private/reserved address, not a public target' });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(pushRequest() as any);
+      const data = await response.json();
+
+      // Not deferred — the guard rejected it before ever scheduling after().
+      expect(data.ok).toBe(true);
+      expect(data.checkRunUrl).toBeDefined();
+      expect(runScanMock).toHaveBeenCalledWith(expect.objectContaining({ url: undefined }));
+    });
+
+    it("logs and swallows a failure inside the deferred live-URL scan rather than throwing unhandled", async () => {
+      getLiveUrlMock.mockResolvedValue("https://example.com");
+      runScanMock.mockRejectedValue(new Error("crawl blew up"));
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(pushRequest() as any);
+      expect(response.status).toBe(200);
+
+      await expect(flushAfterCallbacks()).resolves.toBeUndefined();
+      expect(postCheckRunMock).not.toHaveBeenCalled();
+    });
   });
 
   describe("automatic AI-fix PR on push (subscribed accounts)", () => {

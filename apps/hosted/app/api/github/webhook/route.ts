@@ -14,6 +14,10 @@ import {
   LlmFixBudget,
   githubApiRequest,
   GitHubPullRequestError,
+  checkUrlIsSafeToCrawl,
+  localLaunchOptions,
+  serverlessLaunchOptions,
+  type ChromiumLaunch,
 } from "@readiness/scanner";
 import { verifyGithubWebhookSignature } from "../../../lib/githubWebhook";
 import { getPreviousScan, recordScan, type FindingsSummary, type ScanRecord } from "../../../lib/scans";
@@ -32,6 +36,7 @@ import {
 import { parseTaggedReplies } from "../../../lib/replyTags";
 import { dismissCheckboxTransition } from "../../../lib/dismissCheckbox";
 import { getDismissedFindingIds, createDismissal, removeDismissal } from "../../../lib/dismissedFindings";
+import { getLiveUrl } from "../../../lib/repoLiveUrls";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
 import { logError, logWarn } from "../../../lib/log";
@@ -546,6 +551,48 @@ async function attemptAutoFixPR(token: string, owner: string, repoName: string, 
   }
 }
 
+/**
+ * The static-scan-plus-check-run sequence shared by both the fast
+ * synchronous path (no live URL configured — unchanged from before this
+ * feature existed) and the deferred path (a live URL is configured, so
+ * this runs inside an after() callback instead — see the POST handler's
+ * live-URL branch). `url`/`chromiumLaunch` are only set on that deferred
+ * path; omitted here, this is exactly the static-only scan it always was.
+ */
+async function scanAndReport(
+  token: string,
+  owner: string,
+  repoName: string,
+  headSha: string,
+  repo: RepoHandle,
+  url?: string,
+  chromiumLaunch?: ChromiumLaunch,
+): Promise<{ checkRunUrl: string; findings: Finding[] }> {
+  const result = await runScan({ repo, url, chromiumLaunch, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
+
+  // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
+  // doesn't count toward the score or appear in the check run here, same
+  // as it doesn't count toward the score in the interactive UI — dropped
+  // before scoring/summarizing, not just hidden from a rendered list,
+  // since there's no interactive view of this path to hide it in.
+  const dismissedIds = await getDismissedFindingIds(owner, repoName);
+  if (dismissedIds.size > 0) result.findings = result.findings.filter((f) => !dismissedIds.has(f.id));
+
+  const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
+  const readinessScore = computeReadinessScore(ranked);
+  const summary = buildFindingsSummary(result.findings);
+
+  // Read before writing this scan's own row, or the delta would compare
+  // against itself.
+  const previous = await getPreviousScan(owner, repoName);
+  const output = buildCheckRunOutput(readinessScore, summary, previous);
+
+  const { checkRunUrl } = await postCheckRun({ token, owner, repo: repoName, headSha, ...output });
+  await recordScan(owner, repoName, headSha, readinessScore, summary);
+
+  return { checkRunUrl, findings: result.findings };
+}
+
 export async function POST(request: NextRequest) {
   // Raw text, not request.json() — GitHub's signature covers the exact
   // bytes it sent, same reasoning as the Stripe webhook route.
@@ -620,27 +667,40 @@ export async function POST(request: NextRequest) {
     // Fetched at the exact commit the event fired for, not the branch tip —
     // readRepoFromGitHub already supports a ref/sha argument for this.
     const { repo } = await readRepoFromGitHub(token, owner, repoName, headSha);
-    const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
 
-    // A finding confirmed "no change needed" (see lib/dismissedFindings.ts)
-    // doesn't count toward the score or appear in the check run here, same
-    // as it doesn't count toward the score in the interactive UI — dropped
-    // before scoring/summarizing, not just hidden from a rendered list,
-    // since there's no interactive view of this path to hide it in.
-    const dismissedIds = await getDismissedFindingIds(owner, repoName);
-    if (dismissedIds.size > 0) result.findings = result.findings.filter((f) => !dismissedIds.has(f.id));
+    const savedLiveUrl = await getLiveUrl(owner, repoName);
+    let liveUrl: string | undefined;
+    if (savedLiveUrl) {
+      // Re-checked here, not just at save time (api/github/live-url/route.ts)
+      // — this is DNS-rebinding-adjacent defense-in-depth for an automated,
+      // unattended trigger, not redundant paranoia.
+      const guard = await checkUrlIsSafeToCrawl(savedLiveUrl);
+      if (guard.allowed) liveUrl = savedLiveUrl;
+      else logWarn("api/github/webhook", "saved live URL failed the SSRF pre-flight at scan time, skipping live checks", { owner, repoName, reason: guard.reason });
+    }
 
-    const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
-    const readinessScore = computeReadinessScore(ranked);
-    const summary = buildFindingsSummary(result.findings);
+    if (liveUrl) {
+      // A cold Chromium launch plus a multi-page crawl adds real wall-clock
+      // time on top of the static scan, easily enough to exceed the ~10s
+      // GitHub's webhook client waits for before marking the delivery
+      // failed — the same class of problem attemptAutoFixPR already works
+      // around below. Defer the whole scan-through-auto-fix sequence as one
+      // after() callback rather than nesting a second after() inside it —
+      // nested after() calls aren't a supported pattern, and there's no
+      // benefit to a further split once already running in the background.
+      const chromiumLaunch = process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions();
+      after(async () => {
+        try {
+          const { findings } = await scanAndReport(token, owner, repoName, headSha, repo, liveUrl, chromiumLaunch);
+          if (isDefaultBranchPush) await attemptAutoFixPR(token, owner, repoName, { repo, findings });
+        } catch (err) {
+          logError("api/github/webhook", "deferred live-URL scan failed", err);
+        }
+      });
+      return NextResponse.json({ ok: true, scheduled: true });
+    }
 
-    // Read before writing this scan's own row, or the delta would compare
-    // against itself.
-    const previous = await getPreviousScan(owner, repoName);
-    const output = buildCheckRunOutput(readinessScore, summary, previous);
-
-    const { checkRunUrl } = await postCheckRun({ token, owner, repo: repoName, headSha, ...output });
-    await recordScan(owner, repoName, headSha, readinessScore, summary);
+    const { checkRunUrl, findings } = await scanAndReport(token, owner, repoName, headSha, repo);
 
     // Scheduled via after(), not awaited — GitHub's webhook client times
     // out (and marks the delivery failed) if it doesn't get a response
@@ -650,7 +710,7 @@ export async function POST(request: NextRequest) {
     // (see its own try/catch), so a failure here can't retroactively affect
     // the response already sent.
     if (isDefaultBranchPush) {
-      after(() => attemptAutoFixPR(token, owner, repoName, { repo, findings: result.findings }));
+      after(() => attemptAutoFixPR(token, owner, repoName, { repo, findings }));
     }
 
     return NextResponse.json({ ok: true, checkRunUrl });

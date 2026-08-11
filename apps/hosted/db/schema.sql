@@ -130,3 +130,20 @@ CREATE TABLE IF NOT EXISTS dismissed_findings (
 
 CREATE INDEX IF NOT EXISTS dismissed_findings_owner_repo_idx
   ON dismissed_findings (owner, repo);
+
+-- A user-set deployed URL to crawl automatically on every webhook-triggered
+-- scan (push and pull_request), so the "live" checks (accessibility,
+-- broken links, form validation, security headers) — which today only ever
+-- run on a manual scan where the URL is typed in per-submission — also run
+-- unattended. Keyed by owner/repo directly, same reasoning as the other
+-- webhook-scoped tables above. One row per repo (UNIQUE), not history —
+-- there's only ever one "current" live URL for a repo, unlike scans.
+CREATE TABLE IF NOT EXISTS repo_live_urls (
+  id BIGSERIAL PRIMARY KEY,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  live_url TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (owner, repo)
+);

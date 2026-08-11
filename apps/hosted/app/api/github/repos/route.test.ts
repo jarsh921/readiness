@@ -42,7 +42,7 @@ describe("GET /api/github/repos", () => {
   it("includes the installation id alongside the repo list — the client's only way to deep-link to GitHub's own add/remove-repos page", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => jsonResponse({ repositories: [{ full_name: "acme/widgets", private: true }] })),
+      vi.fn(async () => jsonResponse({ repositories: [{ full_name: "acme/widgets", private: true, homepage: null }] })),
     );
 
     const response = await GET(connectedRequest());
@@ -51,6 +51,18 @@ describe("GET /api/github/repos", () => {
     expect(data.connected).toBe(true);
     expect(data.installationId).toBe(152313616);
     expect(data.repos).toEqual([{ fullName: "acme/widgets", private: true }]);
+  });
+
+  it("passes through the repo's homepage field when GitHub has one set, for prefilling the live-URL field", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ repositories: [{ full_name: "acme/widgets", private: true, homepage: "https://widgets.example.com" }] })),
+    );
+
+    const response = await GET(connectedRequest());
+    const data = await response.json();
+
+    expect(data.repos).toEqual([{ fullName: "acme/widgets", private: true, homepage: "https://widgets.example.com" }]);
   });
 
   it("still includes the installation id when the repo list comes back empty, so the 'add a repo' link still renders", async () => {
