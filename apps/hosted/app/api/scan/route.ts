@@ -14,6 +14,7 @@ import {
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import type { IntakeAnswers, RepoHandle } from "@readiness/core";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../lib/githubInstallCookie";
+import { getDismissedFindingIds } from "../../lib/dismissedFindings";
 import { logError, logWarn } from "../../lib/log";
 import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
 
@@ -125,6 +126,10 @@ export async function POST(request: NextRequest) {
 
   let repo: RepoHandle | undefined;
   let repoWarnings: string[] | undefined;
+  // Only set for a GitHub-repo scan — the server-persisted dismissal list
+  // (see lib/dismissedFindings.ts) only applies there, since it's keyed by
+  // a real owner/repo identity a zip/URL scan doesn't have.
+  let dismissedOwnerRepo: { owner: string; repo: string } | undefined;
   if (file) {
     const buf = Buffer.from(await file.arrayBuffer());
     try {
@@ -162,6 +167,7 @@ export async function POST(request: NextRequest) {
       const result = await readRepoFromGitHub(token, owner, repoName);
       repo = result.repo;
       if (result.warnings.length > 0) repoWarnings = result.warnings;
+      dismissedOwnerRepo = { owner, repo: repoName };
     } catch (err) {
       if (err instanceof GitHubRepoFetchError) {
         logWarn("api/scan", "github repo fetch rejected", err.message);
@@ -229,11 +235,21 @@ export async function POST(request: NextRequest) {
     const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
     const readinessScore = computeReadinessScore(ranked);
 
+    // Seeded from the server's own record, not left empty — a finding
+    // confirmed "no change needed" on a past scan of this repo stays
+    // dismissed on a fresh one too, not just within one browser's history
+    // entry. The client still owns filtering/scoring/rendering exactly as
+    // before; this only changes what dismissedFindingIds starts as.
+    const dismissedFindingIds = dismissedOwnerRepo
+      ? [...(await getDismissedFindingIds(dismissedOwnerRepo.owner, dismissedOwnerRepo.repo))]
+      : [];
+
     return NextResponse.json({
       readinessScore,
       findings: ranked,
       skipped: result.skipped,
       repoWarnings,
+      dismissedFindingIds,
     });
   } catch (err) {
     logError("api/scan", "scan failed", err);

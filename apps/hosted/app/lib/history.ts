@@ -5,7 +5,19 @@ export interface ScanResponse {
   findings: ScoredFinding[];
   skipped: SkippedCheck[];
   repoWarnings?: string[];
-  /** Finding IDs the user has reviewed and dismissed (not relevant / confirmed / no change needed) — readinessScore above is the score AT SCAN TIME and is deliberately never mutated; the displayed score is recomputed client-side excluding these. */
+  /**
+   * Finding IDs the user has reviewed and dismissed (not relevant /
+   * confirmed / no change needed) — readinessScore above is the score AT
+   * SCAN TIME and is deliberately never mutated; the displayed score is
+   * recomputed client-side excluding these. For a GitHub-repo scan, this
+   * also round-trips through the server (lib/dismissedFindings.ts) so the
+   * dismissal outlives this one browser's history and reaches the
+   * webhook-triggered scan and AI-fix flow too — /api/scan seeds this array
+   * from the server's own record on every fresh scan of a connected repo,
+   * and toggling a finding also calls api/github/findings/dismiss (see
+   * page.tsx's handleToggleDismiss). A zip/URL scan has no durable identity
+   * to persist against, so it stays exactly as before: browser-local only.
+   */
   dismissedFindingIds?: string[];
 }
 

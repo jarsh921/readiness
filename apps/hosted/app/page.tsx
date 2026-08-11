@@ -149,10 +149,16 @@ export default function Home() {
   }
 
   function handleToggleDismiss(findingId: string) {
+    // Only a GitHub-repo scan has a real owner/repo identity to persist
+    // against server-side (see lib/dismissedFindings.ts) — a zip/URL scan
+    // keeps the original browser-local-only behavior.
+    const githubRepo = lastParams?.githubRepo;
+
     setResult((prev) => {
       if (!prev) return prev;
       const dismissed = new Set(prev.dismissedFindingIds ?? []);
-      if (dismissed.has(findingId)) {
+      const wasDismissed = dismissed.has(findingId);
+      if (wasDismissed) {
         dismissed.delete(findingId);
       } else {
         dismissed.add(findingId);
@@ -160,6 +166,17 @@ export default function Home() {
       const next: ScanResponse = { ...prev, dismissedFindingIds: [...dismissed] };
       if (currentHistoryEntryId) {
         setHistory(updateHistoryEntryResponse(currentHistoryEntryId, next));
+      }
+      if (githubRepo) {
+        const [owner, repo] = githubRepo.split("/");
+        // Fire-and-forget — local state above already reflects the toggle;
+        // a failed persist just means it could resurface on a future
+        // automated scan, not a broken UI right now.
+        fetch("/api/github/findings/dismiss", {
+          method: wasDismissed ? "DELETE" : "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ owner, repo, findingId }),
+        }).catch(() => {});
       }
       return next;
     });
