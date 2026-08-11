@@ -75,6 +75,11 @@ CREATE INDEX IF NOT EXISTS scans_owner_repo_created_idx
 -- how many other questions are still open — it's stored per-row (not
 -- recomputed from array position) so it stays correct as sibling questions
 -- on the same PR get resolved out of order.
+-- resolved_at is set (not the row deleted) once its checkbox is checked or
+-- its question answered, so the dismiss checkbox's "uncheck to undo" path
+-- can still look the row up by comment_id afterward — see
+-- dismissCheckboxTransition (lib/dismissCheckbox.ts) and its handling in
+-- webhook/route.ts. NULL means still open/unanswered.
 CREATE TABLE IF NOT EXISTS pending_llm_fix_questions (
   id BIGSERIAL PRIMARY KEY,
   account_id BIGINT NOT NULL REFERENCES accounts(id),
@@ -85,7 +90,8 @@ CREATE TABLE IF NOT EXISTS pending_llm_fix_questions (
   comment_id BIGINT NOT NULL,
   marker TEXT NOT NULL UNIQUE,
   question_number INTEGER NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS pending_llm_fix_questions_pr_idx

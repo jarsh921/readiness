@@ -67,7 +67,12 @@ vi.mock("../../../lib/computeFixPR.js", () => ({ computeFixPR: computeFixPRMock 
 
 const getDismissedFindingIdsMock = vi.fn();
 const createDismissalMock = vi.fn();
-vi.mock("../../../lib/dismissedFindings.js", () => ({ getDismissedFindingIds: getDismissedFindingIdsMock, createDismissal: createDismissalMock }));
+const removeDismissalMock = vi.fn();
+vi.mock("../../../lib/dismissedFindings.js", () => ({
+  getDismissedFindingIds: getDismissedFindingIdsMock,
+  createDismissal: createDismissalMock,
+  removeDismissal: removeDismissalMock,
+}));
 
 const getEntitlementMock = vi.fn();
 const recordUsageMock = vi.fn();
@@ -79,6 +84,8 @@ vi.mock("../../../lib/entitlements.js", async (importOriginal) => {
 const findPendingQuestionsForPRMock = vi.fn();
 const findPendingQuestionByCommentIdMock = vi.fn();
 const resolvePendingQuestionMock = vi.fn();
+const dismissPendingQuestionMock = vi.fn();
+const undismissPendingQuestionMock = vi.fn();
 vi.mock("../../../lib/pendingQuestions.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../lib/pendingQuestions.js")>();
   return {
@@ -86,6 +93,8 @@ vi.mock("../../../lib/pendingQuestions.js", async (importOriginal) => {
     findPendingQuestionsForPR: findPendingQuestionsForPRMock,
     findPendingQuestionByCommentId: findPendingQuestionByCommentIdMock,
     resolvePendingQuestion: resolvePendingQuestionMock,
+    dismissPendingQuestion: dismissPendingQuestionMock,
+    undismissPendingQuestion: undismissPendingQuestionMock,
   };
 });
 
@@ -150,6 +159,7 @@ const PENDING_QUESTION = {
   marker: "abcDEF123",
   questionNumber: 1,
   createdAt: new Date("2026-08-01T00:00:00Z"),
+  resolvedAt: null,
 };
 
 const ACCOUNT = { id: 7, githubUserId: 999, githubLogin: "jarsh921" };
@@ -209,10 +219,13 @@ describe("POST /api/github/webhook", () => {
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     findPendingQuestionsForPRMock.mockReset().mockResolvedValue([PENDING_QUESTION]);
     resolvePendingQuestionMock.mockReset().mockResolvedValue(undefined);
+    dismissPendingQuestionMock.mockReset().mockResolvedValue(undefined);
+    undismissPendingQuestionMock.mockReset().mockResolvedValue(undefined);
     checkRateLimitMock.mockReset().mockReturnValue({ allowed: true });
     computeFixPRMock.mockReset().mockResolvedValue({ opened: false, reused: false, filesChanged: [], llmFixesIncluded: false });
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
     createDismissalMock.mockReset().mockResolvedValue(undefined);
+    removeDismissalMock.mockReset().mockResolvedValue(undefined);
     findPendingQuestionByCommentIdMock.mockReset().mockResolvedValue(PENDING_QUESTION);
     afterCallbacks.length = 0;
   });
@@ -682,7 +695,7 @@ describe("POST /api/github/webhook", () => {
   });
 
   describe("issue_comment.edited (dismiss checkbox)", () => {
-    it("dismisses the finding when the checkbox is newly checked, resolves the pending question, and confirms", async () => {
+    it("dismisses the finding when the checkbox is newly checked, marks the pending question resolved, and confirms", async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(dismissCheckboxRequest({}) as any);
       const data = await response.json();
@@ -690,10 +703,24 @@ describe("POST /api/github/webhook", () => {
       expect(response.status).toBe(200);
       expect(data.dismissed).toBe(true);
       expect(createDismissalMock).toHaveBeenCalledWith("acme", "widgets", "security.dependency-cves:xyz");
-      expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
+      expect(dismissPendingQuestionMock).toHaveBeenCalledWith(1);
       expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("marked as no change needed") }));
       // No LLM call for a dismissal — it's a pure record-and-confirm path.
       expect(generateLlmFixMock).not.toHaveBeenCalled();
+    });
+
+    it("undoes the dismissal when the checkbox is unchecked, reopens the pending question, and confirms", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(dismissCheckboxRequest({ oldBody: CHECKED_QUESTION_BODY, newBody: UNCHECKED_QUESTION_BODY }) as any);
+      const data = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(data.dismissed).toBe(false);
+      expect(removeDismissalMock).toHaveBeenCalledWith("acme", "widgets", "security.dependency-cves:xyz");
+      expect(undismissPendingQuestionMock).toHaveBeenCalledWith(1);
+      expect(createDismissalMock).not.toHaveBeenCalled();
+      expect(dismissPendingQuestionMock).not.toHaveBeenCalled();
+      expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Undone") }));
     });
 
     it("ignores an edit to a comment that isn't our own bot's", async () => {
@@ -705,14 +732,15 @@ describe("POST /api/github/webhook", () => {
       expect(createDismissalMock).not.toHaveBeenCalled();
     });
 
-    it("ignores an edit where the checkbox wasn't newly checked (e.g. unrelated text edit)", async () => {
+    it("ignores an edit where the checkbox state didn't change (e.g. unrelated text edit)", async () => {
       const editedElsewhere = UNCHECKED_QUESTION_BODY.replace("some reason", "an edited reason");
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(dismissCheckboxRequest({ oldBody: UNCHECKED_QUESTION_BODY, newBody: editedElsewhere }) as any);
       const data = await response.json();
 
-      expect(data.skipped).toContain("no dismiss checkbox newly checked");
+      expect(data.skipped).toContain("no dismiss checkbox state change");
       expect(createDismissalMock).not.toHaveBeenCalled();
+      expect(removeDismissalMock).not.toHaveBeenCalled();
     });
 
     it("no-ops when the edited comment isn't tied to any pending question", async () => {
@@ -733,7 +761,19 @@ describe("POST /api/github/webhook", () => {
 
       expect(data.skipped).toContain("editor isn't the account");
       expect(createDismissalMock).not.toHaveBeenCalled();
-      expect(resolvePendingQuestionMock).not.toHaveBeenCalled();
+      expect(dismissPendingQuestionMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects when whoever unchecked the box isn't the account that opened the PR", async () => {
+      const response = await POST(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        dismissCheckboxRequest({ oldBody: CHECKED_QUESTION_BODY, newBody: UNCHECKED_QUESTION_BODY, sender: "some-other-user" }) as any,
+      );
+      const data = await response.json();
+
+      expect(data.skipped).toContain("editor isn't the account");
+      expect(removeDismissalMock).not.toHaveBeenCalled();
+      expect(undismissPendingQuestionMock).not.toHaveBeenCalled();
     });
 
     it("no-ops on a comment that isn't on a PR", async () => {

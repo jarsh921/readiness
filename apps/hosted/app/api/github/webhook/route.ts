@@ -21,10 +21,17 @@ import { severityTier, effectiveSeverity } from "../../../lib/severity";
 import { getAccount, getAccountByGithubLogin } from "../../../lib/accounts";
 import { getEntitlement, recordUsage } from "../../../lib/entitlements";
 import { checkRateLimit, LLM_FIX_RATE_LIMIT } from "../../../lib/rateLimit";
-import { findPendingQuestionsForPR, findPendingQuestionByCommentId, resolvePendingQuestion, type PendingQuestion } from "../../../lib/pendingQuestions";
+import {
+  findPendingQuestionsForPR,
+  findPendingQuestionByCommentId,
+  resolvePendingQuestion,
+  dismissPendingQuestion,
+  undismissPendingQuestion,
+  type PendingQuestion,
+} from "../../../lib/pendingQuestions";
 import { parseTaggedReplies } from "../../../lib/replyTags";
-import { dismissCheckboxWasJustChecked } from "../../../lib/dismissCheckbox";
-import { getDismissedFindingIds, createDismissal } from "../../../lib/dismissedFindings";
+import { dismissCheckboxTransition } from "../../../lib/dismissCheckbox";
+import { getDismissedFindingIds, createDismissal, removeDismissal } from "../../../lib/dismissedFindings";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
 import { logError, logWarn } from "../../../lib/log";
@@ -344,10 +351,13 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
  * edits the comment in place (same mechanism Dependabot's own comment
  * commands use), firing "edited" rather than "created". This reacts to the
  * "dismiss this finding" checkbox (lib/dismissCheckbox.ts) on one of our own
- * AI-fix question comments transitioning from unchecked to checked: records
- * a permanent dismissal (lib/dismissedFindings.ts) so this exact finding
- * stops showing up on any future scan, automated or manual, and resolves
- * the pending question so no reply is expected for it anymore.
+ * AI-fix question comments moving either direction: checking it records a
+ * dismissal (lib/dismissedFindings.ts) so this exact finding stops showing
+ * up on any future scan, automated or manual, and unchecking it undoes
+ * that — GitHub itself lets anyone flip the box back at any time regardless
+ * of what the label says, so this has to actually behave like a toggle
+ * rather than silently ignoring the second click. Either direction resolves
+ * or reopens the pending question the same way.
  */
 async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId: string, privateKey: string): Promise<NextResponse> {
   if (!payload.issue.pull_request) {
@@ -356,25 +366,30 @@ async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId
   if (!(payload.comment.user.type === "Bot" || payload.comment.user.login.endsWith("[bot]"))) {
     return NextResponse.json({ ok: true, skipped: "not our own bot's comment" });
   }
-  if (!dismissCheckboxWasJustChecked(payload.changes?.body?.from, payload.comment.body)) {
-    return NextResponse.json({ ok: true, skipped: "no dismiss checkbox newly checked" });
+  const transition = dismissCheckboxTransition(payload.changes?.body?.from, payload.comment.body);
+  if (transition === "none") {
+    return NextResponse.json({ ok: true, skipped: "no dismiss checkbox state change" });
   }
 
   const owner = payload.repository.owner.login;
   const repoName = payload.repository.name;
   const prNumber = payload.issue.number;
 
+  // Deliberately not filtered to only-open questions — a checkbox
+  // dismissal keeps its row around specifically so this lookup still finds
+  // it when unchecked later (see findPendingQuestionByCommentId).
   const pending = await findPendingQuestionByCommentId(payload.comment.id);
   if (!pending) {
     return NextResponse.json({ ok: true, skipped: "comment isn't tied to a pending AI-fix question" });
   }
 
   // Same authorization posture as answering a question: only the account
-  // that opened this PR can dismiss a finding on it. sender — not
-  // comment.user, which is always the bot — is who actually checked the box.
+  // that opened this PR can dismiss (or undo a dismissal on) a finding on
+  // it. sender — not comment.user, which is always the bot — is who
+  // actually toggled the box.
   const account = await getAccount(pending.accountId);
   if (!account || account.githubLogin.toLowerCase() !== payload.sender.login.toLowerCase()) {
-    logWarn("api/github/webhook", "dismiss checkbox checked by an unauthorized user, ignoring", {
+    logWarn("api/github/webhook", `dismiss checkbox ${transition} by an unauthorized user, ignoring`, {
       owner,
       repoName,
       prNumber,
@@ -389,8 +404,26 @@ async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId
     return NextResponse.json({ ok: true, skipped: "no installation id on event" });
   }
 
+  if (transition === "unchecked") {
+    await removeDismissal(owner, repoName, pending.findingId);
+    await undismissPendingQuestion(pending.id);
+    try {
+      const { token } = await mintInstallationToken({ appId, privateKey, installationId });
+      await postIssueComment({
+        token,
+        owner,
+        repo: repoName,
+        prNumber,
+        body: "Undone — this finding is back in play and I'll flag it again on future scans. You can still reply above to answer the question and I'll retry the fix.",
+      });
+    } catch (err) {
+      logWarn("api/github/webhook", "failed to post undo-dismiss confirmation comment", err);
+    }
+    return NextResponse.json({ ok: true, dismissed: false });
+  }
+
   await createDismissal(owner, repoName, pending.findingId);
-  await resolvePendingQuestion(pending.id);
+  await dismissPendingQuestion(pending.id);
 
   try {
     const { token } = await mintInstallationToken({ appId, privateKey, installationId });
@@ -399,7 +432,7 @@ async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId
       owner,
       repo: repoName,
       prNumber,
-      body: "Got it — marked as no change needed. I won't flag or ask about this finding again.",
+      body: "Got it — marked as no change needed. I won't flag or ask about this finding again unless you uncheck the box above.",
     });
   } catch (err) {
     logWarn("api/github/webhook", "failed to post dismiss confirmation comment", err);
