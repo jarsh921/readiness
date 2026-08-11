@@ -34,16 +34,22 @@ export async function GET(request: NextRequest) {
     });
     if (!reposResponse.ok) {
       logWarn("api/github/repos", "installation repositories fetch failed", `GET /installation/repositories -> ${reposResponse.status}`);
-      return NextResponse.json({ connected: true, repos: [], error: "Couldn't list repositories for this installation." });
+      return NextResponse.json({ connected: true, repos: [], installationId: installState.installationId, error: "Couldn't list repositories for this installation." });
     }
     const data = (await reposResponse.json()) as { repositories: InstallationRepo[] };
     return NextResponse.json({
       connected: true,
       repos: data.repositories.map((r) => ({ fullName: r.full_name, private: r.private })),
+      // Lets the client deep-link straight to GitHub's own
+      // "Configure" page for this installation (github.com/settings/
+      // installations/{id}) — the only place a repo can actually be
+      // added to or removed from the app's access, since GitHub has no
+      // API for a third-party app to request more repos on its own.
+      installationId: installState.installationId,
     });
   } catch (err) {
     logError("api/github/repos", "failed to list repositories", err);
     const message = err instanceof Error ? err.message : "Couldn't list repositories.";
-    return NextResponse.json({ connected: true, repos: [], error: message });
+    return NextResponse.json({ connected: true, repos: [], installationId: installState.installationId, error: message });
   }
 }

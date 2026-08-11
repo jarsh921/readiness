@@ -29,6 +29,8 @@ interface GithubRepoInfo {
 interface GithubStatus {
   connected: boolean;
   repos?: GithubRepoInfo[];
+  /** The connected installation's id — lets the client deep-link to GitHub's own "Configure" page (the only place a repo can be added to or removed from the app's access). */
+  installationId?: number;
   error?: string;
 }
 
@@ -360,7 +362,17 @@ export function ScanForm({ loading, onSubmit }: { loading: boolean; onSubmit: (p
                 </select>
               )}
               {githubStatus && githubStatus.connected && (!githubStatus.repos || githubStatus.repos.length === 0) && (
-                <p className="text-xs text-ink-faint">Connected, but no repositories are accessible — check the app's installation settings on GitHub.</p>
+                <p className="text-xs text-ink-faint">Connected, but no repositories are accessible yet — add one on GitHub to scan it.</p>
+              )}
+              {githubStatus && githubStatus.connected && githubStatus.installationId && (
+                <a
+                  href={`https://github.com/settings/installations/${githubStatus.installationId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="self-start text-xs text-ink-faint underline-offset-2 hover:text-tier-green hover:underline"
+                >
+                  {githubStatus.repos && githubStatus.repos.length > 0 ? "Add or remove repos on GitHub" : "Add a repo on GitHub"} ↗
+                </a>
               )}
               {githubStatus?.error && <p className="text-xs text-tier-red">{githubStatus.error}</p>}
             </div>
