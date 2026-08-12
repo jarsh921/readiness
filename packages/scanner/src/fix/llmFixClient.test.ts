@@ -200,6 +200,130 @@ describe("AnthropicLlmFixClient", () => {
     expect(createMock.mock.calls[1][0].tool_choice).toEqual({ type: "auto" });
   });
 
+  describe("proposeTestFile", () => {
+    function baseTestInput(overrides: Partial<Parameters<InstanceType<typeof AnthropicLlmFixClient>["proposeTestFile"]>[0]> = {}) {
+      return {
+        findingTitle: "No automated tests found",
+        findingDetail: "No test files matching common npm conventions were found in this repo.",
+        ecosystem: "npm" as const,
+        repo: fakeRepo(),
+        ...overrides,
+      };
+    }
+
+    it("resolves immediately when the model calls propose_test_file on the first turn", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "propose_test_file",
+            input: { applicable: true, reason: null, testFilePath: "src/api/list.test.ts", testFileContent: "test content" },
+          },
+        ],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result, usage } = await client.proposeTestFile(baseTestInput());
+
+      expect(result).toEqual({ applicable: true, reason: undefined, testFilePath: "src/api/list.test.ts", testFileContent: "test content" });
+      expect(usage).toEqual({ inputTokens: 100, outputTokens: 50 });
+      expect(createMock.mock.calls[0][0].tool_choice).toEqual({ type: "auto" });
+      const toolNames = createMock.mock.calls[0][0].tools.map((t: { name: string }) => t.name);
+      expect(toolNames).toEqual(["read_file", "list_files", "propose_test_file"]);
+    });
+
+    it("explores the repo via read_file before proposing a test file", async () => {
+      createMock
+        .mockResolvedValueOnce({
+          content: [{ type: "tool_use", id: "t1", name: "read_file", input: { path: "src/api/list.ts" } }],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 200, output_tokens: 20 },
+        })
+        .mockResolvedValueOnce({
+          content: [
+            {
+              type: "tool_use",
+              id: "t2",
+              name: "propose_test_file",
+              input: { applicable: true, reason: null, testFilePath: "src/api/list.test.ts", testFileContent: "test content" },
+            },
+          ],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 300, output_tokens: 40 },
+        });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const repo = fakeRepo({ "src/api/list.ts": "export function list() {}" });
+      const { result, usage } = await client.proposeTestFile(baseTestInput({ repo }));
+
+      expect(result?.testFilePath).toBe("src/api/list.test.ts");
+      expect(usage).toEqual({ inputTokens: 500, outputTokens: 60 });
+    });
+
+    it("declines with the model's own reason when no test framework is present", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "propose_test_file",
+            input: { applicable: false, reason: "no test framework (vitest/jest) is a declared dependency yet", testFilePath: null, testFileContent: null },
+          },
+        ],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 30 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result } = await client.proposeTestFile(baseTestInput());
+
+      expect(result).toEqual({
+        applicable: false,
+        reason: "no test framework (vitest/jest) is a declared dependency yet",
+        testFilePath: undefined,
+        testFileContent: undefined,
+      });
+    });
+
+    it("forces propose_test_file once the round budget is spent, same as generateFix", async () => {
+      for (let i = 0; i < 4; i++) {
+        createMock.mockResolvedValueOnce({
+          content: [{ type: "tool_use", id: `read-${i}`, name: "read_file", input: { path: `file-${i}.txt` } }],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 10, output_tokens: 5 },
+        });
+      }
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "final", name: "propose_test_file", input: { applicable: false, reason: "gave up", testFilePath: null, testFileContent: null } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result } = await client.proposeTestFile(baseTestInput());
+
+      expect(result?.applicable).toBe(false);
+      expect(createMock).toHaveBeenCalledTimes(5);
+      expect(createMock.mock.calls[4][0].tool_choice).toEqual({ type: "tool", name: "propose_test_file" });
+    });
+
+    it("treats a malformed propose_test_file payload (missing applicable) as no usable result", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t1", name: "propose_test_file", input: { reason: "oops", testFilePath: null, testFileContent: null } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 50, output_tokens: 20 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result } = await client.proposeTestFile(baseTestInput());
+
+      expect(result).toBeUndefined();
+    });
+  });
+
   it("treats stop_reason 'refusal' as no usable result", async () => {
     createMock.mockResolvedValueOnce({
       content: [],

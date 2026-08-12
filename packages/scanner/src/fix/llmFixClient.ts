@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { RepoReader } from "@readiness/core";
+import type { Ecosystem, RepoReader } from "@readiness/core";
 import { llmFixCostOf, type LlmFixUsage } from "./llmCost.js";
 
 export interface LlmFixResult {
@@ -60,6 +60,43 @@ export interface GenerateFixOutput {
  */
 export interface LlmFixClient {
   generateFix(input: GenerateFixInput): Promise<GenerateFixOutput>;
+}
+
+export interface ProposeTestFileResult {
+  applicable: boolean;
+  /** required when applicable is false — the model's own reason for declining */
+  reason?: string;
+  /** required when applicable is true — repo-relative path for the NEW test file */
+  testFilePath?: string;
+  /** required when applicable is true — the full content of that new file */
+  testFileContent?: string;
+}
+
+export interface ProposeTestFileInput {
+  findingTitle: string;
+  findingDetail: string;
+  findingGuidance?: string;
+  /** Which ecosystem's test conventions to follow — this only ever fires for an ecosystem confirmed to have zero test files, so there's no sibling test file in the repo to imitate. */
+  ecosystem: Ecosystem;
+  /** Read-only repo access for the same read_file/list_files tools generateFix uses, to find real business logic worth testing. */
+  repo: RepoReader;
+  remainingBudgetUsd?: number;
+}
+
+export interface ProposeTestFileOutput {
+  result: ProposeTestFileResult | undefined;
+  usage: LlmFixUsage;
+}
+
+/**
+ * Separate from LlmFixClient: generateFix's whole contract (read ONE named
+ * file, propose new content for THAT SAME file) doesn't fit test-writing —
+ * there's no locator to rewrite, the job is "explore, then create a new
+ * file." Implemented on the same AnthropicLlmFixClient class below (shares
+ * the constructor/API key setup) rather than a second class.
+ */
+export interface TestWriterClient {
+  proposeTestFile(input: ProposeTestFileInput): Promise<ProposeTestFileOutput>;
 }
 
 // Full-file rewrites of code can run long relative to their char count —
@@ -143,9 +180,42 @@ const PROPOSE_FIX_TOOL: Anthropic.Tool = {
 
 const TOOLS = [READ_FILE_TOOL, LIST_FILES_TOOL, PROPOSE_FIX_TOOL];
 
+// The test-writing "final answer" — same strict-tool-call pattern as
+// PROPOSE_FIX_TOOL, but shaped for "here's a NEW file" instead of "here's
+// the rewritten content of the file you were given," since there's no
+// locator to rewrite.
+const PROPOSE_TEST_FILE_TOOL: Anthropic.Tool = {
+  name: "propose_test_file",
+  description: "Give your final answer — either a new test file to add, or why you're declining.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: {
+      applicable: { type: "boolean", description: "true if you're providing a test file in testFilePath/testFileContent; false if you're declining" },
+      reason: {
+        type: ["string", "null"],
+        description:
+          "Required (non-null) when applicable is false: your reason for declining, or — if a human could unblock you by answering one direct question — that exact question. Null when applicable is true.",
+      },
+      testFilePath: {
+        type: ["string", "null"],
+        description: "Required (non-null) when applicable is true: repo-relative path for the new test file, following this ecosystem's naming convention. Null when applicable is false.",
+      },
+      testFileContent: {
+        type: ["string", "null"],
+        description: "Required (non-null) when applicable is true: the full content of the new test file. Null when applicable is false.",
+      },
+    },
+    required: ["applicable", "reason", "testFilePath", "testFileContent"],
+    additionalProperties: false,
+  },
+};
+
+const TEST_WRITER_TOOLS = [READ_FILE_TOOL, LIST_FILES_TOOL, PROPOSE_TEST_FILE_TOOL];
+
 export const DEFAULT_LLM_FIX_MODEL = "claude-opus-5";
 
-export class AnthropicLlmFixClient implements LlmFixClient {
+export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
   private readonly client: Anthropic;
   private readonly model: string;
 
@@ -158,8 +228,36 @@ export class AnthropicLlmFixClient implements LlmFixClient {
   }
 
   async generateFix(input: GenerateFixInput): Promise<GenerateFixOutput> {
+    const { proposal, usage } = await this.runToolLoop(buildFixPrompt(input), TOOLS, "propose_fix", input.repo, input.remainingBudgetUsd);
+    return { result: proposal ? parseProposal(proposal.input) : undefined, usage };
+  }
+
+  async proposeTestFile(input: ProposeTestFileInput): Promise<ProposeTestFileOutput> {
+    const { proposal, usage } = await this.runToolLoop(
+      buildTestWriterPrompt(input),
+      TEST_WRITER_TOOLS,
+      "propose_test_file",
+      input.repo,
+      input.remainingBudgetUsd,
+    );
+    return { result: proposal ? parseTestFileProposal(proposal.input) : undefined, usage };
+  }
+
+  /**
+   * Shared read_file/list_files/round-cap/budget-cap loop — the only
+   * difference between generateFix and proposeTestFile is the prompt, the
+   * tool set, and the name of the "final answer" tool; everything about
+   * *how* the model gets to that answer (explore, then decide) is identical.
+   */
+  private async runToolLoop(
+    initialPrompt: string,
+    tools: Anthropic.Tool[],
+    finalToolName: string,
+    repo: RepoReader,
+    remainingBudgetUsd: number | undefined,
+  ): Promise<{ proposal: Anthropic.ToolUseBlock | undefined; usage: LlmFixUsage }> {
     const usage: LlmFixUsage = { inputTokens: 0, outputTokens: 0 };
-    const messages: Anthropic.MessageParam[] = [{ role: "user", content: buildFixPrompt(input) }];
+    const messages: Anthropic.MessageParam[] = [{ role: "user", content: initialPrompt }];
 
     for (let round = 0; ; round++) {
       // Same "force the final answer" trigger as the round-count cap below,
@@ -167,41 +265,39 @@ export class AnthropicLlmFixClient implements LlmFixClient {
       // rounds only — this round hasn't happened yet) against the headroom
       // it started with. Skipped entirely when the caller didn't pass a
       // budget (e.g. tests).
-      const overBudget = input.remainingBudgetUsd !== undefined && llmFixCostOf(usage) >= input.remainingBudgetUsd;
+      const overBudget = remainingBudgetUsd !== undefined && llmFixCostOf(usage) >= remainingBudgetUsd;
 
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: MAX_TOKENS,
-        tools: TOOLS,
+        tools,
         // Once a finding has spent its round budget on read_file/list_files
         // without deciding, or has burned through its cost headroom, force
         // the final tool so the loop can't run indefinitely — the model
         // must answer with whatever it's gathered.
-        tool_choice: round >= MAX_TOOL_ROUNDS || overBudget ? { type: "tool", name: "propose_fix" } : { type: "auto" },
+        tool_choice: round >= MAX_TOOL_ROUNDS || overBudget ? { type: "tool", name: finalToolName } : { type: "auto" },
         messages,
       });
 
       usage.inputTokens += response.usage.input_tokens;
       usage.outputTokens += response.usage.output_tokens;
 
-      if (response.stop_reason === "refusal") return { result: undefined, usage };
+      if (response.stop_reason === "refusal") return { proposal: undefined, usage };
 
-      const proposal = response.content.find(
-        (block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === "propose_fix",
-      );
-      if (proposal) return { result: parseProposal(proposal.input), usage };
+      const proposal = response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === finalToolName);
+      if (proposal) return { proposal, usage };
 
       const toolUseBlocks = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
       if (toolUseBlocks.length === 0) {
-        // Only text, no tool call at all, and it never reached propose_fix —
-        // same "no usable answer" outcome as a refusal or a bad parse.
-        return { result: undefined, usage };
+        // Only text, no tool call at all, and it never reached the final
+        // tool — same "no usable answer" outcome as a refusal or a bad parse.
+        return { proposal: undefined, usage };
       }
 
       messages.push({ role: "assistant", content: response.content });
       const toolResults: Anthropic.ToolResultBlockParam[] = [];
       for (const block of toolUseBlocks) {
-        toolResults.push({ type: "tool_result", tool_use_id: block.id, content: await runReadOnlyTool(block, input.repo) });
+        toolResults.push({ type: "tool_result", tool_use_id: block.id, content: await runReadOnlyTool(block, repo) });
       }
       messages.push({ role: "user", content: toolResults });
     }
@@ -239,6 +335,50 @@ function parseProposal(raw: unknown): LlmFixResult | undefined {
     reason: typeof obj.reason === "string" ? obj.reason : undefined,
     newContent: typeof obj.newContent === "string" ? obj.newContent : undefined,
   };
+}
+
+// strict:true guarantees the shape validates against PROPOSE_TEST_FILE_TOOL's
+// schema, but this still narrows `unknown` and converts the wire-level
+// null-for-"absent" fields back to ProposeTestFileResult's optional-field shape.
+function parseTestFileProposal(raw: unknown): ProposeTestFileResult | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.applicable !== "boolean") return undefined;
+  return {
+    applicable: obj.applicable,
+    reason: typeof obj.reason === "string" ? obj.reason : undefined,
+    testFilePath: typeof obj.testFilePath === "string" ? obj.testFilePath : undefined,
+    testFileContent: typeof obj.testFileContent === "string" ? obj.testFileContent : undefined,
+  };
+}
+
+const TEST_CONVENTION_HINT: Record<Ecosystem, string> = {
+  npm: "a colocated *.test.ts/*.test.js (or *.spec.ts) file next to what it tests, using whichever test runner is already a devDependency (vitest, jest, etc.) — read package.json to confirm which one and match its existing style (describe/it, assertion syntax).",
+  pip: "a test_*.py file (pytest convention) placed near what it tests or under a tests/ directory matching this repo's layout.",
+  maven: "a JUnit test class under src/test/java, mirroring the package of the class under test.",
+};
+
+function buildTestWriterPrompt(input: ProposeTestFileInput): string {
+  return [
+    "You are writing ONE new automated test file for a real production codebase that currently has zero automated tests in this ecosystem.",
+    "This will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, the test must be genuinely useful: a test that passes without actually exercising real behavior (e.g. asserting a constant equals itself, or mocking away the exact thing it claims to verify) is WORSE than no test at all, because it looks like coverage that doesn't exist. Do not write a vacuous or trivial test.",
+    "",
+    `Finding: ${input.findingTitle}`,
+    `Detail: ${input.findingDetail}`,
+    input.findingGuidance ? `Suggested approach: ${input.findingGuidance}` : undefined,
+    "",
+    "Your job, in order:",
+    "1. Use read_file / list_files to explore this repository and find ONE piece of real, meaningful logic worth testing first — a calculation, a validation rule, a data transformation, an API handler's actual behavior. Not a trivial getter, not pure styling/markup, not a third-party library's own code.",
+    "2. Confirm a usable test framework is ALREADY a declared dependency for this ecosystem (e.g. check package.json's devDependencies for vitest/jest, requirements.txt for pytest, pom.xml for JUnit/spring-boot-starter-test). Do not introduce a new test-framework dependency yourself — if none is present, decline and say so; a human needs to add one first.",
+    `3. Write ONE test file following this ecosystem's normal convention: ${TEST_CONVENTION_HINT[input.ecosystem]}`,
+    "4. The test must be runnable exactly as-is against the repo's existing dependencies — no new imports the repo doesn't already have available.",
+    "",
+    "When ready, call propose_test_file. If you found something real and meaningful to test, and a usable test framework already exists, set applicable to true with testFilePath and testFileContent (the full file, not a diff).",
+    "If there's no test framework dependency at all yet, or nothing in this repo is safely/meaningfully testable without business context you don't have, set applicable to false and explain why in reason:",
+    "- If a human with repo context could unblock you by answering ONE direct question, phrase reason as that exact question.",
+    "- Otherwise explain why in reason as a normal explanation, not a question.",
+    "Do not guess or produce a low-value placeholder test in either case — declining is the correct, safe choice.",
+  ].filter((line): line is string => line !== undefined).join("\n");
 }
 
 function buildFixPrompt(input: GenerateFixInput): string {

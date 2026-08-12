@@ -13,6 +13,7 @@ import {
   createFixPullRequest,
   findOpenFixPullRequest,
   regenerateLockfile,
+  writeTestSuiteFix,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort } from "@readiness/scoring";
 import { recordUsage } from "./entitlements";
@@ -102,26 +103,17 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   let llmFixesSkippedReason: string | undefined;
 
   if (input.includeLlmFixes && input.accountId !== undefined) {
+    const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
+    const client = new AnthropicLlmFixClient(llmFixModel());
+
     eligibleForLlm = rankByRiskReductionPerEffort(findings, { sort: "risk" })
       .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))
       .slice(0, MAX_LLM_FINDINGS_PER_PR);
 
-    if (eligibleForLlm.length === 0) {
-      llmFixesSkippedReason = "No AI-fixable findings for this repo right now.";
-    } else {
-      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
-      const llmResult = await computeLlmFixesForPR(eligibleForLlm, repo, new AnthropicLlmFixClient(llmFixModel()), budget);
+    if (eligibleForLlm.length > 0) {
+      const llmResult = await computeLlmFixesForPR(eligibleForLlm, repo, client, budget);
       llmFixResults = llmResult.fixResults;
       llmChangedFiles = llmResult.changedFiles;
-      if (llmChangedFiles.length === 0) {
-        llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
-      } else {
-        // "AI-fix PR" is the billed unit (one usage_events row per PR that
-        // ends up including at least one LLM fix), not one row per finding
-        // attempted — matches how the feature is framed to users ("15
-        // AI-fix PRs/mo"), even though actual $ cost varies per request.
-        await recordUsage(input.accountId, "llm_fix", budget.totalSpent);
-      }
 
       // Per-finding outcome, not just the aggregate — an empty changedFiles
       // result on its own doesn't say whether the model declined every
@@ -137,8 +129,38 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
           fixResult.applied ? undefined : fixResult.reason,
         );
       }
-      logWarn("lib/computeFixPR", `llm fix budget spent this request`, `$${budget.totalSpent.toFixed(4)}`);
     }
+
+    // Separate from the single-file-rewrite allowlist above: this fix picks
+    // its own target ecosystem from the WHOLE finding list (not gated by
+    // LLM_FIXABLE_CHECK_IDS/locator.file — functional.missing-test-coverage
+    // has neither), and actually installs real dependencies and runs the
+    // generated test before trusting it — unlike every other LLM fix here,
+    // "the model said it's fine" isn't good enough for a test file. Shares
+    // this same budget rather than getting its own.
+    const testFix = await writeTestSuiteFix(findings, repo, client, budget);
+    if (testFix.fixResult.findingId) {
+      llmFixResults.push(testFix.fixResult);
+      if (testFix.changedFile) llmChangedFiles.push(testFix.changedFile);
+      logWarn(
+        "lib/computeFixPR",
+        `llm test-writing fix ${testFix.fixResult.applied ? "applied" : "skipped"}`,
+        testFix.fixResult.applied ? undefined : testFix.fixResult.reason,
+      );
+    }
+
+    if (eligibleForLlm.length === 0 && !testFix.fixResult.findingId) {
+      llmFixesSkippedReason = "No AI-fixable findings for this repo right now.";
+    } else if (llmChangedFiles.length === 0) {
+      llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
+    } else {
+      // "AI-fix PR" is the billed unit (one usage_events row per PR that
+      // ends up including at least one LLM fix), not one row per finding
+      // attempted — matches how the feature is framed to users ("15
+      // AI-fix PRs/mo"), even though actual $ cost varies per request.
+      await recordUsage(input.accountId, "llm_fix", budget.totalSpent);
+    }
+    logWarn("lib/computeFixPR", `llm fix budget spent this request`, `$${budget.totalSpent.toFixed(4)}`);
   }
 
   // Merge onto the deterministic set by path rather than concatenating — the
@@ -214,9 +236,15 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   }
 
   const checkIds = [...new Set(fixableFindings.map((f) => f.checkId))];
-  const llmFixSummaries = eligibleForLlm
-    .map((finding, i) => ({ finding, result: llmFixResults[i] }))
-    .filter((entry): entry is { finding: ScoredFinding; result: FixResult } => entry.result?.applied === true);
+  // Looked up by findingId against the full findings list rather than
+  // zipped by index against eligibleForLlm — llmFixResults can now contain
+  // an entry (the test-writing fix) that was never part of eligibleForLlm's
+  // single-file-rewrite allowlist pass at all, so an index-based zip would
+  // silently drop it from this summary.
+  const llmFixSummaries = llmFixResults
+    .filter((result) => result.applied === true && result.findingId !== undefined)
+    .map((result) => ({ finding: findings.find((f) => f.id === result.findingId), result }))
+    .filter((entry): entry is { finding: Finding; result: FixResult } => entry.finding !== undefined);
 
   const { prUrl, number: prNumber } = await createFixPullRequest({
     token: input.token,
