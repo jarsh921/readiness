@@ -3,7 +3,7 @@ import type { FixResult } from "./index.js";
 import { computeHeadersInsertion } from "./addSecurityHeaders.js";
 import { ERROR_BOUNDARY_TEMPLATE } from "./addErrorBoundary.js";
 import { computeEnvExampleInsertion } from "./addEnvExample.js";
-import { computeSentryScaffoldFiles, computeSentryConfigWrap } from "./addSentryScaffold.js";
+import { computeSentryScaffoldFiles, computeSentryConfigWrap, computePythonSentryScaffold, computeMavenSentryDependencyInsert } from "./addSentryScaffold.js";
 import { computeCiWorkflowFile } from "./addCiPipelineScaffold.js";
 import { CI_CONFIG_GLOBS } from "../checks/reliability/ciPipeline.js";
 
@@ -107,44 +107,78 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
   const checkId = "observability.no-error-monitoring";
 
   const packageJsonRaw = await repo.readFile("package.json");
-  if (packageJsonRaw === undefined) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no package.json found — this fix only supports Node.js/npm projects" };
+  const requirementsRaw = await repo.readFile("requirements.txt");
+  const pomRaw = await repo.readFile("pom.xml");
+
+  if (packageJsonRaw === undefined && requirementsRaw === undefined && pomRaw === undefined) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected at the repo root" };
   }
 
-  const hasClientConfig = (await repo.readFile("sentry.client.config.ts")) !== undefined;
-  const hasServerConfig = (await repo.readFile("sentry.server.config.ts")) !== undefined;
-  const hasEdgeConfig = (await repo.readFile("sentry.edge.config.ts")) !== undefined;
-  const hasInstrumentation = (await repo.readFile("instrumentation.ts")) !== undefined || (await repo.readFile("instrumentation.js")) !== undefined;
-  const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, hasEdgeConfig, hasInstrumentation, packageJsonRaw });
+  const files: string[] = [];
+  const partialReasons: string[] = [];
 
-  const configFile = await findExistingFile(repo, NEXT_CONFIG_CANDIDATES);
-  // Read via currentContent, not repo.readFile directly — if the security-
-  // headers fix already ran this same pass and touched this file, its
-  // change lives in changedFiles, not in the (read-only, never-mutated)
-  // RepoHandle. Reading straight from repo here would silently discard that
-  // change once this fix's own result for the same path got pushed too.
-  const configContent = configFile ? await currentContent(repo, changedFiles, configFile) : undefined;
-  const configWrap = configContent !== undefined ? computeSentryConfigWrap(configContent) : { applicable: false as const, reason: "no next.config.js/.mjs/.ts found" };
+  if (packageJsonRaw !== undefined) {
+    const hasClientConfig = (await repo.readFile("sentry.client.config.ts")) !== undefined;
+    const hasServerConfig = (await repo.readFile("sentry.server.config.ts")) !== undefined;
+    const hasEdgeConfig = (await repo.readFile("sentry.edge.config.ts")) !== undefined;
+    const hasInstrumentation = (await repo.readFile("instrumentation.ts")) !== undefined || (await repo.readFile("instrumentation.js")) !== undefined;
+    const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, hasEdgeConfig, hasInstrumentation, packageJsonRaw });
 
-  if (computedFiles.length === 0 && !configWrap.applicable) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "Sentry config/dependency already present" };
+    const configFile = await findExistingFile(repo, NEXT_CONFIG_CANDIDATES);
+    // Read via currentContent, not repo.readFile directly — if the
+    // security-headers fix already ran this same pass and touched this
+    // file, its change lives in changedFiles, not in the (read-only,
+    // never-mutated) RepoHandle. Reading straight from repo here would
+    // silently discard that change once this fix's own result for the same
+    // path got pushed too.
+    const configContent = configFile ? await currentContent(repo, changedFiles, configFile) : undefined;
+    const configWrap = configContent !== undefined ? computeSentryConfigWrap(configContent) : { applicable: false as const, reason: "no next.config.js/.mjs/.ts found" };
+
+    for (const file of computedFiles) changedFiles.push({ path: file.path, newContent: file.content });
+    files.push(...computedFiles.map((f) => f.path));
+
+    if (configWrap.applicable && configFile) {
+      setChangedFile(changedFiles, configFile, configWrap.newContent);
+      files.push(configFile);
+    } else if (computedFiles.length > 0) {
+      // Same rationale as applySentryScaffoldFix: without the next.config
+      // wrap, client-side error capture silently never starts.
+      partialReasons.push(
+        `couldn't automatically wrap next.config: ${configWrap.reason}. Client-side error capture won't work until next.config's export is wrapped in withSentryConfig() — add it manually`,
+      );
+    }
   }
 
-  for (const file of computedFiles) changedFiles.push({ path: file.path, newContent: file.content });
-  const files = computedFiles.map((f) => f.path);
-
-  if (configWrap.applicable && configFile) {
-    setChangedFile(changedFiles, configFile, configWrap.newContent);
-    files.push(configFile);
+  if (requirementsRaw !== undefined) {
+    const hasInitFile = (await repo.readFile("sentry_init.py")) !== undefined;
+    for (const file of computePythonSentryScaffold({ requirementsRaw, hasInitFile })) {
+      changedFiles.push({ path: file.path, newContent: file.content });
+      files.push(file.path);
+    }
   }
 
-  // Same rationale as applySentryScaffoldFix: without the next.config wrap,
-  // client-side error capture silently never starts even with a real DSN.
-  const reason = !configWrap.applicable
-    ? `wrote ${files.length} file(s), but couldn't automatically wrap next.config: ${configWrap.reason}. Client-side error capture won't work until next.config's export is wrapped in withSentryConfig() — add it manually.`
-    : undefined;
+  if (pomRaw !== undefined) {
+    const mavenResult = computeMavenSentryDependencyInsert(pomRaw);
+    if (mavenResult.applicable) {
+      setChangedFile(changedFiles, "pom.xml", mavenResult.newContent);
+      files.push("pom.xml");
+    } else if (mavenResult.reason !== "a Sentry dependency already appears in pom.xml") {
+      partialReasons.push(`pom.xml: ${mavenResult.reason}`);
+    }
+  }
 
-  return { checkId, files, applied: true, skipped: false, reason };
+  if (files.length === 0) {
+    const reason = partialReasons.length > 0 ? partialReasons.join("; ") : "Sentry config/dependency already present";
+    return { checkId, files: [], applied: false, skipped: true, reason };
+  }
+
+  return {
+    checkId,
+    files,
+    applied: true,
+    skipped: false,
+    reason: partialReasons.length > 0 ? `wrote ${files.length} file(s), but ${partialReasons.join("; and ")}.` : undefined,
+  };
 }
 
 async function computeCiPipelineFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {

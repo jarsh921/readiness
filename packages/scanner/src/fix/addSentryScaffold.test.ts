@@ -2,7 +2,17 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applySentryScaffoldFix, CLIENT_CONFIG, SERVER_CONFIG, EDGE_CONFIG, INSTRUMENTATION_CONFIG, SENTRY_VERSION } from "./addSentryScaffold.js";
+import {
+  applySentryScaffoldFix,
+  CLIENT_CONFIG,
+  SERVER_CONFIG,
+  EDGE_CONFIG,
+  INSTRUMENTATION_CONFIG,
+  SENTRY_VERSION,
+  PYTHON_SENTRY_INIT_SNIPPET,
+  PYTHON_SENTRY_SDK_SPEC,
+  JAVA_SENTRY_VERSION,
+} from "./addSentryScaffold.js";
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -23,13 +33,13 @@ describe("applySentryScaffoldFix", () => {
     dir = undefined;
   });
 
-  it("skips with a reason when there's no package.json", async () => {
+  it("skips with a reason when no supported ecosystem is present at all", async () => {
     dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
 
     const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
 
     expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
-    expect(result.reason).toContain("no package.json");
+    expect(result.reason).toContain("no supported ecosystem");
   });
 
   it("scaffolds all config files and adds the dependency from scratch (no next.config present)", async () => {
@@ -132,6 +142,86 @@ describe("applySentryScaffoldFix", () => {
     const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
 
     expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+  });
+
+  it("scaffolds sentry-sdk in requirements.txt and a sentry_init.py for a pip-only project", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "requirements.txt"), "flask\n", "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["requirements.txt", "sentry_init.py"], reason: undefined });
+    expect(await readFile(join(dir, "requirements.txt"), "utf-8")).toBe(`flask\n${PYTHON_SENTRY_SDK_SPEC}\n`);
+    expect(await readFile(join(dir, "sentry_init.py"), "utf-8")).toBe(PYTHON_SENTRY_INIT_SNIPPET);
+  });
+
+  it("doesn't duplicate sentry-sdk in requirements.txt if already present, but still adds the init file", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "requirements.txt"), "flask\nsentry-sdk==2.1.0\n", "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result.files).toEqual(["sentry_init.py"]);
+    expect(await readFile(join(dir, "requirements.txt"), "utf-8")).toBe("flask\nsentry-sdk==2.1.0\n");
+  });
+
+  it("skips the pip path entirely once both pieces already exist", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "requirements.txt"), `flask\n${PYTHON_SENTRY_SDK_SPEC}\n`, "utf-8");
+    await writeFile(join(dir, "sentry_init.py"), "# custom init, untouched", "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+    expect(await readFile(join(dir, "sentry_init.py"), "utf-8")).toBe("# custom init, untouched");
+  });
+
+  it("inserts the Sentry dependency into pom.xml's first <dependencies> block", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    const originalPom = "<project>\n  <dependencies>\n    <dependency><groupId>junit</groupId></dependency>\n  </dependencies>\n</project>\n";
+    await writeFile(join(dir, "pom.xml"), originalPom, "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["pom.xml"], reason: undefined });
+    const newPom = await readFile(join(dir, "pom.xml"), "utf-8");
+    expect(newPom).toContain(`<artifactId>sentry</artifactId>`);
+    expect(newPom).toContain(`<version>${JAVA_SENTRY_VERSION}</version>`);
+    expect(newPom).toContain("<dependency><groupId>junit</groupId></dependency>"); // untouched existing dependency
+  });
+
+  it("skips pom.xml with a surfaced reason when there's no <dependencies> block to insert into", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "pom.xml"), "<project>\n  <dependencyManagement></dependencyManagement>\n</project>\n", "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(result.reason).toContain("no <dependencies> block");
+  });
+
+  it("skips pom.xml silently (no reason) when a Sentry dependency is already present", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(
+      join(dir, "pom.xml"),
+      "<project>\n  <dependencies>\n    <dependency><groupId>io.sentry</groupId><artifactId>sentry</artifactId></dependency>\n  </dependencies>\n</project>\n",
+      "utf-8",
+    );
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+  });
+
+  it("handles an npm+pip monorepo in one pass, scaffolding both", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name: "app" }), "utf-8");
+    await writeFile(join(dir, "requirements.txt"), "flask\n", "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result.files).toEqual(expect.arrayContaining([...ALL_SCAFFOLD_FILES, "requirements.txt", "sentry_init.py"]));
+    expect(await readFile(join(dir, "sentry_init.py"), "utf-8")).toBe(PYTHON_SENTRY_INIT_SNIPPET);
   });
 
   it("does not write to disk in dry-run mode", async () => {

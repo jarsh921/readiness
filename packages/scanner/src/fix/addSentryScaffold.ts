@@ -5,6 +5,20 @@ import { unifiedDiff } from "./diffUtil.js";
 import { findObjectLiteralAfter } from "./braceMatch.js";
 
 export const SENTRY_VERSION = "^8.0.0";
+export const PYTHON_SENTRY_SDK_SPEC = "sentry-sdk>=2.0.0";
+export const JAVA_SENTRY_VERSION = "7.14.0";
+
+export const PYTHON_SENTRY_INIT_SNIPPET = `import os
+import sentry_sdk
+
+
+def init_sentry() -> None:
+    """Call this once at your app's entrypoint, before creating your Flask/FastAPI/Django app."""
+    sentry_sdk.init(
+        dsn=os.environ.get("SENTRY_DSN", ""),
+        traces_sample_rate=1.0,
+    )
+`;
 
 export const CLIENT_CONFIG = `import * as Sentry from "@sentry/nextjs";
 
@@ -62,49 +76,88 @@ export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<F
   const checkId = "observability.no-error-monitoring";
 
   const hasPackageJson = await exists(join(opts.repoRoot, "package.json"));
-  if (!hasPackageJson) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no package.json found — this fix only supports Node.js/npm projects" };
+  const hasRequirements = await exists(join(opts.repoRoot, "requirements.txt"));
+  const hasPom = await exists(join(opts.repoRoot, "pom.xml"));
+
+  if (!hasPackageJson && !hasRequirements && !hasPom) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected at the repo root" };
   }
 
-  const hasClientConfig = await exists(join(opts.repoRoot, "sentry.client.config.ts"));
-  const hasServerConfig = await exists(join(opts.repoRoot, "sentry.server.config.ts"));
-  const hasEdgeConfig = await exists(join(opts.repoRoot, "sentry.edge.config.ts"));
-  const hasInstrumentation = (await exists(join(opts.repoRoot, "instrumentation.ts"))) || (await exists(join(opts.repoRoot, "instrumentation.js")));
-  const packageJsonRaw = await readFile(join(opts.repoRoot, "package.json"), "utf-8").catch(() => undefined);
+  const files: string[] = [];
+  const writes: Array<{ path: string; content: string }> = [];
+  const diffs: Array<{ file: string; diff: string }> = [];
+  const partialReasons: string[] = [];
 
-  const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, hasEdgeConfig, hasInstrumentation, packageJsonRaw });
-  const configWrap = await computeNextConfigWrap(opts.repoRoot);
+  if (hasPackageJson) {
+    const hasClientConfig = await exists(join(opts.repoRoot, "sentry.client.config.ts"));
+    const hasServerConfig = await exists(join(opts.repoRoot, "sentry.server.config.ts"));
+    const hasEdgeConfig = await exists(join(opts.repoRoot, "sentry.edge.config.ts"));
+    const hasInstrumentation = (await exists(join(opts.repoRoot, "instrumentation.ts"))) || (await exists(join(opts.repoRoot, "instrumentation.js")));
+    const packageJsonRaw = await readFile(join(opts.repoRoot, "package.json"), "utf-8").catch(() => undefined);
 
-  if (computedFiles.length === 0 && !configWrap.applicable) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "Sentry config/dependency already present" };
+    const computedFiles = computeSentryScaffoldFiles({ hasClientConfig, hasServerConfig, hasEdgeConfig, hasInstrumentation, packageJsonRaw });
+    const configWrap = await computeNextConfigWrap(opts.repoRoot);
+
+    for (const file of computedFiles) {
+      writes.push(file);
+      files.push(file.path);
+    }
+    if (configWrap.applicable) {
+      writes.push({ path: configWrap.configFile, content: configWrap.newContent });
+      files.push(configWrap.configFile);
+      diffs.push({ file: configWrap.configFile, diff: configWrap.diff });
+    } else if (computedFiles.length > 0) {
+      // withSentryConfig() is what actually gets sentry.client.config.ts
+      // loaded into the client bundle — without it, error capture still
+      // works server-side, but client-side capture silently never starts.
+      // Only worth mentioning if there was actually something to wrap
+      // (computedFiles.length > 0 means npm scaffolding ran at all).
+      partialReasons.push(
+        `couldn't automatically wrap next.config: ${configWrap.reason}. Client-side error capture won't work until next.config's export is wrapped in withSentryConfig() — add it manually`,
+      );
+    }
+  }
+
+  if (hasRequirements) {
+    const requirementsRaw = await readFile(join(opts.repoRoot, "requirements.txt"), "utf-8").catch(() => undefined);
+    const hasInitFile = await exists(join(opts.repoRoot, "sentry_init.py"));
+    for (const file of computePythonSentryScaffold({ requirementsRaw, hasInitFile })) {
+      writes.push(file);
+      files.push(file.path);
+    }
+  }
+
+  if (hasPom) {
+    const pomRaw = await readFile(join(opts.repoRoot, "pom.xml"), "utf-8").catch(() => "");
+    const mavenResult = computeMavenSentryDependencyInsert(pomRaw);
+    if (mavenResult.applicable) {
+      writes.push({ path: "pom.xml", content: mavenResult.newContent });
+      files.push("pom.xml");
+    } else if (mavenResult.reason !== "a Sentry dependency already appears in pom.xml") {
+      // Only surface the "couldn't insert" case, not "already present" —
+      // the latter is expected/silent, same as the npm/pip paths finding
+      // nothing missing.
+      partialReasons.push(`pom.xml: ${mavenResult.reason}`);
+    }
+  }
+
+  if (files.length === 0) {
+    const reason = partialReasons.length > 0 ? partialReasons.join("; ") : "Sentry config/dependency already present";
+    return { checkId, files: [], applied: false, skipped: true, reason };
   }
 
   if (!opts.dryRun) {
-    for (const file of computedFiles) {
-      await writeFile(join(opts.repoRoot, file.path), file.content, "utf-8");
-    }
-    if (configWrap.applicable) {
-      await writeFile(join(opts.repoRoot, configWrap.configFile), configWrap.newContent, "utf-8");
-    }
+    for (const w of writes) await writeFile(join(opts.repoRoot, w.path), w.content, "utf-8");
   }
 
-  const files = computedFiles.map((f) => f.path);
-  const diffs: Array<{ file: string; diff: string }> = [];
-  if (configWrap.applicable) {
-    files.push(configWrap.configFile);
-    diffs.push({ file: configWrap.configFile, diff: configWrap.diff });
-  }
-
-  // withSentryConfig() is what actually gets sentry.client.config.ts loaded
-  // into the client bundle — without it, error capture still works
-  // server-side (instrumentation.ts doesn't depend on next.config at all),
-  // but client-side capture silently never starts. Surface that clearly
-  // rather than silently shipping a half-working fix.
-  const reason = !configWrap.applicable
-    ? `wrote ${files.length} file(s), but couldn't automatically wrap next.config: ${configWrap.reason}. Client-side error capture won't work until next.config's export is wrapped in withSentryConfig() — add it manually.`
-    : undefined;
-
-  return { checkId, files, applied: !opts.dryRun, skipped: false, reason, diffs: diffs.length > 0 ? diffs : undefined };
+  return {
+    checkId,
+    files,
+    applied: !opts.dryRun,
+    skipped: false,
+    reason: partialReasons.length > 0 ? `wrote ${files.length} file(s), but ${partialReasons.join("; and ")}.` : undefined,
+    diffs: diffs.length > 0 ? diffs : undefined,
+  };
 }
 
 export interface SentryScaffoldFile {
@@ -138,6 +191,64 @@ export function computeSentryScaffoldFiles(opts: {
   }
 
   return files;
+}
+
+/**
+ * Pure — no I/O. Root-level requirements.txt only (same single-app-at-root
+ * scope as the npm scaffold above, not a new limitation) — appends the SDK
+ * dependency if missing and always writes a standalone init snippet the
+ * human wires in themselves. Deliberately doesn't try to guess WHERE to
+ * call it (Flask/FastAPI/Django/a plain script all differ) — same
+ * conservative "don't guess business/app structure" posture as
+ * security.missing-rls staying manual.
+ */
+export function computePythonSentryScaffold(opts: { requirementsRaw?: string; hasInitFile: boolean }): SentryScaffoldFile[] {
+  const files: SentryScaffoldFile[] = [];
+
+  if (opts.requirementsRaw !== undefined && !/sentry-sdk/i.test(opts.requirementsRaw)) {
+    const withoutTrailingBlank = opts.requirementsRaw.replace(/\s*$/, "");
+    const newContent = (withoutTrailingBlank ? withoutTrailingBlank + "\n" : "") + `${PYTHON_SENTRY_SDK_SPEC}\n`;
+    files.push({ path: "requirements.txt", content: newContent });
+  }
+
+  if (!opts.hasInitFile) {
+    files.push({ path: "sentry_init.py", content: PYTHON_SENTRY_INIT_SNIPPET });
+  }
+
+  return files;
+}
+
+export interface MavenSentryDependencyResult {
+  applicable: boolean;
+  reason?: string;
+  newContent: string;
+}
+
+/**
+ * Pure — no I/O. Additive-only: inserts a <dependency> block right after
+ * the first <dependencies> tag, same "safe, minimal, decline rather than
+ * guess" contract as computeSentryConfigWrap below — a regex match, not a
+ * real XML parse, so a pom with no top-level <dependencies> block (e.g. a
+ * parent-only pom with just <dependencyManagement>) declines rather than
+ * risk inserting somewhere wrong. Deliberately doesn't scaffold an actual
+ * Sentry.init() call anywhere — unlike Next.js's fixed app-root convention
+ * or a loose Python script, a Java source file's location is dictated by
+ * its package declaration, which nothing here can safely guess.
+ */
+export function computeMavenSentryDependencyInsert(pomContent: string): MavenSentryDependencyResult {
+  if (/io\.sentry/i.test(pomContent)) {
+    return { applicable: false, reason: "a Sentry dependency already appears in pom.xml", newContent: pomContent };
+  }
+
+  const match = /<dependencies>/.exec(pomContent);
+  if (!match) {
+    return { applicable: false, reason: "no <dependencies> block found in pom.xml — add the Sentry dependency manually", newContent: pomContent };
+  }
+
+  const insertAt = match.index + match[0].length;
+  const dependencyBlock = `\n    <dependency>\n      <groupId>io.sentry</groupId>\n      <artifactId>sentry</artifactId>\n      <version>${JAVA_SENTRY_VERSION}</version>\n    </dependency>`;
+  const newContent = pomContent.slice(0, insertAt) + dependencyBlock + pomContent.slice(insertAt);
+  return { applicable: true, newContent };
 }
 
 interface ComputeWrapResult {

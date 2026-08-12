@@ -114,12 +114,28 @@ describe("computeFixesForPR", () => {
     expect(JSON.parse(pkg!.newContent).dependencies["@sentry/nextjs"]).toBe("^8.0.0");
   });
 
-  it("skips the Sentry fix when there's no package.json", async () => {
+  it("skips the Sentry fix when no supported ecosystem is present at all", async () => {
     const repo = fakeRepo({});
     const { fixResults, changedFiles } = await computeFixesForPR([finding("observability.no-error-monitoring")], repo);
 
-    expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, reason: expect.stringContaining("no package.json") });
+    expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, reason: expect.stringContaining("no supported ecosystem") });
     expect(changedFiles).toHaveLength(0);
+  });
+
+  it("scaffolds sentry-sdk + sentry_init.py for a pip-only project", async () => {
+    const repo = fakeRepo({ "requirements.txt": "flask\n" });
+    const { fixResults, changedFiles } = await computeFixesForPR([finding("observability.no-error-monitoring")], repo);
+
+    expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: ["requirements.txt", "sentry_init.py"] });
+    expect(changedFiles.find((f) => f.path === "requirements.txt")?.newContent).toContain("sentry-sdk");
+  });
+
+  it("inserts the Sentry dependency into pom.xml's first <dependencies> block", async () => {
+    const repo = fakeRepo({ "pom.xml": "<project>\n  <dependencies>\n  </dependencies>\n</project>\n" });
+    const { fixResults, changedFiles } = await computeFixesForPR([finding("observability.no-error-monitoring")], repo);
+
+    expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: ["pom.xml"] });
+    expect(changedFiles[0].newContent).toContain("io.sentry");
   });
 
   it("computes all five fixes together when all five checkIds are present", async () => {

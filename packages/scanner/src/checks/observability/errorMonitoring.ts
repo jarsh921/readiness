@@ -10,9 +10,19 @@ export const errorMonitoringCheck: Check = {
     if (input.ctx.passiveSignals.hasSentryDep) return [];
 
     const confidence = input.ctx.target.hasRepo ? 0.85 : 0.5;
-    // The scaffold fix only knows how to write Next.js/npm Sentry config —
-    // don't claim it's available (or green-tier) for other ecosystems.
-    const npmDetected = input.ctx.passiveSignals.detectedEcosystems.includes("npm");
+    // The scaffold fix knows how to write npm/Next.js, pip, and Maven
+    // Sentry wiring (addSentryScaffold.ts) — don't claim it's available (or
+    // green-tier) for anything else.
+    const ecosystems = input.ctx.passiveSignals.detectedEcosystems;
+    const npmDetected = ecosystems.includes("npm");
+    const pipDetected = ecosystems.includes("pip");
+    const mavenDetected = ecosystems.includes("maven");
+    const hasSupportedEcosystem = npmDetected || pipDetected || mavenDetected;
+
+    const guidanceParts: string[] = [];
+    if (npmDetected) guidanceParts.push("scaffold Sentry config files and add @sentry/nextjs to package.json (then run npm install and set a real DSN)");
+    if (pipDetected) guidanceParts.push("add sentry-sdk to requirements.txt and a sentry_init.py you call once at startup (then set a real DSN)");
+    if (mavenDetected) guidanceParts.push("add the io.sentry:sentry dependency to pom.xml (you'll still need to call Sentry.init() yourself and set a real DSN)");
 
     return [
       {
@@ -24,13 +34,13 @@ export const errorMonitoringCheck: Check = {
         severity: 6,
         confidence,
         applicability: 1,
-        remediationTier: npmDetected ? "green" : "yellow",
+        remediationTier: hasSupportedEcosystem ? "green" : "yellow",
         remediation: {
           summary: "Add Sentry (or an equivalent error-monitoring service).",
-          fixAvailable: npmDetected,
-          guidance: npmDetected
-            ? "Run with --fix --repo <path> to scaffold Sentry config files and add @sentry/nextjs to package.json. You'll still need to run npm install and set a real DSN."
-            : "Add the Sentry SDK for your stack (sentry-sdk for Python, a Sentry Java/Spring starter for Maven) and configure a DSN.",
+          fixAvailable: hasSupportedEcosystem,
+          guidance: hasSupportedEcosystem
+            ? `Run with --fix --repo <path> to ${guidanceParts.join("; ")}.`
+            : "Add the Sentry SDK for your stack and configure a DSN.",
         },
       },
     ];
