@@ -63,7 +63,7 @@ describe("computeFixPR", () => {
     computeLlmFixesForPRMock.mockReset().mockResolvedValue({ fixResults: [], changedFiles: [] });
     createFixPullRequestMock.mockReset().mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/9", branchName: "readiness-fixes-x", number: 9 });
     regenerateLockfileMock.mockReset();
-    writeTestSuiteFixMock.mockReset().mockResolvedValue({ fixResult: { checkId: "functional.missing-test-coverage", files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" } });
+    writeTestSuiteFixMock.mockReset().mockResolvedValue({ fixResult: { checkId: "functional.missing-test-coverage", files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" }, changedFiles: [] });
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
@@ -358,7 +358,7 @@ describe("computeFixPR", () => {
     });
     writeTestSuiteFixMock.mockResolvedValue({
       fixResult: { checkId: "functional.missing-test-coverage", findingId: "functional.missing-test-coverage:no-tests:npm", files: ["src/api/list.test.ts"], applied: true, skipped: false },
-      changedFile: { path: "src/api/list.test.ts", newContent: "test content" },
+      changedFiles: [{ path: "src/api/list.test.ts", newContent: "test content" }],
     });
 
     const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
@@ -405,6 +405,7 @@ describe("computeFixPR", () => {
         skipped: true,
         reason: "no test framework dependency found",
       },
+      changedFiles: [],
     });
 
     const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });

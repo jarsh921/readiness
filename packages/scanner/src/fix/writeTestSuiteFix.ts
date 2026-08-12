@@ -13,10 +13,19 @@ import { allDependencyNames } from "../repo/allDependencyNames.js";
 const CHECK_ID = "functional.missing-test-coverage";
 const NPM_TEST_FRAMEWORKS = ["vitest", "jest", "mocha", "ava", "tap"];
 const MAVEN_TEST_MARKERS = ["junit", "spring-boot-starter-test"];
+const NPM_DEFAULT_FRAMEWORK_SPEC = { name: "vitest", version: "^2.0.0" };
+const PYTHON_PYTEST_SPEC = "pytest>=8.0.0";
 
 export interface WriteTestSuiteFixResult {
   fixResult: FixResult;
-  changedFile?: FixedFile;
+  changedFiles: FixedFile[];
+}
+
+interface EnsureTestFrameworkResult {
+  applicable: boolean;
+  reason?: string;
+  /** Files that add the framework — empty when it was already present, i.e. nothing to add. */
+  files: FixedFile[];
 }
 
 /**
@@ -28,6 +37,13 @@ export interface WriteTestSuiteFixResult {
  * behavior is worse than no test (looks like coverage that doesn't exist),
  * so "the model said it's fine" isn't good enough here the way it is for a
  * config scaffold.
+ *
+ * Also adds a test framework dependency itself when none is present yet
+ * (npm: vitest; pip: pytest; Maven: spring-boot-starter-test, but ONLY for
+ * an already-Spring-Boot project — see ensureTestFramework). Found live: a
+ * repo with zero tests almost always also has zero test framework, so
+ * requiring one to pre-exist made this fix inapplicable to nearly every
+ * real repo it was built for.
  *
  * Only the unit/integration "no tests at all" finding variant — the e2e
  * variant (functional.missing-test-coverage:no-e2e:npm) needs an entirely
@@ -43,13 +59,13 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
   const prefix = `${CHECK_ID}:no-tests:`;
   const candidate = findings.find((f) => f.id.startsWith(prefix));
   if (!candidate) {
-    return { fixResult: { checkId: CHECK_ID, files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" } };
+    return { fixResult: { checkId: CHECK_ID, files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" }, changedFiles: [] };
   }
 
   const ecosystem = candidate.id.slice(prefix.length) as Ecosystem;
 
-  const hasFramework = await hasTestFramework(repo, ecosystem);
-  if (!hasFramework) {
+  const framework = await ensureTestFramework(repo, ecosystem);
+  if (!framework.applicable) {
     return {
       fixResult: {
         checkId: CHECK_ID,
@@ -57,8 +73,10 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
         files: [],
         applied: false,
         skipped: true,
-        reason: `no test framework dependency found for ${ecosystem} — add one (vitest/jest, pytest, or JUnit) before an automated test can be written and verified`,
+        reason: framework.reason,
+        declineNeedsHumanInput: true,
       },
+      changedFiles: [],
     };
   }
 
@@ -66,13 +84,22 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
   // shouldn't materialize a repo and install dependencies just to discard
   // the result.
   if (!budget.hasBudget()) {
-    return { fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" } };
+    return { fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" }, changedFiles: [] };
   }
 
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), "readiness-testwriter-"));
     await materializeRepoToDisk(repo, dir);
+
+    // Apply the framework-addition change(s) to the REAL materialized copy
+    // before installing, so the new dependency is actually present for
+    // installDependencies/runTests below — these only become part of the
+    // fix's own returned changedFiles once everything else succeeds too
+    // (see the final return), so a later failure discards them cleanly.
+    for (const file of framework.files) {
+      await writeRepoFile(dir, file.path, file.newContent);
+    }
 
     const install = await installDependencies(dir, ecosystem);
     if (!install.ok) {
@@ -85,6 +112,7 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
           skipped: true,
           reason: `couldn't install dependencies to write and verify a real test: ${install.error ?? "unknown error"}`,
         },
+        changedFiles: [],
       };
     }
 
@@ -101,7 +129,7 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
     budget.record(usage);
 
     if (!proposal) {
-      return { fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
+      return { fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [], applied: false, skipped: true, reason: "model declined or returned an unusable response" }, changedFiles: [] };
     }
     if (!proposal.applicable || !proposal.testFilePath || !proposal.testFileContent) {
       return {
@@ -114,12 +142,11 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
           reason: proposal.reason ?? "model determined no test could be safely written",
           declineNeedsHumanInput: true,
         },
+        changedFiles: [],
       };
     }
 
-    const testFilePath = join(dir, proposal.testFilePath);
-    await mkdir(dirname(testFilePath), { recursive: true });
-    await writeFile(testFilePath, proposal.testFileContent, "utf-8");
+    await writeRepoFile(dir, proposal.testFilePath, proposal.testFileContent);
 
     const testRun = await runTests(dir, ecosystem);
     if (!testRun.ok) {
@@ -132,26 +159,132 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
           skipped: true,
           reason: `generated a test, but it didn't pass when actually run — declining rather than opening a PR with a broken test (${testRun.error ?? testRun.stderr.slice(0, 300)})`,
         },
+        changedFiles: [],
       };
     }
 
+    const testFile: FixedFile = { path: proposal.testFilePath, newContent: proposal.testFileContent };
+    const changedFiles = [...framework.files, testFile];
+
     return {
-      fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [proposal.testFilePath], applied: true, skipped: false },
-      changedFile: { path: proposal.testFilePath, newContent: proposal.testFileContent },
+      fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: changedFiles.map((f) => f.path), applied: true, skipped: false },
+      changedFiles,
     };
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-async function hasTestFramework(repo: RepoHandle, ecosystem: Ecosystem): Promise<boolean> {
+async function writeRepoFile(dir: string, path: string, content: string): Promise<void> {
+  const fullPath = join(dir, path);
+  await mkdir(dirname(fullPath), { recursive: true });
+  await writeFile(fullPath, content, "utf-8");
+}
+
+/**
+ * Pure decision, no I/O beyond reading via `repo`. When the ecosystem
+ * already has a usable test framework, returns applicable:true with an
+ * empty files array (nothing to add). Otherwise decides whether adding one
+ * is safe:
+ * - npm: adds vitest as a devDependency + a "test" script — but only when
+ *   no "test" script exists yet. An existing script (even a CRA-style
+ *   placeholder) means something is already configured there; guessing
+ *   whether it's safe to overwrite is exactly the kind of guess this
+ *   codebase avoids elsewhere.
+ * - pip: always safe to append pytest to requirements.txt — there's no
+ *   competing "script" concept to conflict with.
+ * - Maven: ONLY for an already-Spring-Boot project (spring-boot-starter-*
+ *   already present) — its parent POM manages spring-boot-starter-test's
+ *   version and already wires up surefire correctly. A plain (non-Spring)
+ *   Maven project's surefire/JUnit-version wiring varies too much to add
+ *   blindly without risking a pom that LOOKS fine but doesn't actually run
+ *   the new test — stays a manual finding.
+ */
+async function ensureTestFramework(repo: RepoHandle, ecosystem: Ecosystem): Promise<EnsureTestFrameworkResult> {
   if (ecosystem === "npm") {
     const deps = await allDependencyNames(repo);
-    return NPM_TEST_FRAMEWORKS.some((name) => deps.has(name));
+    if (NPM_TEST_FRAMEWORKS.some((name) => deps.has(name))) return { applicable: true, files: [] };
+
+    const packageJsonRaw = await repo.readFile("package.json");
+    if (packageJsonRaw === undefined) return { applicable: false, reason: "no package.json found", files: [] };
+
+    let pkg: Record<string, unknown>;
+    try {
+      pkg = JSON.parse(packageJsonRaw);
+    } catch {
+      return { applicable: false, reason: "package.json isn't valid JSON", files: [] };
+    }
+
+    const scripts = { ...((pkg.scripts as Record<string, string> | undefined) ?? {}) };
+    if (scripts.test) {
+      return {
+        applicable: false,
+        reason: 'a "test" script already exists in package.json but doesn\'t use a known test framework — add one (vitest/jest) manually',
+        files: [],
+      };
+    }
+
+    const devDependencies = { ...((pkg.devDependencies as Record<string, string> | undefined) ?? {}) };
+    devDependencies[NPM_DEFAULT_FRAMEWORK_SPEC.name] = NPM_DEFAULT_FRAMEWORK_SPEC.version;
+    pkg.devDependencies = devDependencies;
+    scripts.test = "vitest run";
+    pkg.scripts = scripts;
+
+    return { applicable: true, files: [{ path: "package.json", newContent: JSON.stringify(pkg, null, 2) + "\n" }] };
   }
+
   if (ecosystem === "pip") {
     const raw = await repo.readFile("requirements.txt");
-    return raw !== undefined && /pytest/i.test(raw);
+    if (raw !== undefined && /pytest/i.test(raw)) return { applicable: true, files: [] };
+    if (raw === undefined) return { applicable: false, reason: "no requirements.txt found at the repo root", files: [] };
+
+    const newContent = `${raw.replace(/\s*$/, "")}\n${PYTHON_PYTEST_SPEC}\n`;
+    return { applicable: true, files: [{ path: "requirements.txt", newContent }] };
   }
-  return [...repo.mavenAllCoordinates].some((coord) => MAVEN_TEST_MARKERS.some((marker) => coord.toLowerCase().includes(marker)));
+
+  // maven
+  const coords = [...repo.mavenAllCoordinates];
+  if (coords.some((coord) => MAVEN_TEST_MARKERS.some((marker) => coord.toLowerCase().includes(marker)))) {
+    return { applicable: true, files: [] };
+  }
+
+  const isSpringBoot = coords.some((coord) => coord.toLowerCase().includes("spring-boot"));
+  if (!isSpringBoot) {
+    return {
+      applicable: false,
+      reason: "no JUnit/spring-boot-starter-test dependency found, and this isn't a Spring Boot project — safely wiring up a test runner (surefire/JUnit version) for an arbitrary Maven project isn't something this can guess correctly; add one manually",
+      files: [],
+    };
+  }
+
+  const pomRaw = await repo.readFile("pom.xml");
+  if (pomRaw === undefined) return { applicable: false, reason: "no pom.xml found", files: [] };
+
+  const insert = computeMavenTestStarterInsert(pomRaw);
+  if (!insert.applicable) return { applicable: false, reason: insert.reason, files: [] };
+  return { applicable: true, files: [{ path: "pom.xml", newContent: insert.newContent }] };
+}
+
+interface MavenInsertResult {
+  applicable: boolean;
+  reason?: string;
+  newContent: string;
+}
+
+/**
+ * No explicit <version> — under spring-boot-starter-parent (already
+ * confirmed present by the isSpringBoot check above), Spring Boot's own BOM
+ * manages every spring-boot-starter-* artifact's version; pinning one here
+ * would fight that instead of relying on it.
+ */
+function computeMavenTestStarterInsert(pomContent: string): MavenInsertResult {
+  const match = /<dependencies>/.exec(pomContent);
+  if (!match) {
+    return { applicable: false, reason: "no <dependencies> block found in pom.xml — add spring-boot-starter-test manually", newContent: pomContent };
+  }
+
+  const insertAt = match.index + match[0].length;
+  const block = "\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-test</artifactId>\n      <scope>test</scope>\n    </dependency>";
+  const newContent = pomContent.slice(0, insertAt) + block + pomContent.slice(insertAt);
+  return { applicable: true, newContent };
 }

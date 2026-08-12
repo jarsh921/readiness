@@ -141,7 +141,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     const testFix = await writeTestSuiteFix(findings, repo, client, budget);
     if (testFix.fixResult.findingId) {
       llmFixResults.push(testFix.fixResult);
-      if (testFix.changedFile) llmChangedFiles.push(testFix.changedFile);
+      llmChangedFiles.push(...testFix.changedFiles);
       logWarn(
         "lib/computeFixPR",
         `llm test-writing fix ${testFix.fixResult.applied ? "applied" : "skipped"}`,
