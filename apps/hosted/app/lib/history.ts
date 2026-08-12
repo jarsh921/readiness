@@ -26,6 +26,14 @@ export interface HistoryEntry {
   timestamp: number;
   target: string;
   response: ScanResponse;
+  /**
+   * The connected GitHub repo this scan targeted, when it had one —
+   * separate from `target` (a fuzzy joined display string that can also
+   * include a URL and/or a filename) so a per-entry "Open PR with fixes"
+   * button has a reliable "owner/repo" to act on without re-parsing it.
+   * Undefined for a URL-only or zip-upload scan with no repo involved.
+   */
+  githubRepo?: string;
 }
 
 const STORAGE_KEY = "readiness.hosted.scanHistory";
@@ -47,8 +55,8 @@ export function loadHistory(): HistoryEntry[] {
   }
 }
 
-export function saveHistoryEntry(target: string, response: ScanResponse): HistoryEntry[] {
-  const entry: HistoryEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), target, response };
+export function saveHistoryEntry(target: string, response: ScanResponse, githubRepo?: string): HistoryEntry[] {
+  const entry: HistoryEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), target, response, githubRepo };
   const next = [entry, ...loadHistory()].slice(0, MAX_ENTRIES);
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

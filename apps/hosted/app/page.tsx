@@ -90,7 +90,7 @@ export default function Home() {
         const scanResponse = data as ScanResponse;
         setResult(scanResponse);
         const target = [params.url, params.file?.name, params.githubRepo].filter(Boolean).join(" + ") || "scan";
-        const nextHistory = saveHistoryEntry(target, scanResponse);
+        const nextHistory = saveHistoryEntry(target, scanResponse, params.githubRepo);
         setHistory(nextHistory);
         setCurrentHistoryEntryId(nextHistory[0]?.id);
         scanSucceeded = true;
