@@ -51,7 +51,25 @@ export function CreateFixPrPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo, includeLlmFixes }),
       });
-      const data = await response.json();
+
+      // A platform-level failure (function timeout, gateway error) returns
+      // an HTML/plain-text page, not JSON — response.json() would throw an
+      // opaque "Unexpected token..." parse error on that. Read the body as
+      // text first and parse it ourselves so that case gets a readable
+      // message instead. Found live: this genuinely happened (a real
+      // 120s function timeout on a large repo with AI fixes enabled).
+      const raw = await response.text();
+      let data: CreateFixPrResponse & { error?: string };
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        setError(
+          response.ok
+            ? "The server returned an unexpected response. Try again in a moment."
+            : `The request failed (${response.status}) before it could finish — this can happen on a large repo with AI fixes enabled. Try again, or uncheck AI-generated fixes and open a plain fix PR instead.`,
+        );
+        return;
+      }
 
       if (!response.ok) {
         setError(data.error ?? "Couldn't open a fix PR.");

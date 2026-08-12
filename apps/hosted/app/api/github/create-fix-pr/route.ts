@@ -9,10 +9,16 @@ import { logError, logWarn } from "../../../lib/log";
 
 export const runtime = "nodejs";
 // A repo fetch + full scan + a handful of GitHub write calls, now
-// potentially with several sequential LLM fix-generation calls on top —
-// same generous-headroom reasoning as api/agent-test/route.ts's own bump to
-// 120 for a sequential-LLM-calls workload.
-export const maxDuration = 120;
+// potentially with several sequential LLM fix-generation calls on top, plus
+// (since regenerateLockfile.ts) a real npm subprocess call over the
+// network when a fix touches package.json. Found live: 120 wasn't enough
+// for a real repo (a React Native app with a large lockfile) with
+// AI-generated fixes enabled — it hit Vercel's own hard timeout, which
+// returns an HTML error page instead of JSON and broke the client's
+// `response.json()` parse. webhook/route.ts's push-triggered path already
+// runs this same computeFixPR/regenerateLockfile work at maxDuration=300
+// with no issues, so match that here instead of the old 120.
+export const maxDuration = 300;
 
 export async function POST(request: NextRequest) {
   let body: { owner?: unknown; repo?: unknown; includeLlmFixes?: unknown };
