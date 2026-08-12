@@ -32,4 +32,16 @@ describe("LlmFixBudget", () => {
     budget.record({ inputTokens: 200_000, outputTokens: 0 }); // $1.00 exactly
     expect(budget.hasBudget()).toBe(false);
   });
+
+  it("remaining() reflects the ceiling minus spend so far", () => {
+    const budget = new LlmFixBudget(1);
+    budget.record({ inputTokens: 100_000, outputTokens: 0 }); // $0.50
+    expect(budget.remaining()).toBeCloseTo(0.5, 6);
+  });
+
+  it("remaining() never goes negative even if spend overshoots the ceiling", () => {
+    const budget = new LlmFixBudget(1);
+    budget.record({ inputTokens: 1_000_000, outputTokens: 0 }); // $5.00, well over
+    expect(budget.remaining()).toBe(0);
+  });
 });

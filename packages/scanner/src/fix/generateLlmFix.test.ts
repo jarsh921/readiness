@@ -69,6 +69,20 @@ describe("generateLlmFix", () => {
     expect(budget.totalSpent).toBeGreaterThan(0);
   });
 
+  it("passes the budget's remaining headroom to the client, not just a spent/unspent boolean", async () => {
+    const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: true, newContent: "fixed" },
+      usage: { inputTokens: 1000, outputTokens: 200 },
+    });
+    const budget = new LlmFixBudget(1);
+    budget.record({ inputTokens: 100_000, outputTokens: 0 }); // $0.50 already spent by an earlier finding in this PR
+
+    await generateLlmFix(finding(), repo, client, budget);
+
+    expect(client.calls[0].remainingBudgetUsd).toBeCloseTo(0.5, 6);
+  });
+
   it("skips with the model's own reason when applicable is false", async () => {
     const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
     const client = new FakeLlmFixClient({

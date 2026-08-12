@@ -35,4 +35,9 @@ export class LlmFixBudget {
   hasBudget(): boolean {
     return this.spent < this.ceilingUsd;
   }
+
+  /** Headroom left in this PR's shared ceiling, before the finding about to start has spent anything of its own. Never negative. */
+  remaining(): number {
+    return Math.max(0, this.ceilingUsd - this.spent);
+  }
 }

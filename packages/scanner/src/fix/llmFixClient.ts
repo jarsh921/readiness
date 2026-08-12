@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { RepoReader } from "@readiness/core";
-import type { LlmFixUsage } from "./llmCost.js";
+import { llmFixCostOf, type LlmFixUsage } from "./llmCost.js";
 
 export interface LlmFixResult {
   applicable: boolean;
@@ -32,6 +32,18 @@ export interface GenerateFixInput {
    * never needs dependency-version maps or package.json.
    */
   repo: RepoReader;
+  /**
+   * Headroom (USD) left in this PR's shared budget before this finding
+   * starts. generateFix tracks its OWN running cost across tool-use rounds
+   * against this and forces a final answer once it would be exceeded —
+   * without this, a single finding's multi-round exploration had no cost
+   * check at all until the whole call returned (the shared LlmFixBudget is
+   * only updated after generateFix resolves), so one finding reading
+   * several large files across MAX_TOOL_ROUNDS could spend well past the
+   * intended per-PR ceiling before anything noticed. Optional so tests that
+   * don't care about budget enforcement can omit it (no cap applied).
+   */
+  remainingBudgetUsd?: number;
 }
 
 export interface GenerateFixOutput {
@@ -150,14 +162,22 @@ export class AnthropicLlmFixClient implements LlmFixClient {
     const messages: Anthropic.MessageParam[] = [{ role: "user", content: buildFixPrompt(input) }];
 
     for (let round = 0; ; round++) {
+      // Same "force the final answer" trigger as the round-count cap below,
+      // but cost-based: this finding's own cumulative spend so far (prior
+      // rounds only — this round hasn't happened yet) against the headroom
+      // it started with. Skipped entirely when the caller didn't pass a
+      // budget (e.g. tests).
+      const overBudget = input.remainingBudgetUsd !== undefined && llmFixCostOf(usage) >= input.remainingBudgetUsd;
+
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: MAX_TOKENS,
         tools: TOOLS,
         // Once a finding has spent its round budget on read_file/list_files
-        // without deciding, force the final tool so the loop can't run
-        // indefinitely — the model must answer with whatever it's gathered.
-        tool_choice: round >= MAX_TOOL_ROUNDS ? { type: "tool", name: "propose_fix" } : { type: "auto" },
+        // without deciding, or has burned through its cost headroom, force
+        // the final tool so the loop can't run indefinitely — the model
+        // must answer with whatever it's gathered.
+        tool_choice: round >= MAX_TOOL_ROUNDS || overBudget ? { type: "tool", name: "propose_fix" } : { type: "auto" },
         messages,
       });
 

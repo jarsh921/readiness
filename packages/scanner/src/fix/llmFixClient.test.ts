@@ -144,6 +144,62 @@ describe("AnthropicLlmFixClient", () => {
     expect(createMock.mock.calls[4][0].tool_choice).toEqual({ type: "tool", name: "propose_fix" });
   });
 
+  it("forces propose_fix early once cumulative cost would exceed the remaining per-PR budget, even under the round cap", async () => {
+    createMock
+      .mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "read-0", name: "read_file", input: { path: "big.json" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100_000, output_tokens: 0 }, // $0.50 worth at opus-5 rates
+      })
+      .mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "final", name: "propose_fix", input: { applicable: false, reason: "budget spent", newContent: null } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+    const client = new AnthropicLlmFixClient("claude-opus-5");
+    const { result } = await client.generateFix(baseInput({ repo: fakeRepo({ "big.json": "{}" }), remainingBudgetUsd: 0.4 }));
+
+    expect(result).toEqual({ applicable: false, reason: "budget spent", newContent: undefined });
+    // Stopped after 2 calls, well short of the 4-round cap — the cost check
+    // fired, not the round-count check.
+    expect(createMock).toHaveBeenCalledTimes(2);
+    expect(createMock.mock.calls[0][0].tool_choice).toEqual({ type: "auto" });
+    expect(createMock.mock.calls[1][0].tool_choice).toEqual({ type: "tool", name: "propose_fix" });
+  });
+
+  it("forces propose_fix on the very first round when there's no budget left at all (a prior finding already spent it)", async () => {
+    createMock.mockResolvedValueOnce({
+      content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: false, reason: "no budget left", newContent: null } }],
+      stop_reason: "tool_use",
+      usage: { input_tokens: 10, output_tokens: 5 },
+    });
+
+    const client = new AnthropicLlmFixClient("claude-opus-5");
+    await client.generateFix(baseInput({ remainingBudgetUsd: 0 }));
+
+    expect(createMock.mock.calls[0][0].tool_choice).toEqual({ type: "tool", name: "propose_fix" });
+  });
+
+  it("never forces propose_fix on cost grounds when remainingBudgetUsd is omitted", async () => {
+    createMock
+      .mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "read-0", name: "read_file", input: { path: "big.json" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100_000_000, output_tokens: 0 }, // absurdly large — would blow any real budget
+      })
+      .mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t2", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+    const client = new AnthropicLlmFixClient("claude-opus-5");
+    await client.generateFix(baseInput({ repo: fakeRepo({ "big.json": "{}" }) }));
+
+    expect(createMock.mock.calls[1][0].tool_choice).toEqual({ type: "auto" });
+  });
+
   it("treats stop_reason 'refusal' as no usable result", async () => {
     createMock.mockResolvedValueOnce({
       content: [],
