@@ -32,13 +32,28 @@ export function CreateFixPrPanel({
   // the AI fixes weren't added.
   const [includeLlmFixes, setIncludeLlmFixes] = useState(false);
 
-  // Render whenever EITHER path has something to offer — a repo with zero
-  // template-fixable findings but several LLM-fixable ones (e.g. only
-  // missing-timeout/rate-limit findings) still needs this panel, just
-  // without a deterministic default fix count.
-  if (!githubRepo || (fixAvailableCount === 0 && llmFixableCount === 0)) return null;
+  // No repo connected at all means there's genuinely no possible PR to
+  // open — that's the only case this renders nothing. When a repo IS
+  // connected but neither path has anything to offer, still say so
+  // explicitly below instead of silently disappearing — found live: a
+  // scan whose only findings were all "guided" (no template or LLM fix
+  // possible, e.g. "set up uptime monitoring") looked exactly like a
+  // missing/broken button with no panel at all.
+  if (!githubRepo) return null;
 
   const [owner, repo] = githubRepo.split("/");
+
+  if (fixAvailableCount === 0 && llmFixableCount === 0) {
+    return (
+      <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface p-5">
+        <p className="text-sm font-medium text-ink">Open a PR with the auto-fixes</p>
+        <p className="text-xs text-ink-faint">
+          No auto-fixable findings in this scan of <span className="font-mono">{githubRepo}</span> — the findings above need a manual
+          decision or external setup (e.g. connecting a monitoring service) rather than a code change.
+        </p>
+      </div>
+    );
+  }
 
   async function handleOpenPr() {
     setLoading(true);
