@@ -136,7 +136,14 @@ export function PunchList({
                   <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>
                 )}
               </div>
-              <span className={`text-sm text-ink sm:flex-1 sm:truncate ${dismissed ? "line-through" : ""}`}>{f.title}</span>
+              {/* title= gives desktop mouse users a free native hover preview
+                  when sm:truncate cuts this off — but the expanded panel
+                  below (opened by clicking this row, which every finding
+                  already supports) is the reliable way to read the full
+                  text on touch/mobile, where hover doesn't exist at all. */}
+              <span className={`text-sm text-ink sm:flex-1 sm:truncate ${dismissed ? "line-through" : ""}`} title={f.title}>
+                {f.title}
+              </span>
               <span className="shrink-0 font-mono text-xs text-ink-faint">
                 sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
               </span>
@@ -145,7 +152,11 @@ export function PunchList({
               </svg>
             </summary>
             <div className="border-t border-border px-4 py-3 text-sm">
-              <p className="text-ink-dim">{f.detail}</p>
+              {/* Restated in full here — the summary row above truncates on
+                  desktop (sm:truncate) with no reliable way to read the rest
+                  on touch, where hover previews don't exist. */}
+              <p className="font-medium text-ink">{f.title}</p>
+              <p className="mt-1 text-ink-dim">{f.detail}</p>
               {(f.locator?.file || f.locator?.url) && (
                 <p className="mt-2 font-mono text-xs text-ink-faint">
                   at {f.locator.file}
