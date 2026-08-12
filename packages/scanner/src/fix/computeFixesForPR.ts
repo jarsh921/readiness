@@ -4,6 +4,8 @@ import { computeHeadersInsertion } from "./addSecurityHeaders.js";
 import { ERROR_BOUNDARY_TEMPLATE } from "./addErrorBoundary.js";
 import { computeEnvExampleInsertion } from "./addEnvExample.js";
 import { computeSentryScaffoldFiles, computeSentryConfigWrap } from "./addSentryScaffold.js";
+import { computeCiWorkflowFile } from "./addCiPipelineScaffold.js";
+import { CI_CONFIG_GLOBS } from "../checks/reliability/ciPipeline.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
@@ -44,6 +46,9 @@ export async function computeFixesForPR(findings: Finding[], repo: RepoHandle): 
   }
   if (checkIds.has("observability.no-error-monitoring")) {
     fixResults.push(await computeSentryScaffoldFix(repo, changedFiles));
+  }
+  if (checkIds.has("reliability.missing-ci-pipeline")) {
+    fixResults.push(await computeCiPipelineFix(repo, changedFiles));
   }
 
   return { fixResults, changedFiles };
@@ -140,6 +145,48 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
     : undefined;
 
   return { checkId, files, applied: true, skipped: false, reason };
+}
+
+async function computeCiPipelineFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const checkId = "reliability.missing-ci-pipeline";
+
+  const existingCiFiles = await repo.glob(CI_CONFIG_GLOBS);
+  if (existingCiFiles.length > 0) {
+    // Same "found but no tests" case ciPipeline.ts's own second finding
+    // covers — no automated fix for editing an unknown, arbitrary existing
+    // CI file safely, so this only ever targets "no CI at all".
+    return { checkId, files: [], applied: false, skipped: true, reason: "a CI config already exists — see its own finding for whether it runs tests" };
+  }
+
+  const packageJsonRaw = await repo.readFile("package.json");
+  const hasNpm = packageJsonRaw !== undefined;
+  const npmScripts = hasNpm ? readNpmScriptsFromRaw(packageJsonRaw) : {};
+  const hasNpmLockfile = (await repo.readFile("package-lock.json")) !== undefined;
+
+  const requirementsMatches = await repo.glob(["**/requirements*.txt"]);
+  const requirementsPath = requirementsMatches[0];
+  const pipHasPytest = requirementsPath ? /pytest/i.test((await repo.readFile(requirementsPath)) ?? "") : false;
+
+  const pomMatches = await repo.glob(["**/pom.xml"]);
+  const pomPath = pomMatches[0];
+
+  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath });
+  if (!workflow) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected" };
+  }
+
+  changedFiles.push({ path: workflow.path, newContent: workflow.content });
+  return { checkId, files: [workflow.path], applied: true, skipped: false };
+}
+
+function readNpmScriptsFromRaw(packageJsonRaw: string): Record<string, string> {
+  try {
+    const pkg = JSON.parse(packageJsonRaw) as Record<string, unknown>;
+    const scripts = pkg.scripts;
+    return scripts && typeof scripts === "object" ? (scripts as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
 }
 
 async function findExistingFile(repo: RepoHandle, candidates: string[]): Promise<string | undefined> {

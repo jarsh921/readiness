@@ -44,6 +44,10 @@ describe("ciPipelineCheck", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0].id).toBe("reliability.missing-ci-pipeline:none");
     expect(findings[0].severity).toBe(6);
+    // A real fix exists (addCiPipelineScaffold.ts) for this specific
+    // variant, unlike the "found but no tests" case below.
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
   });
 
   it("returns [] when a CI config exists and mentions a test command", async () => {
@@ -68,6 +72,9 @@ describe("ciPipelineCheck", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0].id).toBe("reliability.missing-ci-pipeline:no-tests-detected");
     expect(findings[0].severity).toBe(2);
+    // No automated fix for this variant — editing an unknown existing CI
+    // file safely isn't something a template can do.
+    expect(findings[0].remediation.fixAvailable).toBe(false);
   });
 
   it("detects a GitLab CI config too", async () => {

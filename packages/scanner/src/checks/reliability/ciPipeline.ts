@@ -1,6 +1,6 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
 
-const CI_CONFIG_GLOBS = [
+export const CI_CONFIG_GLOBS = [
   ".github/workflows/*.yml",
   ".github/workflows/*.yaml",
   ".gitlab-ci.yml",
@@ -52,12 +52,12 @@ function noCiFinding(): Finding {
     severity: 6,
     confidence: 0.9,
     applicability: 1,
-    remediationTier: "yellow",
+    remediationTier: "green",
     remediation: {
       summary: "Add a CI pipeline that runs your test suite on every push/PR.",
-      fixAvailable: false,
+      fixAvailable: true,
       guidance:
-        "A minimal GitHub Actions workflow (.github/workflows/ci.yml) that checks out the repo, installs dependencies, and runs your test command is enough to start — this becomes the safety net every other check in this report assumes exists.",
+        "Run with --fix --repo <path> (or use the hosted app's auto-fix PR) to scaffold a GitHub Actions workflow (.github/workflows/ci.yml) that installs dependencies and runs whichever of lint/typecheck/test/build scripts your project already has.",
     },
   };
 }

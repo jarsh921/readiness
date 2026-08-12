@@ -122,7 +122,7 @@ describe("computeFixesForPR", () => {
     expect(changedFiles).toHaveLength(0);
   });
 
-  it("computes all four fixes together when all four checkIds are present", async () => {
+  it("computes all five fixes together when all five checkIds are present", async () => {
     const repo = fakeRepo({
       "next.config.js": "module.exports = {};\n",
       "app/page.tsx": "x",
@@ -133,11 +133,12 @@ describe("computeFixesForPR", () => {
       finding("reliability.missing-error-boundary"),
       finding("security.exposed-secrets", "environment variable (e.g. API_KEY)"),
       finding("observability.no-error-monitoring"),
+      finding("reliability.missing-ci-pipeline"),
     ];
 
     const { fixResults, changedFiles } = await computeFixesForPR(findings, repo);
 
-    expect(fixResults).toHaveLength(4);
+    expect(fixResults).toHaveLength(5);
     expect(fixResults.every((r) => r.applied)).toBe(true);
     const paths = changedFiles.map((f) => f.path).sort();
     expect(paths).toEqual(
@@ -151,6 +152,7 @@ describe("computeFixesForPR", () => {
         "sentry.server.config.ts",
         "sentry.edge.config.ts",
         "instrumentation.ts",
+        ".github/workflows/ci.yml",
       ].sort(),
     );
     // next.config.js gets touched by both the headers fix and the Sentry
@@ -160,5 +162,66 @@ describe("computeFixesForPR", () => {
     expect(nextConfigEntries).toHaveLength(1);
     expect(nextConfigEntries[0].newContent).toContain("headers()");
     expect(nextConfigEntries[0].newContent).toContain("withSentryConfig(");
+  });
+
+  describe("CI pipeline scaffold", () => {
+    it("writes a workflow with an npm job, including only the scripts that exist", async () => {
+      const repo = fakeRepo({
+        "package.json": JSON.stringify({ name: "app", scripts: { test: "vitest run", build: "next build" } }),
+        "package-lock.json": "{}",
+      });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: [".github/workflows/ci.yml"] });
+      const workflow = changedFiles.find((f) => f.path === ".github/workflows/ci.yml")!.newContent;
+      expect(workflow).toContain("npm ci");
+      expect(workflow).toContain("npm test");
+      expect(workflow).toContain("npm run build");
+      expect(workflow).not.toContain("npm run lint");
+      expect(workflow).not.toContain("npm run typecheck");
+    });
+
+    it("uses npm install instead of npm ci when there's no lockfile", async () => {
+      const repo = fakeRepo({ "package.json": JSON.stringify({ name: "app" }) });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(changedFiles[0].newContent).toContain("npm install");
+      expect(changedFiles[0].newContent).not.toContain("npm ci");
+    });
+
+    it("adds a pip job with pytest when a discovered requirements file mentions it", async () => {
+      const repo = fakeRepo({ "api/requirements.txt": "flask\npytest\n" });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      const workflow = changedFiles[0].newContent;
+      expect(workflow).toContain("pip install -r api/requirements.txt");
+      expect(workflow).toContain("pytest");
+    });
+
+    it("adds a maven job pointing at the discovered pom.xml path", async () => {
+      const repo = fakeRepo({ "backend/pom.xml": "<project></project>" });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(changedFiles[0].newContent).toContain("mvn -B -f backend/pom.xml test");
+    });
+
+    it("skips when a CI config already exists, regardless of shape", async () => {
+      const repo = fakeRepo({
+        "package.json": JSON.stringify({ name: "app" }),
+        ".github/workflows/deploy.yml": "jobs:\n  deploy:\n    steps: []",
+      });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, reason: expect.stringContaining("already exists") });
+      expect(changedFiles).toHaveLength(0);
+    });
+
+    it("skips when no supported ecosystem is detected", async () => {
+      const repo = fakeRepo({ "README.md": "hello" });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, reason: expect.stringContaining("no supported ecosystem") });
+      expect(changedFiles).toHaveLength(0);
+    });
   });
 });

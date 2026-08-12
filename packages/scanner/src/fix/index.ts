@@ -3,6 +3,7 @@ import { applySecurityHeadersFix } from "./addSecurityHeaders.js";
 import { applyErrorBoundaryFix } from "./addErrorBoundary.js";
 import { applyEnvExampleFix } from "./addEnvExample.js";
 import { applySentryScaffoldFix } from "./addSentryScaffold.js";
+import { applyCiPipelineFix } from "./addCiPipelineScaffold.js";
 
 export interface FixResult {
   checkId: string;
@@ -30,7 +31,7 @@ export interface ApplyFixesOptions {
 
 /**
  * Only ever called against a local --repo target — there's no write target
- * for a URL-only scan. Attempts the ~4 truly safe green fixes based on
+ * for a URL-only scan. Attempts the ~5 truly safe green fixes based on
  * which checkIds are present in the findings; everything else (CORS
  * tightening, CVE bumps, RLS policy content, timeout duration) has no fix
  * function at all and stays yellow/red by design.
@@ -51,6 +52,9 @@ export async function applyFixes(findings: Finding[], opts: ApplyFixesOptions): 
   }
   if (checkIds.has("observability.no-error-monitoring")) {
     results.push(await applySentryScaffoldFix(opts));
+  }
+  if (checkIds.has("reliability.missing-ci-pipeline")) {
+    results.push(await applyCiPipelineFix(opts));
   }
 
   return results;

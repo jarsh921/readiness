@@ -12,9 +12,9 @@
  * - functional.* / accessibility.*: live/crawl-based findings, no source
  *   locator.
  * - security.missing-headers, reliability.missing-error-boundary,
- *   security.exposed-secrets, observability.no-error-monitoring: already
- *   covered by deterministic fixes (computeFixesForPR.ts) — free today,
- *   no LLM call needed.
+ *   security.exposed-secrets, observability.no-error-monitoring,
+ *   reliability.missing-ci-pipeline: already covered by deterministic fixes
+ *   (computeFixesForPR.ts) — free today, no LLM call needed.
  */
 export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "reliability.n-plus-one-query",

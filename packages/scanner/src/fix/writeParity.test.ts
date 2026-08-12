@@ -67,7 +67,7 @@ describe("applyFixes (real disk) vs. computeFixesForPR (in-memory) write parity"
     dir = undefined;
   });
 
-  it("produce byte-identical content for all 4 fixable checks", async () => {
+  it("produce byte-identical content for all 5 fixable checks", async () => {
     dir = await mkdtemp(join(tmpdir(), "readiness-fix-parity-"));
     await mkdir(join(dir, "app"), { recursive: true });
     await writeFile(join(dir, "next.config.js"), "module.exports = {};\n", "utf-8");
@@ -78,6 +78,7 @@ describe("applyFixes (real disk) vs. computeFixesForPR (in-memory) write parity"
       finding("reliability.missing-error-boundary"),
       finding("security.exposed-secrets", "environment variable (e.g. API_KEY)"),
       finding("observability.no-error-monitoring"),
+      finding("reliability.missing-ci-pipeline"),
     ];
 
     // Snapshot the pre-fix repo state before either path mutates disk.
