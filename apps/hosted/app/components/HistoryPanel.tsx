@@ -33,7 +33,7 @@ export function HistoryPanel({
   return (
     <details className="rounded-lg border border-border bg-surface px-4 py-3 text-sm">
       <summary className="flex cursor-pointer list-none items-center justify-between text-ink-dim">
-        <span>Recent scans ({entries.length})</span>
+        <span>Your scan history ({entries.length}) — this browser only</span>
       </summary>
       <ul className="mt-2 flex flex-col gap-1">
         {entries.map((entry) => {

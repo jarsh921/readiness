@@ -4,7 +4,7 @@ import { getEntitlement, TIER_DISPLAY_PRICES } from "../lib/entitlements";
 import { getScanHistory } from "../lib/scans";
 import { CheckoutButton } from "../components/billing/CheckoutButton";
 import { PortalButton } from "../components/billing/PortalButton";
-import { OpenFixPrButton } from "../components/OpenFixPrButton";
+import { RecentScansList } from "../components/RecentScansList";
 
 export default async function AccountPage() {
   const cookieStore = await cookies();
@@ -68,20 +68,7 @@ export default async function AccountPage() {
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">
           <p className="text-sm font-medium text-ink">Recent scans</p>
           <p className="text-xs text-ink-faint">Automatic scans from PRs and pushes to your repos' default branch — no action needed to trigger these.</p>
-          <ul className="flex flex-col gap-2">
-            {scanHistory.map((scan) => (
-              <li key={scan.id} className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-dim">
-                <span className="font-mono">
-                  {scan.repo}@{scan.commitSha.slice(0, 7)}
-                </span>
-                <span>
-                  {scan.readinessScore}% — {scan.findingsSummary.total} finding{scan.findingsSummary.total === 1 ? "" : "s"}
-                </span>
-                <span className="text-ink-faint">{scan.createdAt.toLocaleDateString()}</span>
-                {scan.findingsSummary.total > 0 && <OpenFixPrButton owner={scan.owner} repo={scan.repo} />}
-              </li>
-            ))}
-          </ul>
+          <RecentScansList scans={scanHistory} />
         </div>
       )}
     </main>
