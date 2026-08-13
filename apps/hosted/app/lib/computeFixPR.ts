@@ -14,6 +14,8 @@ import {
   findOpenFixPullRequest,
   regenerateLockfile,
   writeTestSuiteFix,
+  githubApiRequest,
+  postIssueComment,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import { recordUsage } from "./entitlements";
@@ -67,8 +69,14 @@ const AI_ONLY_FIXABLE_CHECK_IDS = new Set([...LLM_FIXABLE_CHECK_IDS, "functional
  * ever runs for already-paid accounts), so this only ever shows up on a
  * free-tier account's own manually-opened PR.
  */
-function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string, showUpgradeNudge: boolean): string[] {
-  if (findings.length === 0) return [];
+interface FullFindingsSection {
+  lines: string[];
+  readinessScore: number;
+  findingCount: number;
+}
+
+function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string, showUpgradeNudge: boolean): FullFindingsSection {
+  if (findings.length === 0) return { lines: [], readinessScore: 100, findingCount: 0 };
 
   const ranked = rankByRiskReductionPerEffort(findings, { sort: "risk" });
   const readinessScore = computeReadinessScore(ranked);
@@ -95,7 +103,71 @@ function buildFullFindingsSection(findings: Finding[], owner: string, repoName: 
     lines.push("");
   }
   lines.push("</details>", "", `📊 [View the full report](${reportUrl})`);
-  return lines;
+  return { lines, readinessScore, findingCount: ranked.length };
+}
+
+const UPDATED_RESULTS_MARKER = "🔄 Updated scan results";
+const SUMMARY_LINE = /Full scan results — (\d+)% readiness, (\d+) finding/;
+
+interface ScanSummary {
+  readinessScore: number;
+  findingCount: number;
+}
+
+function parseScanSummary(text: string): ScanSummary | undefined {
+  const match = SUMMARY_LINE.exec(text);
+  if (!match) return undefined;
+  return { readinessScore: Number(match[1]), findingCount: Number(match[2]) };
+}
+
+/**
+ * A repo can keep getting pushed to (and rescanned, including by a live URL
+ * that only gets crawled asynchronously — see webhook/route.ts's deferred
+ * path) after its fix PR is already open. findOpenFixPullRequest's "reuse
+ * it" branch used to just stop there, silently discarding a scan that might
+ * be materially different from what the PR's own body already says —
+ * confirmed live: a fix PR's inline "Full scan results" text can end up
+ * stuck at a stale, smaller count while /report/[owner]/[repo] (same
+ * commit) correctly shows a larger, live-inclusive one. This posts a
+ * follow-up comment when the freshly computed summary doesn't match the
+ * last one this PR saw (its own body, or the last update comment if one was
+ * already posted) — not on every reuse, which would spam the PR on every
+ * unrelated push while it sits open.
+ */
+async function postUpdatedResultsIfChanged(
+  token: string,
+  owner: string,
+  repoName: string,
+  prNumber: number,
+  findings: Finding[],
+  showUpgradeNudge: boolean,
+): Promise<void> {
+  const current = buildFullFindingsSection(findings, owner, repoName, showUpgradeNudge);
+  if (current.findingCount === 0) return;
+
+  const [pr, comments] = await Promise.all([
+    githubApiRequest<{ body: string | null }>(token, `/repos/${owner}/${repoName}/pulls/${prNumber}`),
+    githubApiRequest<Array<{ body: string }>>(token, `/repos/${owner}/${repoName}/issues/${prNumber}/comments?per_page=100`),
+  ]);
+
+  const lastUpdateComment = [...comments].reverse().find((c) => c.body.includes(UPDATED_RESULTS_MARKER));
+  const baseline = lastUpdateComment ? parseScanSummary(lastUpdateComment.body) : parseScanSummary(pr.body ?? "");
+
+  if (baseline && baseline.readinessScore === current.readinessScore && baseline.findingCount === current.findingCount) {
+    return;
+  }
+
+  await postIssueComment({
+    token,
+    owner,
+    repo: repoName,
+    prNumber,
+    body: [
+      `${UPDATED_RESULTS_MARKER} — a scan since this PR opened found a different picture:`,
+      "",
+      ...current.lines,
+    ].join("\n"),
+  });
 }
 
 export interface ComputeFixPRInput {
@@ -143,13 +215,10 @@ export interface ComputeFixPRResult {
  * doesn't re-check entitlement or rate limits itself.
  */
 export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFixPRResult> {
-  // Cheap single API call before doing any real work — if a PR from a prior
-  // run is still open, reuse it instead of opening a duplicate (and instead
-  // of spending anything on the LLM path below).
+  // Cheap single API call before doing any of the expensive work below — if
+  // a PR from a prior run is still open, reuse it (and skip the LLM path
+  // entirely) rather than opening a duplicate.
   const existing = await findOpenFixPullRequest({ token: input.token, owner: input.owner, repo: input.repoName });
-  if (existing) {
-    return { opened: false, reused: true, prUrl: existing.prUrl, filesChanged: [], llmFixesIncluded: false };
-  }
 
   let repo: RepoHandle;
   let findings: Finding[];
@@ -166,6 +235,17 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     // this function.
     const dismissedIds = await getDismissedFindingIds(input.owner, input.repoName);
     findings = dismissedIds.size > 0 ? result.findings.filter((f) => !dismissedIds.has(f.id)) : result.findings;
+  }
+
+  if (existing) {
+    // Best-effort, doesn't affect the response either way — reused:true is
+    // correct regardless of whether the follow-up comment succeeds.
+    try {
+      await postUpdatedResultsIfChanged(input.token, input.owner, input.repoName, existing.number, findings, input.showUpgradeNudge ?? false);
+    } catch (err) {
+      logWarn("lib/computeFixPR", "failed to post updated scan results on existing PR", err);
+    }
+    return { opened: false, reused: true, prUrl: existing.prUrl, filesChanged: [], llmFixesIncluded: false };
   }
 
   const fixableFindings = findings.filter((f) => f.remediation.fixAvailable);
@@ -297,7 +377,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
         "No fix could be safely generated yet, but the model had specific questions that — once answered — may unblock one. See the comment(s) below and reply on GitHub; I'll retry and push a commit here if it works out.",
         "",
         "This PR has no changes yet.",
-        ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false),
+        ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false).lines,
       ].join("\n"),
     });
 
@@ -343,7 +423,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
             ...llmFixSummaries.map(({ finding, result }) => `- \`${result.files.join(", ")}\` — ${finding.remediation.summary}`),
           ]
         : []),
-      ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false),
+      ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false).lines,
     ].join("\n"),
   });
 

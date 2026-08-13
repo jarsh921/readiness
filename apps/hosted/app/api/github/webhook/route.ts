@@ -37,6 +37,7 @@ import { parseTaggedReplies } from "../../../lib/replyTags";
 import { dismissCheckboxTransition } from "../../../lib/dismissCheckbox";
 import { getDismissedFindingIds, createDismissal, removeDismissal } from "../../../lib/dismissedFindings";
 import { getLiveUrl } from "../../../lib/repoLiveUrls";
+import { claimWebhookDelivery } from "../../../lib/webhookDeliveries";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
 import { logError, logWarn } from "../../../lib/log";
@@ -713,6 +714,21 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     logWarn("api/github/webhook", "invalid JSON body", err);
     return NextResponse.json({ error: "invalid body" }, { status: 400 });
+  }
+
+  // Idempotency guard — confirmed live that this endpoint can receive two
+  // near-simultaneous requests for what GitHub's own delivery log records as
+  // a single delivery (see webhook_deliveries' schema comment). Checked
+  // after signature verification (so an attacker can't burn through real
+  // deliveries by replaying a guessed ID) but before any event-specific
+  // work, so every event type is covered, not just push.
+  const deliveryId = request.headers.get("x-github-delivery");
+  if (deliveryId) {
+    const firstClaim = await claimWebhookDelivery(deliveryId);
+    if (!firstClaim) {
+      logWarn("api/github/webhook", "duplicate delivery, skipping", { deliveryId, event });
+      return NextResponse.json({ ok: true, skipped: "duplicate delivery" });
+    }
   }
 
   const appId = process.env.GITHUB_APP_ID;

@@ -1,6 +1,7 @@
 import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
 import { GithubRepoSettings } from "../GithubRepoSettings";
+import { GithubConnectCta } from "./GithubConnectCta";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
 import { severityTier, effectiveSeverity } from "../../lib/severity";
 
@@ -19,7 +20,7 @@ export function Hero() {
         <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">
           SlopStopper
           <br />
-          Automatically verifies security, functionality, reliability, observability, and accessibility of your app
+          automatically verifies security, functionality, reliability, observability, and accessibility of your app
           on every push.
         </h1>
         <p className="text-base leading-relaxed text-ink-dim">
@@ -27,15 +28,7 @@ export function Hero() {
           automatically opened with fixes.
         </p>
         <div className="flex flex-col items-start gap-2 pt-1">
-          <a
-            href="/api/github/connect"
-            className="rounded-lg border border-tier-green/40 bg-tier-green-dim px-5 py-2.5 text-sm font-medium text-tier-green transition-opacity hover:opacity-90"
-          >
-            Connect your GitHub for free
-          </a>
-          <a href="#scan" className="text-sm text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline">
-            Prefer to test a project first?
-          </a>
+          <GithubConnectCta />
           <GithubRepoSettings />
         </div>
       </div>

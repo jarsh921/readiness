@@ -154,3 +154,19 @@ CREATE TABLE IF NOT EXISTS repo_live_urls (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (owner, repo)
 );
+
+-- Idempotency guard for api/github/webhook/route.ts, keyed on GitHub's own
+-- `X-GitHub-Delivery` header. Confirmed live via Vercel's runtime logs: a
+-- single push produced two near-simultaneous POST /api/github/webhook
+-- invocations (0.5s apart) even though GitHub's own delivery log recorded
+-- only one delivery ID for it — cause unconfirmed (GitHub-side retry vs.
+-- Vercel-side duplicate invocation), but the fix is the same either way.
+-- Without this, that race let two concurrent calls both pass the
+-- findOpenFixPullRequest "is one already open" check before either had
+-- created one, opening two fix PRs from a single trigger. No cleanup job —
+-- delivery IDs are one-time-use by nature and the table is tiny relative to
+-- everything else here; revisit only if retention actually becomes a cost.
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  delivery_id TEXT PRIMARY KEY,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

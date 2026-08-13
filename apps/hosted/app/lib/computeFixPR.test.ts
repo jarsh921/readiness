@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Finding, RepoHandle } from "@readiness/core";
+import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 
 const findOpenFixPullRequestMock = vi.fn();
 const readRepoFromGitHubMock = vi.fn();
@@ -9,6 +10,8 @@ const computeLlmFixesForPRMock = vi.fn();
 const createFixPullRequestMock = vi.fn();
 const regenerateLockfileMock = vi.fn();
 const writeTestSuiteFixMock = vi.fn();
+const githubApiRequestMock = vi.fn();
+const postIssueCommentMock = vi.fn();
 
 vi.mock("@readiness/scanner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@readiness/scanner")>();
@@ -22,6 +25,8 @@ vi.mock("@readiness/scanner", async (importOriginal) => {
     createFixPullRequest: createFixPullRequestMock,
     regenerateLockfile: regenerateLockfileMock,
     writeTestSuiteFix: writeTestSuiteFixMock,
+    githubApiRequest: githubApiRequestMock,
+    postIssueComment: postIssueCommentMock,
   };
 });
 
@@ -67,15 +72,83 @@ describe("computeFixPR", () => {
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
+    githubApiRequestMock.mockReset();
+    postIssueCommentMock.mockReset().mockResolvedValue({ commentId: 1, commentUrl: "https://github.com/acme/widgets/pull/3#issuecomment-1" });
   });
 
-  it("reuses an already-open fix PR instead of computing anything new", async () => {
-    findOpenFixPullRequestMock.mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/3" });
+  it("reuses an already-open fix PR, still scanning (to compare) but skipping the fix pipeline", async () => {
+    findOpenFixPullRequestMock.mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/3", number: 3 });
+    runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
 
     const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
 
     expect(result).toEqual({ opened: false, reused: true, prUrl: "https://github.com/acme/widgets/pull/3", filesChanged: [], llmFixesIncluded: false });
-    expect(readRepoFromGitHubMock).not.toHaveBeenCalled();
+    expect(readRepoFromGitHubMock).toHaveBeenCalled();
+    // No findings at all — buildFullFindingsSection short-circuits, no point comparing/posting.
+    expect(githubApiRequestMock).not.toHaveBeenCalled();
+    expect(computeFixesForPRMock).not.toHaveBeenCalled();
+    expect(computeLlmFixesForPRMock).not.toHaveBeenCalled();
+  });
+
+  it("posts an updated-results comment on an existing PR when the scan now differs from what the PR last said", async () => {
+    findOpenFixPullRequestMock.mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/3", number: 3 });
+    runScanMock.mockResolvedValue({
+      findings: [finding("reliability.n-plus-one-query", "f1", false), finding("security.missing-rate-limit", "f2", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    githubApiRequestMock.mockImplementation((_token: string, path: string) => {
+      if (path.includes("/pulls/3")) return Promise.resolve({ body: "Full scan results — 90% readiness, 1 finding" });
+      if (path.includes("/comments")) return Promise.resolve([]);
+      throw new Error(`unexpected path ${path}`);
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(postIssueCommentMock).toHaveBeenCalledTimes(1);
+    const posted = postIssueCommentMock.mock.calls[0][0];
+    expect(posted.prNumber).toBe(3);
+    expect(posted.body).toContain("Updated scan results");
+    expect(posted.body).toContain("2 findings");
+  });
+
+  it("does not repost when the scan matches what the PR already says", async () => {
+    findOpenFixPullRequestMock.mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/3", number: 3 });
+    const f = finding("reliability.n-plus-one-query", "f1", false);
+    runScanMock.mockResolvedValue({ findings: [f], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    const actualScore = computeReadinessScore(rankByRiskReductionPerEffort([f], { sort: "risk" }));
+    githubApiRequestMock.mockImplementation((_token: string, path: string) => {
+      if (path.includes("/pulls/3")) return Promise.resolve({ body: `Full scan results — ${actualScore}% readiness, 1 finding` });
+      if (path.includes("/comments")) return Promise.resolve([]);
+      throw new Error(`unexpected path ${path}`);
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(postIssueCommentMock).not.toHaveBeenCalled();
+  });
+
+  it("prefers the last posted update comment over the PR body as the comparison baseline", async () => {
+    findOpenFixPullRequestMock.mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/3", number: 3 });
+    const f = finding("reliability.n-plus-one-query", "f1", false);
+    runScanMock.mockResolvedValue({ findings: [f], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    const actualScore = computeReadinessScore(rankByRiskReductionPerEffort([f], { sort: "risk" }));
+    githubApiRequestMock.mockImplementation((_token: string, path: string) => {
+      if (path.includes("/pulls/3")) return Promise.resolve({ body: "Full scan results — 50% readiness, 9 findings" });
+      if (path.includes("/comments")) {
+        return Promise.resolve([
+          { body: `🔄 Updated scan results — a scan since this PR opened found a different picture:\n\nFull scan results — ${actualScore}% readiness, 1 finding` },
+        ]);
+      }
+      throw new Error(`unexpected path ${path}`);
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    // Matches the update comment's figures, not the stale PR body — no new comment.
+    expect(postIssueCommentMock).not.toHaveBeenCalled();
   });
 
   it("returns opened:false with no PR when nothing is fixable", async () => {

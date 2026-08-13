@@ -74,6 +74,9 @@ vi.mock("../../../lib/computeFixPR.js", () => ({ computeFixPR: computeFixPRMock 
 const getLiveUrlMock = vi.fn();
 vi.mock("../../../lib/repoLiveUrls.js", () => ({ getLiveUrl: getLiveUrlMock }));
 
+const claimWebhookDeliveryMock = vi.fn();
+vi.mock("../../../lib/webhookDeliveries.js", () => ({ claimWebhookDelivery: claimWebhookDeliveryMock }));
+
 const getDismissedFindingIdsMock = vi.fn();
 const createDismissalMock = vi.fn();
 const removeDismissalMock = vi.fn();
@@ -240,7 +243,43 @@ describe("POST /api/github/webhook", () => {
     localLaunchOptionsMock.mockReset().mockResolvedValue({ executablePath: "local-chromium" });
     serverlessLaunchOptionsMock.mockReset().mockResolvedValue({ executablePath: "serverless-chromium" });
     findPendingQuestionByCommentIdMock.mockReset().mockResolvedValue(PENDING_QUESTION);
+    claimWebhookDeliveryMock.mockReset().mockResolvedValue(true);
     afterCallbacks.length = 0;
+  });
+
+  it("skips a duplicate webhook delivery (same X-GitHub-Delivery id claimed twice)", async () => {
+    claimWebhookDeliveryMock.mockResolvedValue(false);
+    const raw = JSON.stringify({ action: "opened", repository: REPO, pull_request: { head: { sha: "sha1" } }, installation: { id: 1 } });
+    const request = new Request("https://example.com/api/github/webhook", {
+      method: "POST",
+      headers: { "x-github-event": "pull_request", "x-hub-signature-256": sign(raw), "x-github-delivery": "delivery-1" },
+      body: raw,
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const response = await POST(request as any);
+    const body = await response.json();
+
+    expect(body).toEqual({ ok: true, skipped: "duplicate delivery" });
+    expect(claimWebhookDeliveryMock).toHaveBeenCalledWith("delivery-1");
+    expect(mintInstallationTokenMock).not.toHaveBeenCalled();
+  });
+
+  it("processes a request with no X-GitHub-Delivery header (never claims, never skips)", async () => {
+    runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    const request = webhookRequest("pull_request", {
+      action: "opened",
+      repository: REPO,
+      pull_request: { head: { sha: "pr-sha" } },
+      installation: { id: 42 },
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const response = await POST(request as any);
+
+    expect(response.status).toBe(200);
+    expect(claimWebhookDeliveryMock).not.toHaveBeenCalled();
+    expect(mintInstallationTokenMock).toHaveBeenCalled();
   });
 
   it("rejects a request with an invalid signature", async () => {
