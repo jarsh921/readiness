@@ -106,6 +106,23 @@ function buildFullFindingsSection(findings: Finding[], owner: string, repoName: 
   return { lines, readinessScore, findingCount: ranked.length };
 }
 
+// For most checks, the bare checkId is a fine label — there's only ever one
+// finding per repo. security.dependency-cves is the exception: a repo can
+// have several vulnerable packages, each its own Finding sharing this same
+// checkId, so two AI-fixed CVEs back to back rendered as a literal
+// "security.dependency-cves, security.dependency-cves" that read like an
+// accidental duplicate rather than two distinct fixes. The id already
+// carries the package@version (see dependencyCves.ts's id construction:
+// `security.dependency-cves:${ecosystem}:${packageName}@${version}`) — reuse
+// it rather than re-deriving from title text.
+function addressedLabel(finding: Finding): string {
+  if (finding.checkId === "security.dependency-cves") {
+    const packageAtVersion = finding.id.split(":").pop();
+    return `${finding.checkId} (${packageAtVersion})`;
+  }
+  return finding.checkId;
+}
+
 const UPDATED_RESULTS_MARKER = "🔄 Updated scan results";
 const SUMMARY_LINE = /Full scan results — (\d+)% readiness, (\d+) finding/;
 
@@ -390,7 +407,6 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     return { opened: true, reused: false, prUrl, filesChanged: [], llmFixesIncluded: false, llmFixesSkippedReason };
   }
 
-  const checkIds = [...new Set(fixableFindings.map((f) => f.checkId))];
   // Looked up by findingId against the full findings list rather than
   // zipped by index against eligibleForLlm — llmFixResults can now contain
   // an entry (the test-writing fix) that was never part of eligibleForLlm's
@@ -401,6 +417,8 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     .map((result) => ({ finding: findings.find((f) => f.id === result.findingId), result }))
     .filter((entry): entry is { finding: Finding; result: FixResult } => entry.finding !== undefined);
 
+  const addressedLabels = [...new Set([...fixableFindings, ...llmFixSummaries.map(({ finding }) => finding)].map(addressedLabel))];
+
   const { prUrl, number: prNumber } = await createFixPullRequest({
     token: input.token,
     owner: input.owner,
@@ -410,7 +428,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     body: [
       "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
       "",
-      `Addresses: ${[...checkIds, ...llmFixSummaries.map(({ finding }) => finding.checkId)].join(", ")}`,
+      `Addresses: ${addressedLabels.join(", ")}`,
       "",
       `Files changed: ${allChangedFiles.map((f) => `\`${f.path}\``).join(", ")}`,
       ...(lockfileWarning ? ["", lockfileWarning] : []),

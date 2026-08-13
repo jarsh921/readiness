@@ -269,6 +269,36 @@ describe("computeFixPR", () => {
     expect(prBody).toContain("AI-generated fixes");
   });
 
+  it("labels multiple fixed dependency-cves findings with their package@version instead of a repeated bare checkId", async () => {
+    readRepoFromGitHubMock.mockResolvedValue({ repo: { readFile: vi.fn(async () => undefined) } });
+    runScanMock.mockResolvedValue({
+      findings: [
+        finding("security.dependency-cves", "security.dependency-cves:npm:next@14.2.5", false),
+        finding("security.dependency-cves", "security.dependency-cves:npm:lodash@4.17.15", false),
+      ],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [] });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [
+        { checkId: "security.dependency-cves", findingId: "security.dependency-cves:npm:next@14.2.5", files: ["package.json"], applied: true, skipped: false },
+        { checkId: "security.dependency-cves", findingId: "security.dependency-cves:npm:lodash@4.17.15", files: ["package.json"], applied: true, skipped: false },
+      ],
+      changedFiles: [{ path: "package.json", newContent: "x" }],
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    const addressesLine = prBody.split("\n").find((line) => line.startsWith("Addresses:"));
+    expect(addressesLine).toContain("security.dependency-cves (next@14.2.5)");
+    expect(addressesLine).toContain("security.dependency-cves (lodash@4.17.15)");
+    expect(addressesLine).not.toMatch(/security\.dependency-cves, security\.dependency-cves/);
+  });
+
   it("includes the full scan results (not just what's fixed) and a link to the site report, grouped by domain", async () => {
     runScanMock.mockResolvedValue({
       findings: [
