@@ -1,5 +1,6 @@
 import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
+import { GithubRepoSettings } from "../GithubRepoSettings";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
 import { severityTier, effectiveSeverity } from "../../lib/severity";
 
@@ -15,26 +16,27 @@ export function Hero() {
   return (
     <section className="flex flex-col gap-10 py-16 sm:py-20">
       <div className="flex flex-col gap-4">
-        <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">Ship AI apps with confidence.</h1>
-        <div className="flex flex-col gap-2 text-base leading-relaxed text-ink-dim">
-          <p>AI agents build your app but they don&apos;t always verify everything needed before launch.</p>
-          <p>A single overlooked issue can damage user trust, expose sensitive data, or bring down your application.</p>
-          <p>
-            Automatically verify security, functionality, reliability, observability, and accessibility,
-             in one comprehensive scan.
-          </p>
-          <p>
-            Static checks read your code, your live URL is crawled, and an AI agent tests your site.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 pt-1">
+        <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">
+          SlopStopper
+          <br />
+          Automatically verifies security, functionality, reliability, observability, and accessibility of your app
+          on every push.
+        </h1>
+        <p className="text-base leading-relaxed text-ink-dim">
+          Static checks read your code, your live URL is crawled, an AI agent tests your site, and PRs are
+          automatically opened with fixes.
+        </p>
+        <div className="flex flex-col items-start gap-2 pt-1">
           <a
-            href="#scan"
+            href="/api/github/connect"
             className="rounded-lg border border-tier-green/40 bg-tier-green-dim px-5 py-2.5 text-sm font-medium text-tier-green transition-opacity hover:opacity-90"
           >
             Connect your GitHub for free
           </a>
-          <span className="text-ink-faint">Automatic scans and fix PRs on every push. Prefer to test a project first? That works too.</span>
+          <a href="#scan" className="text-sm text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline">
+            Prefer to test a project first?
+          </a>
+          <GithubRepoSettings />
         </div>
       </div>
 

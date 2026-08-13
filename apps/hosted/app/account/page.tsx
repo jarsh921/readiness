@@ -5,6 +5,7 @@ import { getScanHistory } from "../lib/scans";
 import { CheckoutButton } from "../components/billing/CheckoutButton";
 import { PortalButton } from "../components/billing/PortalButton";
 import { RecentScansList } from "../components/RecentScansList";
+import { GithubRepoSettings } from "../components/GithubRepoSettings";
 
 export default async function AccountPage() {
   const cookieStore = await cookies();
@@ -15,9 +16,9 @@ export default async function AccountPage() {
       <main className="mx-auto flex max-w-2xl flex-col gap-4 px-6 py-14">
         <h1 className="text-xl font-semibold text-ink">Account</h1>
         <p className="text-sm text-ink-dim">
-          Not signed in. Connecting a GitHub repo on the{" "}
-          <a href="/#scan" className="underline">
-            scan page
+          Not signed in.{" "}
+          <a href="/api/github/connect" className="underline">
+            Connecting your GitHub
           </a>{" "}
           signs you in — there's no separate login step.
         </p>
@@ -35,6 +36,12 @@ export default async function AccountPage() {
         <p className="mt-1 text-sm text-ink-dim">
           Signed in as <span className="font-mono">{account.githubLogin}</span>
         </p>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">
+        <p className="text-sm font-medium text-ink">GitHub repos</p>
+        <p className="text-xs text-ink-faint">Set a live URL to also run live checks on every push, and manage which repos are connected.</p>
+        <GithubRepoSettings />
       </div>
 
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">

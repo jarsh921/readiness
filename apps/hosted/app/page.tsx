@@ -10,7 +10,6 @@ import { AgentTestPanel, type AgentTestResponse } from "./components/AgentTestPa
 import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { Hero } from "./components/landing/Hero";
 import { ChecksSection } from "./components/landing/ChecksSection";
-import { HowItWorks } from "./components/landing/HowItWorks";
 import { Pricing } from "./components/landing/Pricing";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
@@ -213,29 +212,28 @@ export default function Home() {
     <main className="flex flex-col">
 
       <div className="mx-auto w-full max-w-5xl px-6">
-        <Hero />
-        <ChecksSection />
-        <HowItWorks />
-        <Pricing />
-      </div>
-
-      <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold text-ink">Get started</h2>
-          <p className="text-sm text-ink-dim">Connect GitHub for automatic scans and fix PRs, or test a project first without connecting anything.</p>
-        </div>
-
         {githubConnectNotice && (
           <p
             className={
               githubConnectNotice.kind === "success"
-                ? "rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-3 text-sm text-tier-green"
-                : "rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red"
+                ? "mt-6 rounded-lg border border-tier-green/40 bg-tier-green-dim px-4 py-3 text-sm text-tier-green"
+                : "mt-6 rounded-lg border border-tier-red/40 bg-tier-red-dim px-4 py-3 text-sm text-tier-red"
             }
           >
             {githubConnectNotice.message}
           </p>
         )}
+
+        <Hero />
+        <ChecksSection />
+        <Pricing />
+      </div>
+
+      <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl font-semibold text-ink">Test a project</h2>
+          <p className="text-sm text-ink-dim">A one-time check — upload code, point at a live URL, or both. Nothing gets connected.</p>
+        </div>
 
         <ScanForm loading={loading} onSubmit={handleScan} />
 
