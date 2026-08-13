@@ -196,6 +196,33 @@ describe("computeFixPR", () => {
     expect(prBody).toContain("AI-generated fixes");
   });
 
+  it("includes the full scan results (not just what's fixed) and a link to the site report, grouped by domain", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [
+        finding("security.missing-headers", "security.missing-headers:1", true),
+        // Never fixed by anything (fixAvailable: false, not in any fix
+        // result) — this is exactly the case the feature is for: it must
+        // still show up in the PR body's full-results section.
+        { ...finding("security.missing-rls", "security.missing-rls:1", false), domain: "security" as const, title: "No row-level security policy" },
+        finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false),
+      ],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false });
+
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).toContain("Full scan results");
+    expect(prBody).toContain("**Security**");
+    expect(prBody).toContain("**Reliability**");
+    expect(prBody).toContain("No row-level security policy"); // the never-fixed finding
+    expect(prBody).toContain("https://theslopstopper.com/report/acme/widgets");
+  });
+
   it("posts AI-fix questions for findings the model declined with a question", async () => {
     runScanMock.mockResolvedValue({
       findings: [
@@ -264,6 +291,12 @@ describe("computeFixPR", () => {
     expect(postLlmFixQuestionsMock).toHaveBeenCalledWith(expect.objectContaining({ token: "t", owner: "acme", repo: "widgets", prNumber: 9, accountId: 7 }));
     // No file changes at all — never bill for this run.
     expect(recordUsageMock).not.toHaveBeenCalled();
+
+    // The full-results section belongs on this placeholder PR too — it's a
+    // real PR a reviewer might land on same as any other.
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).toContain("Full scan results");
+    expect(prBody).toContain("https://theslopstopper.com/report/acme/widgets");
   });
 
   it("still opens no PR at all when nothing is fixable and nothing is question-worthy either (a structural skip, not a real decline)", async () => {

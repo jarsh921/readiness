@@ -58,6 +58,13 @@ CREATE TABLE IF NOT EXISTS scans (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- The full ranked ScoredFinding[] for this scan — findings_summary above only
+-- ever kept the top 5 (enough for a Check Run's text), which wasn't enough
+-- once /report/[owner]/[repo] needed to render the complete list. Nullable:
+-- rows written before this column existed won't have it, and the report page
+-- treats that the same as "no report recorded yet" rather than erroring.
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS findings JSONB;
+
 CREATE INDEX IF NOT EXISTS scans_owner_repo_created_idx
   ON scans (owner, repo, created_at);
 

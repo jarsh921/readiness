@@ -6,15 +6,18 @@ vi.mock("./db.js", () => ({ sql: () => queryMock }));
 const { recordScan, getPreviousScan, getScanHistory } = await import("./scans.js");
 
 const summary = { counts: { red: 1, yellow: 2, green: 3 }, total: 6, topFindings: [{ title: "x", domain: "security", severity: 8 }] };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const findings = [{ id: "security.exposed-secrets:1", checkId: "security.exposed-secrets", domain: "security", title: "x", severity: 8 }] as any;
 
 describe("recordScan", () => {
-  it("inserts with the JSONB findings_summary cast, not a bare parameter", async () => {
+  it("inserts with the JSONB findings_summary and findings casts, not bare parameters", async () => {
     queryMock.mockReset();
     queryMock.mockResolvedValueOnce([]);
 
-    await recordScan("jarsh921", "route-reveal", "abc123", 74, summary);
+    await recordScan("jarsh921", "route-reveal", "abc123", 74, summary, findings);
 
-    expect(queryMock).toHaveBeenCalledWith(expect.stringContaining("$5::jsonb"), ["jarsh921", "route-reveal", "abc123", 74, JSON.stringify(summary)]);
+    expect(queryMock).toHaveBeenCalledWith(expect.stringContaining("$5::jsonb"), ["jarsh921", "route-reveal", "abc123", 74, JSON.stringify(summary), JSON.stringify(findings)]);
+    expect(queryMock).toHaveBeenCalledWith(expect.stringContaining("$6::jsonb"), expect.any(Array));
   });
 });
 
@@ -25,7 +28,7 @@ describe("getPreviousScan / getScanHistory", () => {
 
   it("converts the bigint id to a real number, same class of bug as accounts.ts's earlier fix", async () => {
     queryMock.mockResolvedValueOnce([
-      { id: "7", owner: "jarsh921", repo: "route-reveal", commit_sha: "abc123", readiness_score: 74, findings_summary: summary, created_at: "2026-01-01T00:00:00Z" },
+      { id: "7", owner: "jarsh921", repo: "route-reveal", commit_sha: "abc123", readiness_score: 74, findings_summary: summary, findings, created_at: "2026-01-01T00:00:00Z" },
     ]);
 
     const scan = await getPreviousScan("jarsh921", "route-reveal");
@@ -34,6 +37,17 @@ describe("getPreviousScan / getScanHistory", () => {
     expect(typeof scan?.id).toBe("number");
     expect(scan?.readinessScore).toBe(74);
     expect(scan?.findingsSummary).toEqual(summary);
+    expect(scan?.findings).toEqual(findings);
+  });
+
+  it("maps a null findings column (a row written before it existed) to undefined, not null", async () => {
+    queryMock.mockResolvedValueOnce([
+      { id: "7", owner: "jarsh921", repo: "route-reveal", commit_sha: "abc123", readiness_score: 74, findings_summary: summary, findings: null, created_at: "2026-01-01T00:00:00Z" },
+    ]);
+
+    const scan = await getPreviousScan("jarsh921", "route-reveal");
+
+    expect(scan?.findings).toBeUndefined();
   });
 
   it("returns undefined when there's no previous scan for this repo", async () => {

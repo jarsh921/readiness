@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { mintInstallationToken, githubApiRequest, GitHubPullRequestError } from "@readiness/scanner";
+import { GitHubPullRequestError } from "@readiness/scanner";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../../lib/githubInstallCookie";
 import { createDismissal, removeDismissal } from "../../../../lib/dismissedFindings";
+import { assertRepoAccess } from "../../../../lib/repoAccess";
 import { logError, logWarn } from "../../../../lib/log";
 
 export const runtime = "nodejs";
@@ -18,19 +19,6 @@ function parseBody(body: DismissRequestBody): { owner: string; repo: string; fin
   const findingId = typeof body.findingId === "string" ? body.findingId.trim() : "";
   if (!owner || !repo || !findingId) return undefined;
   return { owner, repo, findingId };
-}
-
-/**
- * Verifies the connected installation actually has access to owner/repo by
- * asking GitHub directly (a cheap metadata fetch) rather than trusting the
- * client-supplied owner/repo outright — same posture as every other route
- * that mints a token and lets a real GitHub API call be the authorization
- * check, not an app-level allowlist.
- */
-async function assertRepoAccess(appId: string, privateKey: string, installationId: number, owner: string, repo: string): Promise<string> {
-  const { token } = await mintInstallationToken({ appId, privateKey, installationId });
-  await githubApiRequest(token, `/repos/${owner}/${repo}`);
-  return token;
 }
 
 async function handle(request: NextRequest, action: "dismiss" | "undo"): Promise<NextResponse> {

@@ -1,4 +1,4 @@
-import type { Finding, RepoHandle, ScoredFinding } from "@readiness/core";
+import type { Domain, Finding, RepoHandle, ScoredFinding } from "@readiness/core";
 import {
   runScan,
   readRepoFromGitHub,
@@ -15,16 +15,69 @@ import {
   regenerateLockfile,
   writeTestSuiteFix,
 } from "@readiness/scanner";
-import { rankByRiskReductionPerEffort } from "@readiness/scoring";
+import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
 import { recordUsage } from "./entitlements";
 import { postLlmFixQuestions } from "./postLlmFixQuestions";
 import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "./llmFixConfig";
 import { getDismissedFindingIds } from "./dismissedFindings";
+import { severityTier, effectiveSeverity } from "./severity";
 import { logWarn } from "./log";
 
 // Capped independently of the cost ceiling — bounds wall-clock time (each
 // call is sequential, see computeLlmFixesForPR.ts) as much as spend.
 const MAX_LLM_FINDINGS_PER_PR = 8;
+
+const SITE_URL = "https://theslopstopper.com";
+
+// Same priority order PunchList.tsx groups the dashboard's own findings
+// list by — security leads consistently across every surface this shows up
+// on, not just the dashboard.
+const DOMAIN_ORDER: Domain[] = ["security", "reliability", "observability", "functional", "accessibility"];
+const DOMAIN_LABEL: Record<Domain, string> = {
+  security: "Security",
+  reliability: "Reliability",
+  observability: "Observability",
+  functional: "Functional",
+  accessibility: "Accessibility",
+};
+const SEVERITY_EMOJI: Record<ReturnType<typeof severityTier>, string> = { red: "🔴", yellow: "🟡", green: "🟢" };
+
+/**
+ * A collapsible, domain-grouped rundown of every finding from this scan —
+ * not just the ones this PR fixes — plus a link to the same report on the
+ * site. Feedback was that a PR only listing what it addressed left everyone
+ * else's findings invisible unless you went back to the dashboard; this
+ * closes that gap directly in the PR body, which is where a reviewer's
+ * already looking.
+ */
+function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string): string[] {
+  if (findings.length === 0) return [];
+
+  const ranked = rankByRiskReductionPerEffort(findings, { sort: "risk" });
+  const readinessScore = computeReadinessScore(ranked);
+  const reportUrl = `${SITE_URL}/report/${owner}/${repoName}`;
+
+  const sections = DOMAIN_ORDER.map((domain) => ({ domain, items: ranked.filter((f) => f.domain === domain) })).filter(
+    (section) => section.items.length > 0,
+  );
+
+  const lines = [
+    "---",
+    "",
+    "<details>",
+    `<summary><strong>Full scan results — ${readinessScore}% readiness, ${ranked.length} finding${ranked.length === 1 ? "" : "s"}</strong></summary>`,
+    "",
+  ];
+  for (const { domain, items } of sections) {
+    lines.push(`**${DOMAIN_LABEL[domain]}**`);
+    for (const f of items) {
+      lines.push(`- ${SEVERITY_EMOJI[severityTier(effectiveSeverity(f))]} \`${f.remediationTier}\` ${f.title} (sev ${f.severity}, conf ${f.confidence.toFixed(2)})`);
+    }
+    lines.push("");
+  }
+  lines.push("</details>", "", `📊 [View the full report](${reportUrl})`);
+  return lines;
+}
 
 export interface ComputeFixPRInput {
   token: string;
@@ -223,6 +276,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
         "No fix could be safely generated yet, but the model had specific questions that — once answered — may unblock one. See the comment(s) below and reply on GitHub; I'll retry and push a commit here if it works out.",
         "",
         "This PR has no changes yet.",
+        ...buildFullFindingsSection(findings, input.owner, input.repoName),
       ].join("\n"),
     });
 
@@ -268,6 +322,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
             ...llmFixSummaries.map(({ finding, result }) => `- \`${result.files.join(", ")}\` — ${finding.remediation.summary}`),
           ]
         : []),
+      ...buildFullFindingsSection(findings, input.owner, input.repoName),
     ].join("\n"),
   });
 

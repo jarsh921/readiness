@@ -312,7 +312,7 @@ describe("POST /api/github/webhook", () => {
     expect(checkRunArgs.title).toMatch(/^Readiness: \d+%$/);
     expect(checkRunArgs.summary).toContain("First scan for this repo.");
 
-    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }));
+    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }), expect.any(Array));
   });
 
   it("excludes a finding confirmed 'no change needed' from the check run's score and summary", async () => {
@@ -336,7 +336,7 @@ describe("POST /api/github/webhook", () => {
 
     expect(getDismissedFindingIdsMock).toHaveBeenCalledWith("acme", "widgets");
     // Only the non-dismissed finding counts toward what gets recorded.
-    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }));
+    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }), expect.any(Array));
   });
 
   it("includes a delta against the previous scan when one exists", async () => {
@@ -469,7 +469,7 @@ describe("POST /api/github/webhook", () => {
       expect(readRepoFromGitHubMock).toHaveBeenCalledWith("ghs_test", "acme", "widgets", "widgets-head-sha");
       expect(postCheckRunMock).toHaveBeenCalledTimes(1);
       expect(postCheckRunMock.mock.calls[0][0].headSha).toBe("widgets-head-sha");
-      expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "widgets-head-sha", expect.any(Number), expect.objectContaining({ total: 0 }));
+      expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "widgets-head-sha", expect.any(Number), expect.objectContaining({ total: 0 }), expect.any(Array));
     });
 
     it("also attempts the auto-fix PR for a subscribed account, same as a push would", async () => {

@@ -10,9 +10,7 @@ export default function PrivacyPolicyPage() {
     <LegalPageShell title="Privacy Policy">
       <p>
         This policy explains what SlopStopper ("we," "us") collects when you use{" "}
-        <span className="font-mono">theslopstopper.com</span> (the "Service"), why, and what choices you have. It's
-        written to describe what the product actually does — not boilerplate copied from somewhere else — so it
-        should stay accurate as long as it's kept in sync with the product.
+        <span className="font-mono">theslopstopper.com</span> (the "Service"), why, and what choices you have.
       </p>
 
       <div>
@@ -27,8 +25,8 @@ export default function PrivacyPolicyPage() {
       <div>
         <h2>What we collect, and why</h2>
         <p>
-          <strong className="text-ink">Running a scan without connecting GitHub.</strong> If you paste a URL, upload
-          code, or run the free CLI, we process what you gave us to produce a scan result and, if you're on the free
+          <strong className="text-ink">Running a scan without connecting GitHub.</strong> If you paste a URL or
+          upload code, we process what you gave us to produce a scan result and, if you're on the free
           trial, set a signed cookie that just counts how many free agent-test runs you've used — it doesn't
           identify you. Your scan history in that flow lives only in your own browser's local storage; it's never
           sent to our servers.
@@ -76,8 +74,8 @@ export default function PrivacyPolicyPage() {
         <p>
           We use a small number of functional cookies: one to keep you signed in after connecting GitHub, one to
           track free-trial usage (see above), and one used during the GitHub App install flow. None of these are
-          advertising or cross-site tracking cookies, and as of this writing we don't run any third-party analytics
-          or ad-tracking scripts on the site.
+          advertising or cross-site tracking cookies, and we don't run any third-party analytics or ad-tracking
+          scripts on the site.
         </p>
       </div>
 
@@ -134,7 +132,7 @@ export default function PrivacyPolicyPage() {
         <h2>Changes to this policy</h2>
         <p>
           If this policy changes in a material way, we'll update the date at the top of this page and, for
-          significant changes, try to let existing users know directly.
+          significant changes, let existing users know directly.
         </p>
       </div>
 

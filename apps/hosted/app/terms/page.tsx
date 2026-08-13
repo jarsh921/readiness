@@ -19,8 +19,8 @@ export default function TermsOfServicePage() {
         <p>
           SlopStopper scans your code and/or a live URL you provide and reports a "punch list" of production-
           readiness findings — things like missing error monitoring, dependency vulnerabilities, and reliability
-          gaps. On paid plans, it can also generate suggested code fixes and open pull requests via a connected
-          GitHub App, and run an AI agent that clicks through your app's flows on a local build.
+          gaps. It can also generate suggested code fixes and open pull requests via a connected GitHub App, and run
+          an AI agent that clicks through your app's flows on a local build.
         </p>
       </div>
 

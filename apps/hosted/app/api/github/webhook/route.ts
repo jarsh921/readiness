@@ -691,7 +691,7 @@ async function scanAndReport(
   const output = buildCheckRunOutput(readinessScore, summary, previous);
 
   const { checkRunUrl } = await postCheckRun({ token, owner, repo: repoName, headSha, ...output });
-  await recordScan(owner, repoName, headSha, readinessScore, summary);
+  await recordScan(owner, repoName, headSha, readinessScore, summary, ranked);
 
   return { checkRunUrl, findings: result.findings };
 }
