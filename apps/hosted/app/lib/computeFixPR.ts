@@ -42,6 +42,15 @@ const DOMAIN_LABEL: Record<Domain, string> = {
 };
 const SEVERITY_EMOJI: Record<ReturnType<typeof severityTier>, string> = { red: "🔴", yellow: "🟡", green: "🟢" };
 
+// checkIds that only ever get fixed via the paid LLM path — either the
+// single-file-rewrite allowlist, or the separate test-writing fix (which
+// isn't itself in LLM_FIXABLE_CHECK_IDS; see llmFixAllowlist.ts's own doc
+// comment on why it's handled separately). Everything else's fixAvailable
+// is either a free deterministic template or genuinely unfixable — neither
+// of those is something a subscription unlocks, so this list is
+// deliberately not "every finding with fixAvailable: false".
+const AI_ONLY_FIXABLE_CHECK_IDS = new Set([...LLM_FIXABLE_CHECK_IDS, "functional.missing-test-coverage"]);
+
 /**
  * A collapsible, domain-grouped rundown of every finding from this scan —
  * not just the ones this PR fixes — plus a link to the same report on the
@@ -49,13 +58,22 @@ const SEVERITY_EMOJI: Record<ReturnType<typeof severityTier>, string> = { red: "
  * else's findings invisible unless you went back to the dashboard; this
  * closes that gap directly in the PR body, which is where a reviewer's
  * already looking.
+ *
+ * showUpgradeNudge is true only for accounts the caller has already
+ * determined are on the free tier (or unauthenticated) — it appends an
+ * inline upsell next to findings that specifically need the paid AI-fix
+ * path, since those are the ones a subscription would actually unlock.
+ * Never true on the automatic push-triggered path (attemptAutoFixPR only
+ * ever runs for already-paid accounts), so this only ever shows up on a
+ * free-tier account's own manually-opened PR.
  */
-function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string): string[] {
+function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string, showUpgradeNudge: boolean): string[] {
   if (findings.length === 0) return [];
 
   const ranked = rankByRiskReductionPerEffort(findings, { sort: "risk" });
   const readinessScore = computeReadinessScore(ranked);
   const reportUrl = `${SITE_URL}/report/${owner}/${repoName}`;
+  const upgradeUrl = `${SITE_URL}/#pricing`;
 
   const sections = DOMAIN_ORDER.map((domain) => ({ domain, items: ranked.filter((f) => f.domain === domain) })).filter(
     (section) => section.items.length > 0,
@@ -71,7 +89,8 @@ function buildFullFindingsSection(findings: Finding[], owner: string, repoName: 
   for (const { domain, items } of sections) {
     lines.push(`**${DOMAIN_LABEL[domain]}**`);
     for (const f of items) {
-      lines.push(`- ${SEVERITY_EMOJI[severityTier(effectiveSeverity(f))]} \`${f.remediationTier}\` ${f.title} (sev ${f.severity}, conf ${f.confidence.toFixed(2)})`);
+      const nudge = showUpgradeNudge && AI_ONLY_FIXABLE_CHECK_IDS.has(f.checkId) ? ` — [want this fixed too?](${upgradeUrl})` : "";
+      lines.push(`- ${SEVERITY_EMOJI[severityTier(effectiveSeverity(f))]} \`${f.remediationTier}\` ${f.title} (sev ${f.severity}, conf ${f.confidence.toFixed(2)})${nudge}`);
     }
     lines.push("");
   }
@@ -87,6 +106,8 @@ export interface ComputeFixPRInput {
   includeLlmFixes: boolean;
   /** Required when includeLlmFixes is true — whose quota to bill and who gets AI-fix question comments. */
   accountId?: number;
+  /** Caller has already determined this account (or anonymous caller) is on the free tier — shows an upgrade nudge next to findings only the paid AI-fix path could resolve. Defaults to false; never set alongside includeLlmFixes: true (see buildFullFindingsSection's own doc comment). */
+  showUpgradeNudge?: boolean;
   /**
    * Skips this function's own repo fetch + scan (and the dismissed-findings
    * lookup) when the caller already has a fresh one on hand — the
@@ -276,7 +297,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
         "No fix could be safely generated yet, but the model had specific questions that — once answered — may unblock one. See the comment(s) below and reply on GitHub; I'll retry and push a commit here if it works out.",
         "",
         "This PR has no changes yet.",
-        ...buildFullFindingsSection(findings, input.owner, input.repoName),
+        ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false),
       ].join("\n"),
     });
 
@@ -322,7 +343,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
             ...llmFixSummaries.map(({ finding, result }) => `- \`${result.files.join(", ")}\` — ${finding.remediation.summary}`),
           ]
         : []),
-      ...buildFullFindingsSection(findings, input.owner, input.repoName),
+      ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false),
     ].join("\n"),
   });
 

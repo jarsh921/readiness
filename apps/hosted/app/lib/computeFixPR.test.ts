@@ -223,6 +223,54 @@ describe("computeFixPR", () => {
     expect(prBody).toContain("https://theslopstopper.com/report/acme/widgets");
   });
 
+  it("adds an upgrade nudge next to an AI-only-fixable finding when showUpgradeNudge is set (free-tier account)", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [
+        // Deterministically fixable — never gets the nudge, a subscription
+        // wouldn't unlock anything here that isn't already free.
+        finding("security.missing-headers", "security.missing-headers:1", true),
+        // Only fixable via the paid LLM path (checkId is in LLM_FIXABLE_CHECK_IDS).
+        finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false),
+      ],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false, showUpgradeNudge: true });
+
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).toContain("theslopstopper.com/#pricing");
+
+    // finding()'s title is just the id passed in, so each line is findable by it.
+    const nPlusOneLine = prBody.split("\n").find((line) => line.includes("reliability.n-plus-one-query:1"));
+    expect(nPlusOneLine).toContain("want this fixed too?");
+
+    // The deterministically-fixable finding's line must NOT carry the nudge
+    // — a subscription doesn't unlock anything there that isn't already free.
+    const headersLine = prBody.split("\n").find((line) => line.includes("security.missing-headers:1"));
+    expect(headersLine).toBeDefined();
+    expect(headersLine).not.toContain("want this fixed too?");
+  });
+
+  it("omits the upgrade nudge entirely when showUpgradeNudge isn't set, even for an AI-only-fixable finding", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [{ path: "next.config.js", newContent: "x" }] });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: false });
+
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).not.toContain("want this fixed too?");
+  });
+
   it("posts AI-fix questions for findings the model declined with a question", async () => {
     runScanMock.mockResolvedValue({
       findings: [

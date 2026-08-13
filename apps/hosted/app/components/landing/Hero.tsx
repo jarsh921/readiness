@@ -32,9 +32,9 @@ export function Hero() {
             href="#scan"
             className="rounded-lg border border-tier-green/40 bg-tier-green-dim px-5 py-2.5 text-sm font-medium text-tier-green transition-opacity hover:opacity-90"
           >
-            Scan your app — free
+            Connect your GitHub for free
           </a>
-          <span className="text-ink-faint">No account. No install. Fast results.</span>
+          <span className="text-ink-faint">Automatic scans and fix PRs on every push. Prefer to test a project first? That works too.</span>
         </div>
       </div>
 

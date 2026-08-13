@@ -31,7 +31,7 @@ const PLANS: PlanInfo[] = [
 
 export function Pricing() {
   return (
-    <section className="flex flex-col gap-6 border-t border-border py-14 sm:py-16">
+    <section id="pricing" className="flex scroll-mt-8 flex-col gap-6 border-t border-border py-14 sm:py-16">
       <div className="grid gap-4 sm:grid-cols-3">
         {PLANS.map((plan) => (
           <div key={plan.tier} className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">

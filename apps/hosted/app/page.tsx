@@ -221,8 +221,8 @@ export default function Home() {
 
       <div id="scan" className="mx-auto flex w-full max-w-3xl scroll-mt-8 flex-col gap-8 border-t border-border px-6 py-14">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold text-ink">Scan your app</h2>
-          <p className="text-sm text-ink-dim">Upload your code and/or give us your deployed URL.</p>
+          <h2 className="text-xl font-semibold text-ink">Get started</h2>
+          <p className="text-sm text-ink-dim">Connect GitHub for automatic scans and fix PRs, or test a project first without connecting anything.</p>
         </div>
 
         {githubConnectNotice && (

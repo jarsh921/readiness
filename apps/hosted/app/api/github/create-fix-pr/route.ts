@@ -58,10 +58,15 @@ export async function POST(request: NextRequest) {
     // uses this to decide whether to show a subscribe CTA vs. plain text.
     let llmFixesUpgradeRequired = false;
 
-    if (llmFixesRequested) {
-      const account = await getSessionAccount(request.cookies.get(SESSION_COOKIE_NAME)?.value);
-      const entitlement = account ? await getEntitlement(account.id) : undefined;
+    // Looked up regardless of llmFixesRequested — showUpgradeNudge below
+    // needs to know the account's tier even when this request never asked
+    // for AI fixes at all (e.g. the plain "Open PR" button, not the
+    // AI-fixes variant).
+    const account = await getSessionAccount(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+    const entitlement = account ? await getEntitlement(account.id) : undefined;
+    const showUpgradeNudge = !entitlement || entitlement.tier === "free";
 
+    if (llmFixesRequested) {
       if (!process.env.ANTHROPIC_API_KEY) {
         preCheckSkippedReason = "AI-generated fixes aren't configured on this deployment.";
       } else if (!account || !entitlement) {
@@ -81,7 +86,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const result = await computeFixPR({ token, owner, repoName, includeLlmFixes, accountId: llmAccountId });
+    const result = await computeFixPR({ token, owner, repoName, includeLlmFixes, accountId: llmAccountId, showUpgradeNudge });
 
     if (result.reused) {
       return NextResponse.json({ opened: false, reused: true, prUrl: result.prUrl, reason: "A PR with pending auto-fixes is already open." });
