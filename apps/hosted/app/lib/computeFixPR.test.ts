@@ -548,6 +548,9 @@ describe("computeFixPR", () => {
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
     expect(prBody).toContain("couldn't be regenerated");
     expect(prBody).toContain("npm install");
+    // The raw npm error goes to the server log (see logWarn below), not the
+    // PR body — a wall of npm's own internals isn't actionable for a reviewer.
+    expect(prBody).not.toContain("spawn npm ENOENT");
   });
 
   it("includes an applied test-writing fix in the PR, billing, and AI-fix summary", async () => {

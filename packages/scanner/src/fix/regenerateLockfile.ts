@@ -44,9 +44,19 @@ export async function regenerateLockfile(packageJsonContent: string, packageLock
     await writeFile(join(dir, "package.json"), packageJsonContent, "utf-8");
     await writeFile(join(dir, "package-lock.json"), packageLockContent, "utf-8");
 
+    // Found live: in the hosted app's serverless sandbox, npm's default
+    // cache/home (derived from $HOME) isn't writable there — `npm install`
+    // failed with a `mkdir` ENOENT that pacote's own error wrapping then
+    // reported as a confusing "Invalid response body while trying to fetch
+    // <package>", making it look like a registry/network problem when it was
+    // actually a cache-write permission problem. Pointing HOME and npm's own
+    // cache dir at the tmpdir already created above (writable, and cleaned
+    // up in `finally` either way) sidesteps that regardless of what the
+    // ambient environment's real $HOME looks like.
     await execFileAsync("npm", ["install", "--package-lock-only", "--no-audit", "--no-fund", "--ignore-scripts"], {
       cwd: dir,
       timeout: NPM_TIMEOUT_MS,
+      env: { ...process.env, HOME: dir, npm_config_cache: join(dir, ".npm-cache") },
     });
 
     const regenerated = await readFile(join(dir, "package-lock.json"), "utf-8");

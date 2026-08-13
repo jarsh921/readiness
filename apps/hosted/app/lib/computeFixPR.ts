@@ -385,7 +385,11 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
       if (lockResult.packageLockContent) {
         setChangedFile(allChangedFiles, "package-lock.json", lockResult.packageLockContent);
       } else {
-        lockfileWarning = `⚠️ package.json changed but package-lock.json couldn't be regenerated automatically (${lockResult.error ?? "unknown error"}) — run \`npm install\` locally and push the updated lockfile before merging, or CI/the preview deploy will fail on the mismatch.`;
+        // The raw failure (npm error output, sometimes several lines) goes
+        // to the server log below, not the PR — a reviewer doesn't need
+        // npm's own internals to act on this, just what to do about it.
+        lockfileWarning =
+          "⚠️ package.json changed but package-lock.json couldn't be regenerated automatically — run `npm install` locally and push the updated lockfile before merging, or CI/the preview deploy will fail on the mismatch.";
         logWarn("lib/computeFixPR", "lockfile regeneration failed", lockResult.error);
       }
     }

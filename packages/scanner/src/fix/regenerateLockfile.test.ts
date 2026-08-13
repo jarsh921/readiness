@@ -31,6 +31,21 @@ describe("regenerateLockfile", () => {
     await expect(access(capturedCwd!)).rejects.toThrow();
   });
 
+  it("points npm's HOME and cache at the writable temp dir, not the ambient environment's", async () => {
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    let capturedCwd: string | undefined;
+    execFileMock.mockImplementation((_cmd: string, _args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, callback: (err: unknown, result?: unknown) => void) => {
+      capturedEnv = options.env;
+      capturedCwd = options.cwd;
+      void writeFile(join(options.cwd, "package-lock.json"), "{}", "utf-8").then(() => callback(null, { stdout: "", stderr: "" }));
+    });
+
+    await regenerateLockfile('{"name":"acme"}', "{}");
+
+    expect(capturedEnv?.HOME).toBe(capturedCwd);
+    expect(capturedEnv?.npm_config_cache).toBe(join(capturedCwd!, ".npm-cache"));
+  });
+
   it("writes the exact package.json content it was given into the temp dir before running npm", async () => {
     let written: string | undefined;
     execFileMock.mockImplementation((_cmd: string, _args: string[], options: { cwd: string }, callback: (err: unknown, result?: unknown) => void) => {
