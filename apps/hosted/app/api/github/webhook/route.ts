@@ -366,8 +366,9 @@ async function processReplyMatches(
         continue;
       }
 
-      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
-      const { fixResult, changedFile } = await generateLlmFix(finding, repo, new AnthropicLlmFixClient(llmFixModel()), budget, [], text);
+      const model = llmFixModel();
+      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD, model);
+      const { fixResult, changedFile } = await generateLlmFix(finding, repo, new AnthropicLlmFixClient(model), budget, [], text);
 
       // v1 is one round of Q&A per finding — a continued decline gets
       // posted as the final word here, not a fresh question.

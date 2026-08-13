@@ -56,7 +56,7 @@ describe("generateLlmFix", () => {
       result: { applicable: true, newContent: "const items = await db.findMany({ where: { id: { in: ids } } });" },
       usage: { inputTokens: 1000, outputTokens: 200 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -77,7 +77,7 @@ describe("generateLlmFix", () => {
       result: { applicable: true, newContent: "fixed" },
       usage: { inputTokens: 1000, outputTokens: 200 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
     budget.record({ inputTokens: 100_000, outputTokens: 0 }); // $0.50 already spent by an earlier finding in this PR
 
     await generateLlmFix(finding(), repo, client, budget);
@@ -91,7 +91,7 @@ describe("generateLlmFix", () => {
       result: { applicable: false, reason: "needs the actual ORM's batch API, not shown here" },
       usage: { inputTokens: 500, outputTokens: 50 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -107,7 +107,7 @@ describe("generateLlmFix", () => {
   it("skips without calling the client when there's no file locator", async () => {
     const repo = fakeRepo({});
     const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await generateLlmFix(finding({ locator: undefined }), repo, client, budget);
 
@@ -118,7 +118,7 @@ describe("generateLlmFix", () => {
   it("skips without calling the client when the locator file doesn't exist in the repo", async () => {
     const repo = fakeRepo({});
     const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -129,7 +129,7 @@ describe("generateLlmFix", () => {
   it("skips without calling the client when the file is too large", async () => {
     const repo = fakeRepo({ "src/api/list.ts": "x".repeat(20_000) });
     const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -140,7 +140,7 @@ describe("generateLlmFix", () => {
   it("skips without calling the client once the budget is exhausted", async () => {
     const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
     const client = new FakeLlmFixClient({ result: { applicable: true, newContent: "x" }, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(0); // starts exhausted: hasBudget() is `spent < ceiling`, 0 < 0 is false
+    const budget = new LlmFixBudget(0, "claude-opus-5"); // starts exhausted: hasBudget() is `spent < ceiling`, 0 < 0 is false
 
     const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -151,7 +151,7 @@ describe("generateLlmFix", () => {
   it("treats a refused/unparseable response as a skip and still records its cost", async () => {
     const repo = fakeRepo({ "src/api/list.ts": "for (const id of ids) { await db.find(id); }" });
     const client = new FakeLlmFixClient({ result: undefined, usage: { inputTokens: 800, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -163,7 +163,7 @@ describe("generateLlmFix", () => {
     const original = "for (const id of ids) { await db.find(id); }";
     const repo = fakeRepo({ "src/api/list.ts": original });
     const client = new FakeLlmFixClient({ result: { applicable: true, newContent: original }, usage: { inputTokens: 500, outputTokens: 100 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFile } = await generateLlmFix(finding(), repo, client, budget);
 
@@ -177,7 +177,7 @@ describe("generateLlmFix", () => {
       result: { applicable: true, newContent: "fixed again" },
       usage: { inputTokens: 100, outputTokens: 50 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
     const priorChangedFiles = [{ path: "src/api/list.ts", newContent: "already fixed by an earlier finding this batch" }];
 
     await generateLlmFix(finding(), repo, client, budget, priorChangedFiles);
@@ -191,7 +191,7 @@ describe("generateLlmFix", () => {
       result: { applicable: true, newContent: "fixed using the answer" },
       usage: { inputTokens: 100, outputTokens: 50 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     await generateLlmFix(finding(), repo, client, budget, [], "the ORM is Prisma, its batch API is findMany");
 

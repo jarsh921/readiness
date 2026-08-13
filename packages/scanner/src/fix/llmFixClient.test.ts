@@ -365,4 +365,66 @@ describe("AnthropicLlmFixClient", () => {
 
     expect(result).toBeUndefined();
   });
+
+  describe("prompt caching", () => {
+    it("puts the fixed instructions in a cached system block, and per-finding detail in the user message", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.generateFix(baseInput());
+
+      const call = createMock.mock.calls[0][0];
+      expect(call.system).toEqual([expect.objectContaining({ type: "text", cache_control: { type: "ephemeral" } })]);
+      // The cached block never mentions this specific finding — only the
+      // user message does, or caching across different findings would be
+      // a no-op (every call's "cacheable" prefix would differ anyway).
+      expect(call.system[0].text).not.toContain("N+1 query");
+      expect(call.messages[0].content).toContain("N+1 query");
+    });
+
+    it("uses byte-identical system text across two different findings, so the second call is cacheable against the first", async () => {
+      createMock.mockResolvedValue({
+        content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.generateFix(baseInput({ findingTitle: "N+1 query" }));
+      await client.generateFix(baseInput({ findingTitle: "Missing rate limiting", filePath: "src/api/tasks.ts" }));
+
+      const [firstSystem, secondSystem] = createMock.mock.calls.map((call) => call[0].system[0].text);
+      expect(firstSystem).toBe(secondSystem);
+    });
+
+    it("also caches the test-writer system prompt, with the ecosystem convention hint in the user message instead", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [
+          { type: "tool_use", id: "t1", name: "propose_test_file", input: { applicable: true, reason: null, testFilePath: "x.test.ts", testFileContent: "y" } },
+        ],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.proposeTestFile({
+        findingTitle: "No automated tests found",
+        findingDetail: "x",
+        ecosystem: "npm",
+        repo: fakeRepo(),
+      });
+
+      const call = createMock.mock.calls[0][0];
+      expect(call.system[0].cache_control).toEqual({ type: "ephemeral" });
+      // "describe/it" only appears in the npm ecosystem's convention hint,
+      // not in the shared static instructions — confirms the hint moved to
+      // the (uncached) user message rather than leaking into the system block.
+      expect(call.system[0].text).not.toContain("describe/it");
+      expect(call.messages[0].content).toContain("describe/it");
+    });
+  });
 });

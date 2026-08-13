@@ -213,7 +213,13 @@ const PROPOSE_TEST_FILE_TOOL: Anthropic.Tool = {
 
 const TEST_WRITER_TOOLS = [READ_FILE_TOOL, LIST_FILES_TOOL, PROPOSE_TEST_FILE_TOOL];
 
-export const DEFAULT_LLM_FIX_MODEL = "claude-opus-5";
+// Sonnet over Opus: single-file rewrites guided by a strict tool schema and
+// per-check remediation guidance already written into the finding — not the
+// class of task that needs Opus-tier reasoning. Found live: $0.51 for one
+// demo PR's worth of fixes on Opus was judged too expensive; Sonnet 5 is
+// $3/$15 per Mtok vs Opus 5's $5/$25 (see llmCost.ts, which must stay in
+// sync with whatever model this actually is).
+export const DEFAULT_LLM_FIX_MODEL = "claude-sonnet-5";
 
 export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
   private readonly client: Anthropic;
@@ -228,12 +234,13 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
   }
 
   async generateFix(input: GenerateFixInput): Promise<GenerateFixOutput> {
-    const { proposal, usage } = await this.runToolLoop(buildFixPrompt(input), TOOLS, "propose_fix", input.repo, input.remainingBudgetUsd);
+    const { proposal, usage } = await this.runToolLoop(FIX_SYSTEM_PROMPT, buildFixPrompt(input), TOOLS, "propose_fix", input.repo, input.remainingBudgetUsd);
     return { result: proposal ? parseProposal(proposal.input) : undefined, usage };
   }
 
   async proposeTestFile(input: ProposeTestFileInput): Promise<ProposeTestFileOutput> {
     const { proposal, usage } = await this.runToolLoop(
+      TEST_WRITER_SYSTEM_PROMPT,
       buildTestWriterPrompt(input),
       TEST_WRITER_TOOLS,
       "propose_test_file",
@@ -248,8 +255,19 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
    * difference between generateFix and proposeTestFile is the prompt, the
    * tool set, and the name of the "final answer" tool; everything about
    * *how* the model gets to that answer (explore, then decide) is identical.
+   *
+   * `system` is the fixed instructional text (identical across every
+   * finding in a PR — up to MAX_LLM_FINDINGS_PER_PR calls), cached via
+   * cache_control; `initialPrompt` is the per-finding detail (title, file
+   * content) that changes every call and is never cached. Render order is
+   * tools → system → messages, so the cache_control breakpoint on this
+   * system block covers both TOOLS and the system text in one cached
+   * prefix — found live: a single demo PR's worth of fixes cost $0.51 on
+   * an uncached prompt, and the repeated instructional text was most of
+   * that on repeat calls within the same PR.
    */
   private async runToolLoop(
+    system: string,
     initialPrompt: string,
     tools: Anthropic.Tool[],
     finalToolName: string,
@@ -265,11 +283,12 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
       // rounds only — this round hasn't happened yet) against the headroom
       // it started with. Skipped entirely when the caller didn't pass a
       // budget (e.g. tests).
-      const overBudget = remainingBudgetUsd !== undefined && llmFixCostOf(usage) >= remainingBudgetUsd;
+      const overBudget = remainingBudgetUsd !== undefined && llmFixCostOf(usage, this.model) >= remainingBudgetUsd;
 
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: MAX_TOKENS,
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
         // Once a finding has spent its round budget on read_file/list_files
         // without deciding, or has burned through its cost headroom, force
@@ -363,34 +382,53 @@ const TEST_CONVENTION_HINT: Record<Ecosystem, string> = {
   dotnet: "an xUnit test class under a *.Tests project, named <ClassUnderTest>Tests.cs, mirroring the namespace of the class under test.",
 };
 
+// Fixed across every finding this runs against (never interpolates
+// per-finding or per-ecosystem data — the ecosystem convention hint moved
+// into buildTestWriterPrompt below) so it's byte-identical call to call and
+// eligible for prompt caching (see runToolLoop's cache_control usage).
+const TEST_WRITER_SYSTEM_PROMPT = [
+  "You are writing ONE new automated test file for a real production codebase that currently has zero automated tests in this ecosystem.",
+  "This will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, the test must be genuinely useful: a test that passes without actually exercising real behavior (e.g. asserting a constant equals itself, or mocking away the exact thing it claims to verify) is WORSE than no test at all, because it looks like coverage that doesn't exist. Do not write a vacuous or trivial test.",
+  "",
+  "Your job, in order:",
+  "1. Use read_file / list_files to explore this repository and find ONE piece of real, meaningful logic worth testing first — a calculation, a validation rule, a data transformation, an API handler's actual behavior. Not a trivial getter, not pure styling/markup, not a third-party library's own code.",
+  "2. Confirm a usable test framework is ALREADY a declared dependency for this ecosystem (e.g. check package.json's devDependencies for vitest/jest, requirements.txt for pytest, pom.xml for JUnit/spring-boot-starter-test). Do not introduce a new test-framework dependency yourself — if none is present, decline and say so; a human needs to add one first.",
+  "3. Write ONE test file following this ecosystem's normal convention, given below.",
+  "4. The test must be runnable exactly as-is against the repo's existing dependencies — no new imports the repo doesn't already have available.",
+  "",
+  "When ready, call propose_test_file. If you found something real and meaningful to test, and a usable test framework already exists, set applicable to true with testFilePath and testFileContent (the full file, not a diff).",
+  "If there's no test framework dependency at all yet, or nothing in this repo is safely/meaningfully testable without business context you don't have, set applicable to false and explain why in reason:",
+  "- If a human with repo context could unblock you by answering ONE direct question, phrase reason as that exact question.",
+  "- Otherwise explain why in reason as a normal explanation, not a question.",
+  "Do not guess or produce a low-value placeholder test in either case — declining is the correct, safe choice.",
+].join("\n");
+
 function buildTestWriterPrompt(input: ProposeTestFileInput): string {
   return [
-    "You are writing ONE new automated test file for a real production codebase that currently has zero automated tests in this ecosystem.",
-    "This will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, the test must be genuinely useful: a test that passes without actually exercising real behavior (e.g. asserting a constant equals itself, or mocking away the exact thing it claims to verify) is WORSE than no test at all, because it looks like coverage that doesn't exist. Do not write a vacuous or trivial test.",
-    "",
     `Finding: ${input.findingTitle}`,
     `Detail: ${input.findingDetail}`,
     input.findingGuidance ? `Suggested approach: ${input.findingGuidance}` : undefined,
     "",
-    "Your job, in order:",
-    "1. Use read_file / list_files to explore this repository and find ONE piece of real, meaningful logic worth testing first — a calculation, a validation rule, a data transformation, an API handler's actual behavior. Not a trivial getter, not pure styling/markup, not a third-party library's own code.",
-    "2. Confirm a usable test framework is ALREADY a declared dependency for this ecosystem (e.g. check package.json's devDependencies for vitest/jest, requirements.txt for pytest, pom.xml for JUnit/spring-boot-starter-test). Do not introduce a new test-framework dependency yourself — if none is present, decline and say so; a human needs to add one first.",
-    `3. Write ONE test file following this ecosystem's normal convention: ${TEST_CONVENTION_HINT[input.ecosystem]}`,
-    "4. The test must be runnable exactly as-is against the repo's existing dependencies — no new imports the repo doesn't already have available.",
-    "",
-    "When ready, call propose_test_file. If you found something real and meaningful to test, and a usable test framework already exists, set applicable to true with testFilePath and testFileContent (the full file, not a diff).",
-    "If there's no test framework dependency at all yet, or nothing in this repo is safely/meaningfully testable without business context you don't have, set applicable to false and explain why in reason:",
-    "- If a human with repo context could unblock you by answering ONE direct question, phrase reason as that exact question.",
-    "- Otherwise explain why in reason as a normal explanation, not a question.",
-    "Do not guess or produce a low-value placeholder test in either case — declining is the correct, safe choice.",
+    `This ecosystem's test file convention: ${TEST_CONVENTION_HINT[input.ecosystem]}`,
   ].filter((line): line is string => line !== undefined).join("\n");
 }
 
+// Fixed across every finding — no per-finding data — so it's byte-identical
+// call to call and eligible for prompt caching (see runToolLoop).
+const FIX_SYSTEM_PROMPT = [
+  "You are fixing one specific, narrowly-scoped issue found by an automated readiness scanner in a real production codebase.",
+  "This fix will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, produce a correct, minimal, production-safe change: only touch what's needed to address the finding below, preserve all unrelated code and formatting exactly as-is, and do not refactor, reformat, or \"improve\" anything else in the file.",
+  "",
+  "If the file given to you isn't enough to safely decide — e.g. you need to see a lockfile to know which package pulls in a transitive dependency, or another file's exact content — call read_file (or list_files first if you don't know the exact path) before deciding. You may call these more than once.",
+  "When you're ready to answer, call propose_fix. If you can produce a safe, correct, minimal fix for this exact finding, set applicable to true and put the FULL new file content in newContent — every line of the file, unchanged except for your fix. Never a diff or a partial excerpt.",
+  "If you cannot safely fix this even after reading what you need, set applicable to false and explain why in reason:",
+  "- If a human with repo context could unblock you by answering ONE direct question (e.g. which package actually declares a dependency, what a config value should be, what the intended behavior is) that you couldn't answer yourself even by reading more files, phrase reason as that exact question — specific enough to answer in a sentence, addressed to the developer, not a general explanation of the problem.",
+  "- If the finding doesn't actually apply to what you see, or no answer a human could give would make this safely fixable (e.g. it genuinely requires editing other files), explain why in reason as a normal explanation, not a question.",
+  "Do not guess or produce a partial/best-effort fix in either case — declining is the correct, safe choice.",
+].join("\n");
+
 function buildFixPrompt(input: GenerateFixInput): string {
   return [
-    "You are fixing one specific, narrowly-scoped issue found by an automated readiness scanner in a real production codebase.",
-    "This fix will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, produce a correct, minimal, production-safe change: only touch what's needed to address the finding below, preserve all unrelated code and formatting exactly as-is, and do not refactor, reformat, or \"improve\" anything else in the file.",
-    "",
     `Finding: ${input.findingTitle}`,
     `Detail: ${input.findingDetail}`,
     input.findingGuidance ? `Suggested remediation: ${input.findingGuidance}` : undefined,
@@ -402,12 +440,5 @@ function buildFixPrompt(input: GenerateFixInput): string {
     input.additionalContext
       ? `\nA developer answered this question about an earlier attempt at this same fix: ${input.additionalContext}\nUse that answer to complete the fix now — it exists specifically to unblock whatever you were missing before.`
       : undefined,
-    "",
-    "If the file above isn't enough to safely decide — e.g. you need to see a lockfile to know which package pulls in a transitive dependency, or another file's exact content — call read_file (or list_files first if you don't know the exact path) before deciding. You may call these more than once.",
-    "When you're ready to answer, call propose_fix. If you can produce a safe, correct, minimal fix for this exact finding, set applicable to true and put the FULL new file content in newContent — every line of the file, unchanged except for your fix. Never a diff or a partial excerpt.",
-    "If you cannot safely fix this even after reading what you need, set applicable to false and explain why in reason:",
-    "- If a human with repo context could unblock you by answering ONE direct question (e.g. which package actually declares a dependency, what a config value should be, what the intended behavior is) that you couldn't answer yourself even by reading more files, phrase reason as that exact question — specific enough to answer in a sentence, addressed to the developer, not a general explanation of the problem.",
-    "- If the finding doesn't actually apply to what you see, or no answer a human could give would make this safely fixable (e.g. it genuinely requires editing other files), explain why in reason as a normal explanation, not a question.",
-    "Do not guess or produce a partial/best-effort fix in either case — declining is the correct, safe choice.",
   ].filter((line): line is string => line !== undefined).join("\n");
 }

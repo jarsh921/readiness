@@ -54,7 +54,7 @@ describe("computeLlmFixesForPR", () => {
       calledPaths.push(input.filePath);
       return { result: { applicable: true, newContent: `fixed-${input.filePath}` }, usage: { inputTokens: 100, outputTokens: 50 } };
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const findings = [
       finding("reliability.n-plus-one-query", "a.ts"), // allowlisted
@@ -75,7 +75,7 @@ describe("computeLlmFixesForPR", () => {
       result: { applicable: true, newContent: `${input.fileContent} + fix-for-${input.findingTitle}` },
       usage: { inputTokens: 100, outputTokens: 50 },
     }));
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const findings = [
       finding("reliability.n-plus-one-query", "shared.ts", "first issue"),
@@ -94,7 +94,7 @@ describe("computeLlmFixesForPR", () => {
   it("returns no changed files when nothing in the batch is allowlist-eligible", async () => {
     const repo = fakeRepo({ "b.ts": "orig" });
     const client = new FakeLlmFixClient(() => ({ result: { applicable: true, newContent: "should never be called" }, usage: { inputTokens: 0, outputTokens: 0 } }));
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResults, changedFiles } = await computeLlmFixesForPR([finding("security.missing-rls", "b.ts")], repo, client, budget);
 

@@ -3,14 +3,30 @@ export interface LlmFixUsage {
   outputTokens: number;
 }
 
-// $ per million tokens for claude-opus-5 — the only model generateLlmFix.ts
-// calls. Deliberately not imported from packages/agent/src/costTracker.ts:
-// packages/agent already depends on packages/scanner, so the reverse import
-// would be circular. A small duplication instead of a shared-package refactor.
-const OPUS_5_PRICING_PER_MTOK = { input: 5, output: 25 };
+interface Pricing {
+  input: number;
+  output: number;
+}
 
-export function llmFixCostOf(usage: LlmFixUsage): number {
-  return (usage.inputTokens / 1_000_000) * OPUS_5_PRICING_PER_MTOK.input + (usage.outputTokens / 1_000_000) * OPUS_5_PRICING_PER_MTOK.output;
+// $ per million tokens, keyed by model id — must stay in sync with whatever
+// generateLlmFix.ts actually calls (DEFAULT_LLM_FIX_MODEL, or an
+// LLM_FIX_MODEL override for local dev). Keyed by model rather than
+// hardcoded to one price: found live that a hardcoded Opus-5 rate silently
+// mispriced every other model this could be pointed at — a real bug once
+// llmFixModel() started resolving to more than one model (e.g. Haiku
+// locally). A model missing from this table falls back to the MOST
+// expensive known tier deliberately, so an unrecognized model errs toward
+// cutting a run off early rather than silently overspending past the ceiling.
+const PRICING_PER_MTOK: Record<string, Pricing> = {
+  "claude-opus-5": { input: 5, output: 25 },
+  "claude-sonnet-5": { input: 3, output: 15 },
+  "claude-haiku-4-5": { input: 1, output: 5 },
+};
+const FALLBACK_PRICING: Pricing = PRICING_PER_MTOK["claude-opus-5"];
+
+export function llmFixCostOf(usage: LlmFixUsage, model: string): number {
+  const pricing = PRICING_PER_MTOK[model] ?? FALLBACK_PRICING;
+  return (usage.inputTokens / 1_000_000) * pricing.input + (usage.outputTokens / 1_000_000) * pricing.output;
 }
 
 /**
@@ -21,10 +37,13 @@ export function llmFixCostOf(usage: LlmFixUsage): number {
 export class LlmFixBudget {
   private spent = 0;
 
-  constructor(private readonly ceilingUsd: number) {}
+  constructor(
+    private readonly ceilingUsd: number,
+    private readonly model: string,
+  ) {}
 
   record(usage: LlmFixUsage): number {
-    this.spent += llmFixCostOf(usage);
+    this.spent += llmFixCostOf(usage, this.model);
     return this.spent;
   }
 

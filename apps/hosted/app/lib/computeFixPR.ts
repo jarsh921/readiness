@@ -300,8 +300,9 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
   let llmFixesSkippedReason: string | undefined;
 
   if (input.includeLlmFixes && input.accountId !== undefined) {
-    const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD);
-    const client = new AnthropicLlmFixClient(llmFixModel());
+    const model = llmFixModel();
+    const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD, model);
+    const client = new AnthropicLlmFixClient(model);
 
     eligibleForLlm = rankByRiskReductionPerEffort(findings, { sort: "risk" })
       .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))

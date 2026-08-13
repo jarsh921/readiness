@@ -78,7 +78,7 @@ describe("writeTestSuiteFix", () => {
 
   it("skips without doing any work when there's no unit/integration test-coverage finding", async () => {
     const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([], fakeRepo(), client, budget);
 
@@ -100,7 +100,7 @@ describe("writeTestSuiteFix", () => {
       remediation: { summary: "x", fixAvailable: false },
     };
     const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([e2eFinding], fakeRepo(), client, budget);
 
@@ -109,7 +109,7 @@ describe("writeTestSuiteFix", () => {
 
   it("skips without calling the client once the budget is exhausted", async () => {
     const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(0);
+    const budget = new LlmFixBudget(0, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([noTestsFinding("npm")], fakeRepo(), client, budget);
 
@@ -120,7 +120,7 @@ describe("writeTestSuiteFix", () => {
   it("skips with a clear reason when dependency install fails", async () => {
     installDependenciesMock.mockResolvedValue({ ok: false, stdout: "", stderr: "", error: "npm install exited 1" });
     const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([noTestsFinding("npm")], fakeRepo(), client, budget);
 
@@ -133,7 +133,7 @@ describe("writeTestSuiteFix", () => {
       result: { applicable: false, reason: "nothing here has meaningful logic to test yet" },
       usage: { inputTokens: 500, outputTokens: 50 },
     });
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([noTestsFinding("npm")], fakeRepo(), client, budget);
 
@@ -148,7 +148,7 @@ describe("writeTestSuiteFix", () => {
 
   it("writes the proposed test file to real disk and verifies it by actually running the suite", async () => {
     const client = successfulProposal("src/api/list.test.ts", "test content");
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("npm")], fakeRepo(), client, budget);
 
@@ -166,7 +166,7 @@ describe("writeTestSuiteFix", () => {
   it("declines and does not apply the fix when the generated test fails to actually pass", async () => {
     runTestsMock.mockResolvedValue({ ok: false, stdout: "1 failing", stderr: "AssertionError: expected 1 to be 2", error: undefined });
     const client = successfulProposal("src/api/list.test.ts", "a vacuous or broken test");
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("npm")], fakeRepo(), client, budget);
 
@@ -177,7 +177,7 @@ describe("writeTestSuiteFix", () => {
 
   it("cleans up its temp directory after a successful run", async () => {
     const client = successfulProposal("src/api/list.test.ts", "test content");
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     let capturedDir: string | undefined;
     installDependenciesMock.mockImplementation(async (dir: string) => {
@@ -199,7 +199,7 @@ describe("writeTestSuiteFix", () => {
       },
     });
     const client = successfulProposal("test_app.py", "def test_x(): assert True");
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("pip")], repo, client, budget);
 
@@ -212,7 +212,7 @@ describe("writeTestSuiteFix", () => {
   it("detects a maven test framework via mavenAllCoordinates", async () => {
     const repo = fakeRepo({ packageJson: {}, mavenAllCoordinates: new Set(["org.springframework.boot:spring-boot-starter-test"]) });
     const client = successfulProposal("src/test/java/com/acme/AppTest.java", "class AppTest {}");
-    const budget = new LlmFixBudget(1);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
 
     const { fixResult } = await writeTestSuiteFix([noTestsFinding("maven")], repo, client, budget);
 
@@ -228,7 +228,7 @@ describe("writeTestSuiteFix", () => {
         },
       });
       const client = successfulProposal("src/api/list.test.ts", "test content");
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("npm")], repo, client, budget);
 
@@ -248,7 +248,7 @@ describe("writeTestSuiteFix", () => {
         },
       });
       const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult } = await writeTestSuiteFix([noTestsFinding("npm")], repo, client, budget);
 
@@ -260,7 +260,7 @@ describe("writeTestSuiteFix", () => {
     it("declines npm when there's no package.json at all", async () => {
       const repo = fakeRepo({ packageJson: {} });
       const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult } = await writeTestSuiteFix([noTestsFinding("npm")], repo, client, budget);
 
@@ -275,7 +275,7 @@ describe("writeTestSuiteFix", () => {
         },
       });
       const client = successfulProposal("test_app.py", "def test_x(): assert True");
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("pip")], repo, client, budget);
 
@@ -287,7 +287,7 @@ describe("writeTestSuiteFix", () => {
     it("declines pip when there's no requirements.txt at all", async () => {
       const repo = fakeRepo({ packageJson: {} });
       const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult } = await writeTestSuiteFix([noTestsFinding("pip")], repo, client, budget);
 
@@ -303,7 +303,7 @@ describe("writeTestSuiteFix", () => {
         },
       });
       const client = successfulProposal("src/test/java/com/acme/AppTest.java", "class AppTest {}");
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult, changedFiles } = await writeTestSuiteFix([noTestsFinding("maven")], repo, client, budget);
 
@@ -316,7 +316,7 @@ describe("writeTestSuiteFix", () => {
     it("declines maven for a non-Spring-Boot project without guessing at surefire/JUnit wiring", async () => {
       const repo = fakeRepo({ packageJson: {}, mavenAllCoordinates: new Set(["org.apache.commons:commons-lang3"]) });
       const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult } = await writeTestSuiteFix([noTestsFinding("maven")], repo, client, budget);
 
@@ -333,7 +333,7 @@ describe("writeTestSuiteFix", () => {
         },
       });
       const client = new FakeTestWriterClient({ result: undefined, usage: { inputTokens: 0, outputTokens: 0 } });
-      const budget = new LlmFixBudget(1);
+      const budget = new LlmFixBudget(1, "claude-opus-5");
 
       const { fixResult } = await writeTestSuiteFix([noTestsFinding("maven")], repo, client, budget);
 
