@@ -242,27 +242,41 @@ async function ensureTestFramework(repo: RepoHandle, ecosystem: Ecosystem): Prom
     return { applicable: true, files: [{ path: "requirements.txt", newContent }] };
   }
 
-  // maven
-  const coords = [...repo.mavenAllCoordinates];
-  if (coords.some((coord) => MAVEN_TEST_MARKERS.some((marker) => coord.toLowerCase().includes(marker)))) {
-    return { applicable: true, files: [] };
+  if (ecosystem === "maven") {
+    const coords = [...repo.mavenAllCoordinates];
+    if (coords.some((coord) => MAVEN_TEST_MARKERS.some((marker) => coord.toLowerCase().includes(marker)))) {
+      return { applicable: true, files: [] };
+    }
+
+    const isSpringBoot = coords.some((coord) => coord.toLowerCase().includes("spring-boot"));
+    if (!isSpringBoot) {
+      return {
+        applicable: false,
+        reason: "no JUnit/spring-boot-starter-test dependency found, and this isn't a Spring Boot project — safely wiring up a test runner (surefire/JUnit version) for an arbitrary Maven project isn't something this can guess correctly; add one manually",
+        files: [],
+      };
+    }
+
+    const pomRaw = await repo.readFile("pom.xml");
+    if (pomRaw === undefined) return { applicable: false, reason: "no pom.xml found", files: [] };
+
+    const insert = computeMavenTestStarterInsert(pomRaw);
+    if (!insert.applicable) return { applicable: false, reason: insert.reason, files: [] };
+    return { applicable: true, files: [{ path: "pom.xml", newContent: insert.newContent }] };
   }
 
-  const isSpringBoot = coords.some((coord) => coord.toLowerCase().includes("spring-boot"));
-  if (!isSpringBoot) {
-    return {
-      applicable: false,
-      reason: "no JUnit/spring-boot-starter-test dependency found, and this isn't a Spring Boot project — safely wiring up a test runner (surefire/JUnit version) for an arbitrary Maven project isn't something this can guess correctly; add one manually",
-      files: [],
-    };
-  }
-
-  const pomRaw = await repo.readFile("pom.xml");
-  if (pomRaw === undefined) return { applicable: false, reason: "no pom.xml found", files: [] };
-
-  const insert = computeMavenTestStarterInsert(pomRaw);
-  if (!insert.applicable) return { applicable: false, reason: insert.reason, files: [] };
-  return { applicable: true, files: [{ path: "pom.xml", newContent: insert.newContent }] };
+  // dotnet: detection-only for now (see nugetManifest.ts/detectEcosystems.ts)
+  // — this branch deliberately declines rather than guess. Actually writing
+  // a test here would need `dotnet restore`/`dotnet test` to run at fix
+  // time (runTestSuite.ts), and Vercel's Node.js function runtime was
+  // already confirmed live to lack `pip`/python entirely for this same
+  // feature — `dotnet` is very likely the same story, unverified here, not
+  // worth risking a confusing mid-fix failure on to find out.
+  return {
+    applicable: false,
+    reason: "automatic test-writing isn't implemented for .NET yet — add an xUnit/NUnit/MSTest test project manually",
+    files: [],
+  };
 }
 
 interface MavenInsertResult {

@@ -2,6 +2,7 @@ import type { RepoHandle, RepoReader, ResolvedDependencyVersion } from "@readine
 import { parseLockfileResolvedVersions } from "./lockfile.js";
 import { parsePythonRequirements } from "./pythonManifest.js";
 import { parseMavenDependencies } from "./mavenManifest.js";
+import { parseNugetDependencies } from "./nugetManifest.js";
 
 /** The one place that assembles a full RepoHandle from any RepoReader — local fs, zip upload, or (future) GitHub. */
 export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: string): Promise<RepoHandle> {
@@ -19,6 +20,11 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     coverage: mavenResolutionCoverage,
     allCoordinates: mavenAllCoordinates,
   } = await parseMavenDependencies(reader);
+  const {
+    dependencies: nugetDependencies,
+    coverage: nugetResolutionCoverage,
+    allCoordinates: nugetAllCoordinates,
+  } = await parseNugetDependencies(reader);
 
   return {
     ...reader,
@@ -29,6 +35,9 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     mavenDependencies,
     mavenResolutionCoverage,
     mavenAllCoordinates,
+    nugetDependencies,
+    nugetResolutionCoverage,
+    nugetAllCoordinates,
   };
 }
 

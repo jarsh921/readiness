@@ -13,7 +13,7 @@ export const dependencyCvesCheck: Check = {
   id: "security.dependency-cves",
   domain: "security",
   title: "Dependencies with known vulnerabilities",
-  description: "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, or Maven pom.xml).",
+  description: "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, or NuGet PackageReference/Directory.Packages.props).",
   requires: ["repo"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
@@ -60,6 +60,16 @@ export const dependencyCvesCheck: Check = {
         })),
       );
       findings.push(...mavenCoverageNote(repo));
+    }
+
+    if (repo.nugetDependencies.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.nugetDependencies, "NuGet", {
+          confidence: 0.85,
+          locatorFile: "*.csproj",
+        })),
+      );
+      findings.push(...nugetCoverageNote(repo));
     }
 
     return findings;
@@ -143,6 +153,30 @@ function mavenCoverageNote(repo: RepoHandle): Finding[] {
         fixAvailable: false,
       },
       locator: { file: "pom.xml" },
+    },
+  ];
+}
+
+function nugetCoverageNote(repo: RepoHandle): Finding[] {
+  const coverage = repo.nugetResolutionCoverage;
+  if (!coverage || coverage.total === 0 || coverage.resolved >= coverage.total) return [];
+
+  return [
+    {
+      id: "security.dependency-cves:nuget-coverage-note",
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: "NuGet dependency scan has partial coverage",
+      detail: `Resolved ${coverage.resolved} of ${coverage.total} declared PackageReferences to a literal version. A version that isn't set directly and isn't in a Directory.Packages.props (e.g. one implied by an SDK/floating range) isn't visible to this scan without running \`dotnet restore\` itself, so those dependencies weren't checked against OSV.`,
+      severity: 2,
+      confidence: 1,
+      applicability: 1,
+      remediationTier: "yellow",
+      remediation: {
+        summary: "For full coverage, run `dotnet list package --vulnerable` (built into the .NET SDK) locally or in CI.",
+        fixAvailable: false,
+      },
+      locator: { file: "*.csproj" },
     },
   ];
 }

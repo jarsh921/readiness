@@ -65,6 +65,13 @@ describe("computeCiWorkflowFile (pure)", () => {
     expect(workflow?.content).toContain("mvn -B -f backend/pom.xml test");
   });
 
+  it("builds a dotnet job pointing at the discovered project/solution path", () => {
+    const workflow = computeCiWorkflowFile({ hasNpm: false, hasNpmLockfile: false, npmScripts: {}, pipHasPytest: false, dotnetProjectPath: "MyApp.sln" });
+    expect(workflow?.content).toContain("dotnet restore MyApp.sln");
+    expect(workflow?.content).toContain("dotnet build MyApp.sln --no-restore");
+    expect(workflow?.content).toContain("dotnet test MyApp.sln --no-build");
+  });
+
   it("builds one job per detected ecosystem in a single workflow", () => {
     const workflow = computeCiWorkflowFile({
       hasNpm: true,
@@ -73,10 +80,12 @@ describe("computeCiWorkflowFile (pure)", () => {
       requirementsPath: "requirements.txt",
       pipHasPytest: true,
       pomPath: "pom.xml",
+      dotnetProjectPath: "MyApp.csproj",
     });
     expect(workflow?.content).toContain("npm:");
     expect(workflow?.content).toContain("python:");
     expect(workflow?.content).toContain("maven:");
+    expect(workflow?.content).toContain("dotnet:");
   });
 });
 

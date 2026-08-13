@@ -6,8 +6,10 @@ const BATCH_CHUNK_SIZE = 100;
 const MAX_DETAIL_LOOKUPS = 50;
 
 /** OSV.dev's case-sensitive ecosystem identifiers. Maven package names are
- * the composite "groupId:artifactId" string, not separate fields. */
-export type OsvEcosystem = "npm" | "PyPI" | "Maven";
+ * the composite "groupId:artifactId" string, not separate fields. Confirmed
+ * live against a known-vulnerable NuGet package (Newtonsoft.Json < 13.0.1,
+ * GHSA-5crp-9r3c-p9vr) before adding "NuGet" here — not assumed. */
+export type OsvEcosystem = "npm" | "PyPI" | "Maven" | "NuGet";
 
 export interface OsvVulnerability {
   id: string;

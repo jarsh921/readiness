@@ -20,10 +20,14 @@ const NON_NPM_ECOSYSTEMS: EcosystemSignature[] = [
   { label: "PHP", files: ["composer.json"] },
 ];
 
-// Labels that now have real checks (npm/pip/maven) — a sibling with one of
-// these is "not included in THIS run," not "unsupported." Keep this in sync
-// with the ecosystems dependencyCves/errorMonitoring/etc. actually handle.
-const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)"]);
+// Labels that now have real checks (npm/pip/maven/dotnet) — a sibling with
+// one of these is "not included in THIS run," not "unsupported." Keep this
+// in sync with the ecosystems dependencyCves/errorMonitoring/etc. actually
+// handle. .NET coverage is partial (dependency CVEs, error-monitoring,
+// missing-tests, CI presence — not yet CSRF/rate-limit/N+1/timeout pattern
+// checks), same as every other ecosystem here already has some gaps; this
+// set is about "worth scanning at all," not "100% covered."
+const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)", ".NET"]);
 
 const IGNORED_DIR_NAMES = new Set([
   "node_modules",

@@ -2,7 +2,7 @@ export type Severity = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
-export type Ecosystem = "npm" | "pip" | "maven";
+export type Ecosystem = "npm" | "pip" | "maven" | "dotnet";
 
 export interface Finding {
   /** stable per-instance id: `${checkId}:${locatorHash}` */
@@ -139,6 +139,12 @@ export interface RepoHandle {
   mavenResolutionCoverage?: { resolved: number; total: number };
   /** ALL "groupId:artifactId" coordinates seen, resolved or not — for presence checks */
   mavenAllCoordinates: Set<string>;
+  /** parsed from *.csproj PackageReference (and Directory.Packages.props for Central Package Management), resolved versions only; NuGet package name -> version */
+  nugetDependencies: Map<string, string>;
+  /** for NuGet: how many declared PackageReferences had a resolvable literal version vs. total seen */
+  nugetResolutionCoverage?: { resolved: number; total: number };
+  /** ALL NuGet package names seen (Include= values), resolved or not — for presence checks */
+  nugetAllCoordinates: Set<string>;
 }
 
 /** Minimal contract every repo parser (Python/Maven/ecosystem detection) needs — local-fs, zip-backed, and (future) GitHub-backed readers all implement just this. */

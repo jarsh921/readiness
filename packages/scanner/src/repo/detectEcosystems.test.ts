@@ -35,6 +35,11 @@ describe("detectEcosystems", () => {
     expect(eco).toContain("maven");
   });
 
+  it("detects dotnet from a .csproj at any depth (fixtures/sample-dotnet)", async () => {
+    const eco = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-dotnet")));
+    expect(eco).toContain("dotnet");
+  });
+
   it("DI parity: fake in-memory reader over the same npm fixture shape matches the local reader", async () => {
     const local = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-app")));
     const fake = await detectEcosystems(fakeReader(["package.json"]));
@@ -51,6 +56,12 @@ describe("detectEcosystems", () => {
 
     const nestedPip = await detectEcosystems(fakeReader(["apps/api/requirements.txt"]));
     expect(nestedPip).toContain("pip");
+
+    // dotnet has no fixed root-level filename the way package.json/pom.xml
+    // do — a solution's projects commonly live entirely in subdirectories —
+    // so recursive detection matters even more here than for the others.
+    const nestedCsproj = await detectEcosystems(fakeReader(["src/MyApp/MyApp.csproj"]));
+    expect(nestedCsproj).toContain("dotnet");
   });
 
   it("returns no ecosystems for an empty repo", async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile, readFile, access } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile, access, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
   PYTHON_SENTRY_INIT_SNIPPET,
   PYTHON_SENTRY_SDK_SPEC,
   JAVA_SENTRY_VERSION,
+  DOTNET_SENTRY_VERSION,
 } from "./addSentryScaffold.js";
 
 async function exists(path: string): Promise<boolean> {
@@ -211,6 +212,69 @@ describe("applySentryScaffoldFix", () => {
     const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
 
     expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+  });
+
+  it("inserts the Sentry PackageReference into the sole .csproj's first <ItemGroup>", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    const originalCsproj = '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />\n  </ItemGroup>\n</Project>\n';
+    await writeFile(join(dir, "MyApp.csproj"), originalCsproj, "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["MyApp.csproj"], reason: undefined });
+    const newCsproj = await readFile(join(dir, "MyApp.csproj"), "utf-8");
+    expect(newCsproj).toContain('<PackageReference Include="Sentry.AspNetCore" Version="' + DOTNET_SENTRY_VERSION + '" />');
+    expect(newCsproj).toContain('<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />'); // untouched existing reference
+  });
+
+  it("skips .csproj with a surfaced reason when there's no <ItemGroup> to insert into", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "MyApp.csproj"), '<Project Sdk="Microsoft.NET.Sdk.Web">\n</Project>\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(result.reason).toContain("no <ItemGroup>");
+  });
+
+  it("skips .csproj silently (no reason) when a Sentry package reference is already present", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(
+      join(dir, "MyApp.csproj"),
+      '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    <PackageReference Include="Sentry.AspNetCore" Version="4.0.0" />\n  </ItemGroup>\n</Project>\n',
+      "utf-8",
+    );
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+  });
+
+  it("declines with a clear reason when multiple .csproj files exist — guessing which is the web app would be wrong more often than right", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "MyApp.csproj"), '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n', "utf-8");
+    await mkdir(join(dir, "MyApp.Tests"));
+    await writeFile(join(dir, "MyApp.Tests", "MyApp.Tests.csproj"), '<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(result.reason).toContain("found 2 .csproj files");
+    expect(await readFile(join(dir, "MyApp.csproj"), "utf-8")).not.toContain("Sentry"); // untouched, not guessed at
+  });
+
+  it("skips bin/ and obj/ build-output directories when searching for .csproj files", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "MyApp.csproj"), '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n', "utf-8");
+    await mkdir(join(dir, "obj"), { recursive: true });
+    await writeFile(join(dir, "obj", "MyApp.csproj.nuget.g.props"), "<Project></Project>\n", "utf-8"); // not a decoy .csproj itself, just confirms obj/ isn't walked into for one
+    await mkdir(join(dir, "bin", "Debug"), { recursive: true });
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    // Still finds exactly the one real .csproj at root — bin/obj presence
+    // alone shouldn't cause a false "multiple .csproj" decline.
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["MyApp.csproj"] });
   });
 
   it("handles an npm+pip monorepo in one pass, scaffolding both", async () => {

@@ -56,6 +56,8 @@ function repoOverDir(dir: string): RepoHandle {
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
     mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
   };
 }
 

@@ -23,6 +23,8 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
     mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
   };
 }
 

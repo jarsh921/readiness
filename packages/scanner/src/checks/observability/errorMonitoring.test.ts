@@ -49,6 +49,13 @@ describe("errorMonitoringCheck", () => {
     expect(findings[0].remediation.guidance).toContain("io.sentry:sentry");
   });
 
+  it("is green/fixAvailable for a dotnet-only project now that the .csproj scaffold exists", async () => {
+    const findings = await errorMonitoringCheck.run(ctx({ hasRepo: true }, ["dotnet"]));
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].remediation.guidance).toContain("Sentry.AspNetCore");
+  });
+
   it("stays yellow/not-fixable when no supported ecosystem is detected at all", async () => {
     const findings = await errorMonitoringCheck.run(ctx({ hasRepo: true }, []));
     expect(findings[0].remediationTier).toBe("yellow");

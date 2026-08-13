@@ -85,7 +85,34 @@ interface IssueCommentEventPayload {
   changes?: { body?: { from: string } };
 }
 
+/** The lighter repo shape GitHub sends on installation/installation_repositories events — no default_branch, unlike WebhookRepository. */
+interface InstallationRepoRef {
+  name: string;
+  full_name: string;
+}
+
+interface InstallationEventPayload {
+  action: string;
+  installation: { id: number };
+  /** Only present on action "created" — every repo granted at install time. */
+  repositories?: InstallationRepoRef[];
+}
+
+interface InstallationRepositoriesEventPayload {
+  action: string;
+  installation: { id: number };
+  /** Only present on action "added". */
+  repositories_added?: InstallationRepoRef[];
+}
+
 const SCANNED_PULL_REQUEST_ACTIONS = new Set(["opened", "synchronize", "reopened"]);
+
+// A whale account installing on "all repositories" can hand a single
+// installation/installation_repositories delivery dozens of repos at once —
+// capped so one webhook can't turn into an hours-long background job. The
+// rest still get scanned normally on their next push; this only covers the
+// "get a result without a throwaway push" convenience for the first batch.
+const MAX_REPOS_TO_SCAN_ON_CONNECT = 10;
 const QUESTION_MARKER_PATTERN = /<!-- readiness-question:([\w-]+) -->/;
 
 function buildFindingsSummary(findings: Finding[]): FindingsSummary {
@@ -488,6 +515,82 @@ async function handleIssueCommentEdited(payload: IssueCommentEventPayload, appId
   return NextResponse.json({ ok: true, dismissed: true });
 }
 
+/** GitHub's tarball/check-run APIs need an exact commit sha, but neither installation nor installation_repositories events carry one — resolved the same way createFixPullRequest.ts already does. */
+async function resolveDefaultBranchHeadSha(token: string, owner: string, repoName: string): Promise<string> {
+  const repoInfo = await githubApiRequest<{ default_branch: string }>(token, `/repos/${owner}/${repoName}`);
+  const ref = await githubApiRequest<{ object: { sha: string } }>(
+    token,
+    `/repos/${owner}/${repoName}/git/ref/heads/${encodeURIComponent(repoInfo.default_branch)}`,
+  );
+  return ref.object.sha;
+}
+
+/**
+ * Runs the exact same free-scan-plus-check-run (and, for subscribed
+ * accounts, the automatic AI-fix PR) pipeline a push already triggers —
+ * fired once per newly-connected repo instead, so a user sees a real result
+ * right after connecting instead of needing a throwaway push just to kick
+ * the automatic scan off. Sequential, not Promise.all — see
+ * MAX_REPOS_TO_SCAN_ON_CONNECT's own comment for why a multi-repo install
+ * isn't scanned in parallel.
+ */
+async function scanNewlyConnectedRepos(appId: string, privateKey: string, installationId: number, repos: InstallationRepoRef[]): Promise<void> {
+  const capped = repos.slice(0, MAX_REPOS_TO_SCAN_ON_CONNECT);
+  if (repos.length > capped.length) {
+    logWarn("api/github/webhook", `installation granted ${repos.length} repos, only scanning the first ${capped.length} on connect`, { installationId });
+  }
+
+  let token: string;
+  try {
+    ({ token } = await mintInstallationToken({ appId, privateKey, installationId }));
+  } catch (err) {
+    logError("api/github/webhook", "failed to mint installation token for connect-scan", err);
+    return;
+  }
+
+  for (const repoRef of capped) {
+    const [owner, repoName] = repoRef.full_name.split("/");
+    try {
+      const headSha = await resolveDefaultBranchHeadSha(token, owner, repoName);
+      const { repo } = await readRepoFromGitHub(token, owner, repoName, headSha);
+      const { findings } = await scanAndReport(token, owner, repoName, headSha, repo);
+      await attemptAutoFixPR(token, owner, repoName, { repo, findings });
+      logWarn("api/github/webhook", "connect-scan finished for one repo", { owner, repoName });
+    } catch (err) {
+      // One repo failing (empty repo, permissions edge case, huge monorepo)
+      // shouldn't stop the rest of a multi-repo install from being scanned.
+      logWarn("api/github/webhook", "connect-scan failed for one repo, continuing with the rest", { owner, repoName, err });
+    }
+  }
+}
+
+async function handleInstallationEvent(payload: InstallationEventPayload, appId: string, privateKey: string): Promise<NextResponse> {
+  if (payload.action !== "created") {
+    return NextResponse.json({ ok: true, skipped: `installation action "${payload.action}" not handled` });
+  }
+  const repos = payload.repositories ?? [];
+  if (repos.length === 0) {
+    return NextResponse.json({ ok: true, skipped: "no repositories granted" });
+  }
+  // Deferred the same way attemptAutoFixPR is on the push path — scanning
+  // even a handful of repos, each with its own possible AI-fix PR attempt,
+  // can easily exceed the ~10s GitHub's webhook client waits for a response.
+  after(() => scanNewlyConnectedRepos(appId, privateKey, payload.installation.id, repos));
+  return NextResponse.json({ ok: true, scheduled: true, repoCount: repos.length });
+}
+
+async function handleInstallationRepositoriesEvent(payload: InstallationRepositoriesEventPayload, appId: string, privateKey: string): Promise<NextResponse> {
+  if (payload.action !== "added") {
+    return NextResponse.json({ ok: true, skipped: `installation_repositories action "${payload.action}" not handled` });
+  }
+  const repos = payload.repositories_added ?? [];
+  if (repos.length === 0) {
+    return NextResponse.json({ ok: true, skipped: "no repositories added" });
+  }
+  after(() => scanNewlyConnectedRepos(appId, privateKey, payload.installation.id, repos));
+  return NextResponse.json({ ok: true, scheduled: true, repoCount: repos.length });
+}
+
 /**
  * For subscribed accounts, opens an automatic AI-fix PR after a push to the
  * default branch — the same deterministic+AI-fix bundle the manual "Open PR"
@@ -620,6 +723,12 @@ export async function POST(request: NextRequest) {
 
   if (event === "issue_comment") {
     return handleIssueCommentEvent(payload as IssueCommentEventPayload, appId, privateKey);
+  }
+  if (event === "installation") {
+    return handleInstallationEvent(payload as InstallationEventPayload, appId, privateKey);
+  }
+  if (event === "installation_repositories") {
+    return handleInstallationRepositoriesEvent(payload as InstallationRepositoriesEventPayload, appId, privateKey);
   }
 
   let owner: string;

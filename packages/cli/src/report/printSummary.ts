@@ -8,7 +8,7 @@ export function printSummary(
   uncoveredProjects: UncoveredProject[] = [],
 ): void {
   // detectUncoveredProjects only ever surfaces a self-entry for ecosystems
-  // outside {npm, pip, maven} — npm/Python/Maven targets are real, checked
+  // outside {npm, pip, maven, dotnet} — those targets are real, checked
   // cases and never reach here.
   const selfUncovered = uncoveredProjects.find((p) => p.isTarget);
   const siblingsNotThisRun = uncoveredProjects.filter((p) => !p.isTarget && p.supported);
@@ -19,7 +19,7 @@ export function printSummary(
       pc.bold(
         pc.red(
           `\n⚠ This looks like a ${selfUncovered.ecosystem} project — no checks exist for that ecosystem yet ` +
-            `(supported: Node.js/JS, Python, Java/Maven). The score below reflects almost no real coverage, not a clean bill of health.`,
+            `(supported: Node.js/JS, Python, Java/Maven, .NET). The score below reflects almost no real coverage, not a clean bill of health.`,
         ),
       ),
     );

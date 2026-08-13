@@ -1,4 +1,4 @@
-import { readFile, writeFile, access } from "node:fs/promises";
+import { readFile, writeFile, access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 import { unifiedDiff } from "./diffUtil.js";
@@ -7,6 +7,7 @@ import { findObjectLiteralAfter } from "./braceMatch.js";
 export const SENTRY_VERSION = "^8.0.0";
 export const PYTHON_SENTRY_SDK_SPEC = "sentry-sdk>=2.0.0";
 export const JAVA_SENTRY_VERSION = "7.14.0";
+export const DOTNET_SENTRY_VERSION = "4.13.0";
 
 export const PYTHON_SENTRY_INIT_SNIPPET = `import os
 import sentry_sdk
@@ -78,9 +79,10 @@ export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<F
   const hasPackageJson = await exists(join(opts.repoRoot, "package.json"));
   const hasRequirements = await exists(join(opts.repoRoot, "requirements.txt"));
   const hasPom = await exists(join(opts.repoRoot, "pom.xml"));
+  const csprojFiles = await findAllCsproj(opts.repoRoot);
 
-  if (!hasPackageJson && !hasRequirements && !hasPom) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected at the repo root" };
+  if (!hasPackageJson && !hasRequirements && !hasPom && csprojFiles.length === 0) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected in the repo" };
   }
 
   const files: string[] = [];
@@ -139,6 +141,24 @@ export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<F
       // nothing missing.
       partialReasons.push(`pom.xml: ${mavenResult.reason}`);
     }
+  }
+
+  if (csprojFiles.length === 1) {
+    const csprojPath = csprojFiles[0];
+    const csprojRaw = await readFile(join(opts.repoRoot, csprojPath), "utf-8").catch(() => "");
+    const dotnetResult = computeDotnetSentryDependencyInsert(csprojRaw);
+    if (dotnetResult.applicable) {
+      writes.push({ path: csprojPath, content: dotnetResult.newContent });
+      files.push(csprojPath);
+    } else if (dotnetResult.reason !== "a Sentry package reference already appears in this .csproj") {
+      partialReasons.push(`${csprojPath}: ${dotnetResult.reason}`);
+    }
+  } else if (csprojFiles.length > 1) {
+    // Same "decline rather than guess" posture as everywhere else in this
+    // file — with multiple projects (a normal .NET solution layout), which
+    // one is the actual web app entry point isn't something file names
+    // alone can safely determine.
+    partialReasons.push(`found ${csprojFiles.length} .csproj files — can't safely guess which project is the web app; add the Sentry.AspNetCore PackageReference manually`);
   }
 
   if (files.length === 0) {
@@ -248,6 +268,40 @@ export function computeMavenSentryDependencyInsert(pomContent: string): MavenSen
   const insertAt = match.index + match[0].length;
   const dependencyBlock = `\n    <dependency>\n      <groupId>io.sentry</groupId>\n      <artifactId>sentry</artifactId>\n      <version>${JAVA_SENTRY_VERSION}</version>\n    </dependency>`;
   const newContent = pomContent.slice(0, insertAt) + dependencyBlock + pomContent.slice(insertAt);
+  return { applicable: true, newContent };
+}
+
+export interface DotnetSentryDependencyResult {
+  applicable: boolean;
+  reason?: string;
+  newContent: string;
+}
+
+/**
+ * Pure — no I/O. Additive-only, same "insert after the first matching tag,
+ * decline rather than guess" contract as computeMavenSentryDependencyInsert
+ * right below. Deliberately does NOT also scaffold a UseSentry() call site
+ * the way the npm path scaffolds sentry.server.config.ts — unlike an inert
+ * Python script, a stray .cs file is auto-included and COMPILED by an
+ * SDK-style .csproj's default globs, so writing one risks a real build
+ * break (top-level-statement collisions, missing usings, wrong target
+ * framework) rather than just sitting unused until imported. Same
+ * "don't guess business/app structure" call the existing Java path already
+ * made for its own, less severe version of this exact risk.
+ */
+export function computeDotnetSentryDependencyInsert(csprojContent: string): DotnetSentryDependencyResult {
+  if (/sentry/i.test(csprojContent)) {
+    return { applicable: false, reason: "a Sentry package reference already appears in this .csproj", newContent: csprojContent };
+  }
+
+  const match = /<ItemGroup>/.exec(csprojContent);
+  if (!match) {
+    return { applicable: false, reason: "no <ItemGroup> found in this .csproj — add the Sentry.AspNetCore PackageReference manually", newContent: csprojContent };
+  }
+
+  const insertAt = match.index + match[0].length;
+  const referenceLine = `\n    <PackageReference Include="Sentry.AspNetCore" Version="${DOTNET_SENTRY_VERSION}" />`;
+  const newContent = csprojContent.slice(0, insertAt) + referenceLine + csprojContent.slice(insertAt);
   return { applicable: true, newContent };
 }
 
@@ -368,4 +422,37 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// Bounded, cheap breadth-limited walk — same shape as addCiPipelineScaffold's
+// own findFirst, but collects every match rather than stopping at the
+// first, since the Sentry-scaffold decision above needs to know whether
+// there's exactly one .csproj (safe to guess) or several (a normal
+// multi-project solution, where guessing which one is the web app would be
+// wrong more often than right).
+const SKIP_DIRS = new Set(["node_modules", ".git", "bin", "obj", "dist", "build", ".next", "target", "__pycache__", ".venv", "venv"]);
+const MAX_DEPTH = 6;
+
+async function findAllCsproj(root: string): Promise<string[]> {
+  const found: string[] = [];
+  async function walk(dir: string, relative: string, depth: number): Promise<void> {
+    if (depth > MAX_DEPTH) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        await walk(join(dir, entry.name), entryRelative, depth + 1);
+      } else if (entry.name.endsWith(".csproj")) {
+        found.push(entryRelative);
+      }
+    }
+  }
+  await walk(root, "", 0);
+  return found;
 }

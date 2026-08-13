@@ -7,6 +7,11 @@ describe("scanForSecrets — pre-existing patterns (regression)", () => {
     expect(matches.some((m) => m.type === "stripe_live_secret_key")).toBe(true);
   });
 
+  it("does not flag a Stripe live PUBLISHABLE key — Stripe's own docs say it belongs in client-side code, it isn't a secret", () => {
+    const matches = scanForSecrets(`const stripe = Stripe("pk_live_${"a1B2".repeat(6)}");`);
+    expect(matches.some((m) => m.type === "stripe_live_publishable_key")).toBe(false);
+  });
+
   it("matches an AWS access key id", () => {
     const matches = scanForSecrets(`AKIA${"A".repeat(16)}`);
     expect(matches.some((m) => m.type === "aws_access_key_id")).toBe(true);
@@ -52,5 +57,50 @@ describe("scanForSecrets — AI-provider keys", () => {
     const value = `sk-ant-api03-${"A1b2".repeat(10)}`;
     const matches = scanForSecrets(`const key = "${value}";`);
     expect(matches.some((m) => m.type === "google_api_key")).toBe(false);
+  });
+});
+
+describe("scanForSecrets — generic high-entropy fallback", () => {
+  it("flags a long, high-entropy quoted string with no known-provider shape", () => {
+    const value = "aB3xQ9mK2pL7vN4wR8tY1uI6oP5sD0fG";
+    const matches = scanForSecrets(`const token = "${value}";`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
+  });
+
+  it("does not flag an ASP.NET Core Data Protection payload (CfDJ-prefixed) — regression for a real false positive found live against an ASP.NET Core site", () => {
+    // A real (redacted-shape) __RequestVerificationToken value: CfDJ-prefixed,
+    // long, high-entropy, contains digits — would trip the generic fallback
+    // without the prefix allowlist.
+    const token =
+      "CfDJ8P7xkRH6h6pHn5jGjUkF3EEJ0CkVbgnLnbMack81H0AfAkiNG5YjGA8qBDmzq31V8VYvpqe2i3lcB85sTwImhCRha9mhDd5RLE9_PURp9duyemlq3WlKKCOh8smUYEW-jEf5cbsEwUp1MCNRgYrzBH8";
+    const matches = scanForSecrets(`<input type="hidden" name="__RequestVerificationToken" value="${token}" />`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  const csrfValue = "aB3xQ9mK2pL7vN4wR8tY1uI6oP5sD0fGhJ7kL2mN9pQ4rS8tU1vW3xY6zA";
+
+  it("does not flag Django's csrfmiddlewaretoken hidden field", () => {
+    const matches = scanForSecrets(`<input type="hidden" name="csrfmiddlewaretoken" value="${csrfValue}">`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("does not flag Rails' authenticity_token hidden field", () => {
+    const matches = scanForSecrets(`<input type="hidden" name="authenticity_token" value="${csrfValue}" />`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("does not flag the shared Rails/Laravel csrf-token meta tag convention", () => {
+    const matches = scanForSecrets(`<meta name="csrf-token" content="${csrfValue}">`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("does not flag Spring Security's _csrf hidden field", () => {
+    const matches = scanForSecrets(`<input type="hidden" name="_csrf" value="${csrfValue}" />`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("still flags a real-looking secret next to an unrelated 'token' field name — the CSRF allowlist is intentionally narrow, not a blanket 'token' suppressor", () => {
+    const matches = scanForSecrets(`<input type="hidden" name="api_token" value="${csrfValue}" />`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
   });
 });

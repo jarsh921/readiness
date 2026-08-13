@@ -25,6 +25,8 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
     mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
     ...overrides,
   };
 }

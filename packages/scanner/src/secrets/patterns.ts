@@ -16,7 +16,13 @@ interface KnownPattern {
 
 const KNOWN_PATTERNS: KnownPattern[] = [
   { type: "stripe_live_secret_key", envVarName: "STRIPE_SECRET_KEY", regex: /sk_live_[A-Za-z0-9]{10,}/g, confidence: 0.97 },
-  { type: "stripe_live_publishable_key", envVarName: "STRIPE_PUBLISHABLE_KEY", regex: /pk_live_[A-Za-z0-9]{10,}/g, confidence: 0.7 },
+  // Deliberately NOT flagging pk_live_ (Stripe's publishable key): Stripe's
+  // own docs say it's meant to be embedded in client-side code — it
+  // identifies the account, it doesn't authorize anything on its own. Used
+  // to be in this list; removed after finding it's a false-positive-by-design,
+  // not just a low-confidence one (severity was hardcoded to 10 regardless
+  // of confidence, so a "possible exposed secret" for something Stripe
+  // requires you to expose was actively misleading).
   { type: "aws_access_key_id", envVarName: "AWS_ACCESS_KEY_ID", regex: /AKIA[0-9A-Z]{16}/g, confidence: 0.95 },
   { type: "google_api_key", envVarName: "GOOGLE_API_KEY", regex: /AIza[0-9A-Za-z\-_]{35}/g, confidence: 0.9 },
   // Order matters: the more specific prefixes must be tried before the bare
@@ -31,12 +37,40 @@ const KNOWN_PATTERNS: KnownPattern[] = [
 // fallback — build hashes, subresource-integrity hashes, inline image data,
 // and Sentry SDK internals (release IDs, trace/config constants it bundles
 // into the client) are extremely common and are not secrets.
-const ALLOWLIST_CONTEXT = /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry)/i;
+//
+// The csrf/xsrf/authenticity_token/requestverificationtoken keywords cover
+// the major web frameworks' anti-forgery tokens, which are high-entropy,
+// randomly-generated, AND intentionally shipped to the browser by design
+// (their protection comes from being single-use/session-scoped and checked
+// server-side, not from secrecy) — Django's csrfmiddlewaretoken, Rails' and
+// Laravel's shared "csrf-token" meta-tag convention plus Rails'
+// authenticity_token hidden field, Spring Security's _csrf, and ASP.NET's
+// __RequestVerificationToken (belt-and-suspenders alongside the CfDJ prefix
+// allowlist below, in case a future Data Protection payload format changes
+// that fixed prefix). Deliberately narrow and CSRF-specific — a bare
+// "token" or "_token" keyword is NOT included here, since fields named
+// api_token/access_token/auth_token legitimately do carry real secrets and
+// suppressing those would hide a real leak. Symfony's default CSRF field
+// name is also just "_token" for the same reason and isn't covered by this
+// list — a real gap, not an oversight, given that tradeoff.
+const ALLOWLIST_CONTEXT =
+  /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry|csrf|xsrf|authenticity_token|requestverificationtoken)/i;
 
 // Platform-issued resource IDs that are identifiers, not secrets: Vercel
 // deployment/project/team IDs (dpl_/prj_/team_), and similarly-shaped IDs
 // from other hosts. These are meant to be visible in client bundles.
-const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_)/;
+//
+// CfDJ is ASP.NET Core's Data Protection API payload signature — its
+// protected-payload format has a fixed magic-header/key-ID prefix that base64
+// always renders as "CfDJ", regardless of app or deployment. Anti-forgery
+// (__RequestVerificationToken) hidden fields and cookies, and Blazor Server's
+// serialized component-state descriptors, are ALL protected payloads
+// intentionally shipped to the browser — their security comes from the
+// server-side key ring, not from being hidden, so unlike a real API key they
+// are not a secret just because they're high-entropy. Confirmed live against
+// a real ASP.NET Core site (dipetrillolaw.com) that was false-positiving on
+// exactly this.
+const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ)/;
 
 const GENERIC_MIN_LENGTH = 32;
 const GENERIC_MIN_ENTROPY = 4.0;

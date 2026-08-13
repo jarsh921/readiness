@@ -51,4 +51,19 @@ describe("missingTestCoverageCheck", () => {
     expect(ids.some((id) => id.includes("no-e2e"))).toBe(false);
     expect(findings).toHaveLength(1);
   });
+
+  it("finds nothing for a dotnet repo with a real *Tests.cs file (fixtures/sample-dotnet)", async () => {
+    const input = await buildInput(join(FIXTURES, "sample-dotnet"));
+    const findings = await missingTestCoverageCheck.run(input);
+    expect(findings).toEqual([]);
+  });
+
+  it("flags no-tests:dotnet for an untested .csproj project", async () => {
+    const input = await buildInput(join(FIXTURES, "sample-dotnet-untested"));
+    const findings = await missingTestCoverageCheck.run(input);
+
+    const ids = findings.map((f) => f.id);
+    expect(ids).toContain("functional.missing-test-coverage:no-tests:dotnet");
+    expect(findings).toHaveLength(1);
+  });
 });

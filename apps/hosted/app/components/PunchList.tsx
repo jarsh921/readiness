@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ScoredFinding } from "@readiness/core";
+import type { Domain, ScoredFinding } from "@readiness/core";
 import { severityTier, effectiveSeverity } from "../lib/severity";
 
 const TIER_LABEL: Record<ScoredFinding["remediationTier"], string> = {
@@ -27,13 +27,18 @@ const SEVERITY_BORDER_CLASS: Record<ReturnType<typeof severityTier>, string> = {
   green: "border-tier-green",
 };
 
-const DOMAIN_LABEL: Record<ScoredFinding["domain"], string> = {
+const DOMAIN_LABEL: Record<Domain, string> = {
   security: "Security",
   reliability: "Reliability",
   observability: "Observability",
   functional: "Functional",
   accessibility: "Accessibility",
 };
+
+// Fixed priority order for section headings — security leads because it's
+// consistently the highest-stakes domain, not because of alphabetical order
+// or the order findings happen to arrive in.
+const DOMAIN_ORDER: Domain[] = ["security", "reliability", "observability", "functional", "accessibility"];
 
 type SortKey = "severity" | "confidence" | "riskReductionPerEffort";
 type SortDir = "asc" | "desc";
@@ -59,14 +64,21 @@ export function PunchList({
   const [sortKey, setSortKey] = useState<SortKey>("severity");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
-  const sorted = useMemo(() => {
-    // "severity" sorts by the calibrated effectiveSeverity, not the raw
-    // per-domain number, so sort order agrees with the row coloring below.
+  // Grouped into one section per domain (fixed DOMAIN_ORDER, empty domains
+  // omitted) instead of one flat list — feedback was that mixing security
+  // findings in with everything else buried them. The sort control still
+  // applies, just scoped within each section rather than across all of them.
+  const sections = useMemo(() => {
     const sortValue = (f: ScoredFinding) => (sortKey === "severity" ? effectiveSeverity(f) : f[sortKey]);
-    return [...findings].sort((a, b) => {
-      const diff = sortValue(a) - sortValue(b);
-      return sortDir === "desc" ? -diff : diff;
-    });
+    const sortItems = (items: ScoredFinding[]) =>
+      [...items].sort((a, b) => {
+        const diff = sortValue(a) - sortValue(b);
+        return sortDir === "desc" ? -diff : diff;
+      });
+
+    return DOMAIN_ORDER.map((domain) => ({ domain, items: sortItems(findings.filter((f) => f.domain === domain)) })).filter(
+      (section) => section.items.length > 0,
+    );
   }, [findings, sortKey, sortDir]);
 
   function handleSort(key: SortKey) {
@@ -105,100 +117,119 @@ export function PunchList({
         ))}
       </div>
 
-      <ol className="flex flex-col gap-2">
-        {sorted.map((f, i) => {
-        const dismissed = dismissedIds?.has(f.id) ?? false;
-        return (
-        <li
-          key={f.id}
-          className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]} ${dismissed ? "opacity-50" : ""}`}
+      {sections.map(({ domain, items }) => (
+        <section key={domain} className="flex flex-col gap-2">
+          <h2 className="px-4 text-xs font-semibold tracking-wide text-ink-faint uppercase">
+            {DOMAIN_LABEL[domain]} <span className="font-normal normal-case text-ink-faint">({items.length})</span>
+          </h2>
+          <ol className="flex flex-col gap-2">
+            {items.map((f) => (
+              <FindingRow
+                key={f.id}
+                finding={f}
+                isExample={isExample}
+                dismissed={dismissedIds?.has(f.id) ?? false}
+                onToggleDismiss={onToggleDismiss}
+              />
+            ))}
+          </ol>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function FindingRow({
+  finding: f,
+  isExample,
+  dismissed,
+  onToggleDismiss,
+}: {
+  finding: ScoredFinding;
+  isExample?: boolean;
+  dismissed: boolean;
+  onToggleDismiss?: (findingId: string) => void;
+}) {
+  return (
+    <li className={`rounded-lg border-l-4 border-y border-r border-border bg-surface ${SEVERITY_BORDER_CLASS[severityTier(effectiveSeverity(f))]} ${dismissed ? "opacity-50" : ""}`}>
+      <details className="group">
+        <summary
+          // Stacked on mobile so nothing gets crushed into an
+          // unreadable single line — found live, the title and the
+          // sev/conf/risk-effort line (previously hidden below the sm:
+          // breakpoint entirely) were both effectively unreadable on a
+          // real phone screen. Reverts to the original single-row
+          // layout at sm: and up.
+          className="flex cursor-pointer list-none flex-col gap-1.5 px-4 py-3 [&::-webkit-details-marker]:hidden sm:flex-row sm:items-center sm:gap-3"
+          // Same rationale as ScoreBadge's isExample prefix: this row is
+          // visually identical to a real finding by design, so its
+          // accessible name (otherwise just its own text content) needs
+          // an explicit marker or it's indistinguishable from a real
+          // scan's own findings to a screen reader or an agent. Domain is
+          // still named here even though the chip is gone from the visible
+          // row — a screen reader user tabbing row-by-row (not necessarily
+          // via heading navigation) still gets that context.
+          aria-label={isExample ? `Example — ${TIER_LABEL[f.remediationTier]} ${DOMAIN_LABEL[f.domain]} ${f.title}` : undefined}
         >
-          <details className="group">
-            <summary
-              // Stacked on mobile so nothing gets crushed into an
-              // unreadable single line — found live, the title and the
-              // sev/conf/risk-effort line (previously hidden below the sm:
-              // breakpoint entirely) were both effectively unreadable on a
-              // real phone screen. Reverts to the original single-row
-              // layout at sm: and up.
-              className="flex cursor-pointer list-none flex-col gap-1.5 px-4 py-3 [&::-webkit-details-marker]:hidden sm:flex-row sm:items-center sm:gap-3"
-              // Same rationale as ScoreBadge's isExample prefix: this row is
-              // visually identical to a real finding by design, so its
-              // accessible name (otherwise just its own text content) needs
-              // an explicit marker or it's indistinguishable from a real
-              // scan's own findings to a screen reader or an agent.
-              aria-label={isExample ? `Example — ${TIER_LABEL[f.remediationTier]} ${DOMAIN_LABEL[f.domain]} ${f.title}` : undefined}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
-                <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
-                {dismissed && (
-                  <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>
-                )}
-              </div>
-              {/* title= gives desktop mouse users a free native hover preview
-                  when sm:truncate cuts this off — but the expanded panel
-                  below (opened by clicking this row, which every finding
-                  already supports) is the reliable way to read the full
-                  text on touch/mobile, where hover doesn't exist at all. */}
-              <span className={`text-sm text-ink sm:flex-1 sm:truncate ${dismissed ? "line-through" : ""}`} title={f.title}>
-                {f.title}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-ink-faint">
-                sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
-              </span>
-              <svg className="h-4 w-4 shrink-0 self-end text-ink-faint transition-transform group-open:rotate-90 sm:self-auto" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-              </svg>
-            </summary>
-            <div className="border-t border-border px-4 py-3 text-sm">
-              {/* Restated in full here — the summary row above truncates on
-                  desktop (sm:truncate) with no reliable way to read the rest
-                  on touch, where hover previews don't exist. */}
-              <p className="font-medium text-ink">{f.title}</p>
-              <p className="mt-1 text-ink-dim">{f.detail}</p>
-              {(f.locator?.file || f.locator?.url) && (
-                <p className="mt-2 font-mono text-xs text-ink-faint">
-                  at {f.locator.file}
-                  {f.locator.line ? `:${f.locator.line}` : ""}
-                  {f.locator.url}
-                </p>
-              )}
-              <p className="mt-3">
-                <span className="text-ink-dim">fix: </span>
-                <span className="text-ink">{f.remediation.summary}</span>
-              </p>
-              {f.remediation.guidance && <p className="mt-1 text-xs text-ink-faint">{f.remediation.guidance}</p>}
-              {onToggleDismiss && !isExample && (
-                <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
-                  {dismissed ? (
-                    <>
-                      <span className="text-xs text-ink-faint">Dismissed — not counted toward your score.</span>
-                      <button
-                        type="button"
-                        onClick={() => onToggleDismiss(f.id)}
-                        className="cursor-pointer text-xs text-ink-dim underline-offset-2 hover:underline"
-                      >
-                        Undo
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onToggleDismiss(f.id)}
-                      className="cursor-pointer rounded border border-border px-2 py-1 text-xs text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
-                    >
-                      Confirmed — no change needed
-                    </button>
-                  )}
-                </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
+            {dismissed && <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>}
+          </div>
+          {/* title= gives desktop mouse users a free native hover preview
+              when sm:truncate cuts this off — but the expanded panel
+              below (opened by clicking this row, which every finding
+              already supports) is the reliable way to read the full
+              text on touch/mobile, where hover doesn't exist at all. */}
+          <span className={`text-sm text-ink sm:flex-1 sm:truncate ${dismissed ? "line-through" : ""}`} title={f.title}>
+            {f.title}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-ink-faint">
+            sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
+          </span>
+          <svg className="h-4 w-4 shrink-0 self-end text-ink-faint transition-transform group-open:rotate-90 sm:self-auto" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+          </svg>
+        </summary>
+        <div className="border-t border-border px-4 py-3 text-sm">
+          {/* Restated in full here — the summary row above truncates on
+              desktop (sm:truncate) with no reliable way to read the rest
+              on touch, where hover previews don't exist. */}
+          <p className="font-medium text-ink">{f.title}</p>
+          <p className="mt-1 text-ink-dim">{f.detail}</p>
+          {(f.locator?.file || f.locator?.url) && (
+            <p className="mt-2 font-mono text-xs text-ink-faint">
+              at {f.locator.file}
+              {f.locator.line ? `:${f.locator.line}` : ""}
+              {f.locator.url}
+            </p>
+          )}
+          <p className="mt-3">
+            <span className="text-ink-dim">fix: </span>
+            <span className="text-ink">{f.remediation.summary}</span>
+          </p>
+          {f.remediation.guidance && <p className="mt-1 text-xs text-ink-faint">{f.remediation.guidance}</p>}
+          {onToggleDismiss && !isExample && (
+            <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
+              {dismissed ? (
+                <>
+                  <span className="text-xs text-ink-faint">Dismissed — not counted toward your score.</span>
+                  <button type="button" onClick={() => onToggleDismiss(f.id)} className="cursor-pointer text-xs text-ink-dim underline-offset-2 hover:underline">
+                    Undo
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onToggleDismiss(f.id)}
+                  className="cursor-pointer rounded border border-border px-2 py-1 text-xs text-ink-dim transition-colors hover:border-tier-green hover:text-tier-green"
+                >
+                  Confirmed — no change needed
+                </button>
               )}
             </div>
-          </details>
-        </li>
-        );
-      })}
-      </ol>
-    </div>
+          )}
+        </div>
+      </details>
+    </li>
   );
 }

@@ -15,6 +15,8 @@ export interface ComputeCiWorkflowInput {
   pipHasPytest: boolean;
   /** First pom.xml found (recursive, same reasoning as requirementsPath). Undefined means no Maven project detected. */
   pomPath?: string;
+  /** First .sln found (recursive), falling back to the first .csproj if no .sln exists. Undefined means no .NET project detected. Unlike the Sentry-scaffold fix's "decline on ambiguity" posture, guessing one project/solution here is low-stakes — it only shapes an editable CI YAML suggestion, not a silent source-file mutation. */
+  dotnetProjectPath?: string;
 }
 
 export interface CiWorkflowFile {
@@ -32,6 +34,7 @@ export function computeCiWorkflowFile(input: ComputeCiWorkflowInput): CiWorkflow
   if (input.hasNpm) jobs.push(buildNpmJob(input));
   if (input.requirementsPath) jobs.push(buildPipJob(input.requirementsPath, input.pipHasPytest));
   if (input.pomPath) jobs.push(buildMavenJob(input.pomPath));
+  if (input.dotnetProjectPath) jobs.push(buildDotnetJob(input.dotnetProjectPath));
   if (jobs.length === 0) return undefined;
 
   const content = `name: CI\n\non:\n  push:\n    branches: [main, master]\n  pull_request:\n\njobs:\n${jobs.join("\n")}\n`;
@@ -72,6 +75,19 @@ function buildMavenJob(pomPath: string): string {
   return ["  maven:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
 }
 
+function buildDotnetJob(projectPath: string): string {
+  const steps = [
+    "      - uses: actions/checkout@v4",
+    "      - uses: actions/setup-dotnet@v4",
+    "        with:",
+    '          dotnet-version: "8.0.x"',
+    `      - run: dotnet restore ${projectPath}`,
+    `      - run: dotnet build ${projectPath} --no-restore`,
+    `      - run: dotnet test ${projectPath} --no-build`,
+  ];
+  return ["  dotnet:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+}
+
 export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixResult> {
   const checkId = "reliability.missing-ci-pipeline";
 
@@ -90,10 +106,11 @@ export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixRe
   const requirementsPath = await findFirst(opts.repoRoot, (name) => /^requirements.*\.txt$/.test(name));
   const pipHasPytest = requirementsPath ? /pytest/i.test(await readFile(join(opts.repoRoot, requirementsPath), "utf-8").catch(() => "")) : false;
   const pomPath = await findFirst(opts.repoRoot, (name) => name === "pom.xml");
+  const dotnetProjectPath = (await findFirst(opts.repoRoot, (name) => name.endsWith(".sln"))) ?? (await findFirst(opts.repoRoot, (name) => name.endsWith(".csproj")));
 
-  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath });
+  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath });
   if (!workflow) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected" };
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected" };
   }
 
   if (!opts.dryRun) {
@@ -131,7 +148,7 @@ async function readNpmScripts(packageJsonPath: string): Promise<Record<string, s
 // recursive-for-pip/maven scope, but real-disk (readdir) instead of a
 // RepoReader glob. Skips node_modules/.git/build output so a large repo
 // doesn't turn this into a full tree walk.
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "target", "__pycache__", ".venv", "venv"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "bin", "obj", "dist", "build", ".next", "target", "__pycache__", ".venv", "venv"]);
 const MAX_DEPTH = 6;
 
 async function findFirst(root: string, matches: (basename: string) => boolean): Promise<string | undefined> {

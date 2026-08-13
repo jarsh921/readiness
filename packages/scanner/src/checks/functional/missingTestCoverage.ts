@@ -9,6 +9,11 @@ const ANY_TEST_GLOBS: Record<Ecosystem, string[]> = {
   npm: ["**/*.test.{js,jsx,ts,tsx,mjs,cjs}", "**/*.spec.{js,jsx,ts,tsx,mjs,cjs}", "**/__tests__/**/*.{js,jsx,ts,tsx}"],
   pip: ["**/test_*.py", "**/*_test.py", "**/tests/**/*.py"],
   maven: ["**/src/test/java/**/*.java"],
+  // xUnit/NUnit/MSTest all follow the same *Tests.cs/*Test.cs file-naming
+  // convention (a separate *.Tests.csproj project, not a src/test/ directory
+  // split the way Maven does it) — a naming check, not a framework-specific
+  // one, same "presence by convention" posture as the other three.
+  dotnet: ["**/*Tests.cs", "**/*Test.cs"],
 };
 
 // e2e is detected by dependency presence, not file globs — an e2e spec
@@ -22,6 +27,7 @@ const NO_TESTS_GUIDANCE: Record<Ecosystem, string> = {
   npm: "Add *.test.ts files alongside your source using vitest or jest (a common devDependency); start with the highest-risk business logic, not 100% coverage.",
   pip: "Add test_*.py files using pytest; start with the highest-risk business logic, not 100% coverage.",
   maven: "Add tests under src/test/java using JUnit — spring-boot-starter-test (if already a dependency) already bundles JUnit, Mockito, and MockMvc for this.",
+  dotnet: "Add a *.Tests project (dotnet new xunit) with *Tests.cs files using xUnit, NUnit, or MSTest; start with the highest-risk business logic, not 100% coverage.",
 };
 
 export const missingTestCoverageCheck: Check = {

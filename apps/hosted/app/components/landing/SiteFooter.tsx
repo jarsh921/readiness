@@ -12,6 +12,15 @@ export function SiteFooter() {
           <a href="#scan" className="text-ink-dim underline-offset-2 hover:underline">
             Scan your app
           </a>
+          <a href="/privacy" className="text-ink-dim underline-offset-2 hover:underline">
+            Privacy
+          </a>
+          <a href="/terms" className="text-ink-dim underline-offset-2 hover:underline">
+            Terms
+          </a>
+          <a href="/sales-policy" className="text-ink-dim underline-offset-2 hover:underline">
+            Sales &amp; Refunds
+          </a>
         </div>
       </div>
     </footer>

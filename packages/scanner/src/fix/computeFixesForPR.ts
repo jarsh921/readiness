@@ -3,7 +3,13 @@ import type { FixResult } from "./index.js";
 import { computeHeadersInsertion } from "./addSecurityHeaders.js";
 import { ERROR_BOUNDARY_TEMPLATE } from "./addErrorBoundary.js";
 import { computeEnvExampleInsertion } from "./addEnvExample.js";
-import { computeSentryScaffoldFiles, computeSentryConfigWrap, computePythonSentryScaffold, computeMavenSentryDependencyInsert } from "./addSentryScaffold.js";
+import {
+  computeSentryScaffoldFiles,
+  computeSentryConfigWrap,
+  computePythonSentryScaffold,
+  computeMavenSentryDependencyInsert,
+  computeDotnetSentryDependencyInsert,
+} from "./addSentryScaffold.js";
 import { computeCiWorkflowFile } from "./addCiPipelineScaffold.js";
 import { CI_CONFIG_GLOBS } from "../checks/reliability/ciPipeline.js";
 
@@ -109,9 +115,10 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
   const packageJsonRaw = await repo.readFile("package.json");
   const requirementsRaw = await repo.readFile("requirements.txt");
   const pomRaw = await repo.readFile("pom.xml");
+  const csprojFiles = await repo.glob(["**/*.csproj"]);
 
-  if (packageJsonRaw === undefined && requirementsRaw === undefined && pomRaw === undefined) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected at the repo root" };
+  if (packageJsonRaw === undefined && requirementsRaw === undefined && pomRaw === undefined && csprojFiles.length === 0) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected in the repo" };
   }
 
   const files: string[] = [];
@@ -167,6 +174,20 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
     }
   }
 
+  if (csprojFiles.length === 1) {
+    const csprojPath = csprojFiles[0];
+    const csprojRaw = (await repo.readFile(csprojPath)) ?? "";
+    const dotnetResult = computeDotnetSentryDependencyInsert(csprojRaw);
+    if (dotnetResult.applicable) {
+      setChangedFile(changedFiles, csprojPath, dotnetResult.newContent);
+      files.push(csprojPath);
+    } else if (dotnetResult.reason !== "a Sentry package reference already appears in this .csproj") {
+      partialReasons.push(`${csprojPath}: ${dotnetResult.reason}`);
+    }
+  } else if (csprojFiles.length > 1) {
+    partialReasons.push(`found ${csprojFiles.length} .csproj files — can't safely guess which project is the web app; add the Sentry.AspNetCore PackageReference manually`);
+  }
+
   if (files.length === 0) {
     const reason = partialReasons.length > 0 ? partialReasons.join("; ") : "Sentry config/dependency already present";
     return { checkId, files: [], applied: false, skipped: true, reason };
@@ -204,9 +225,13 @@ async function computeCiPipelineFix(repo: RepoHandle, changedFiles: FixedFile[])
   const pomMatches = await repo.glob(["**/pom.xml"]);
   const pomPath = pomMatches[0];
 
-  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath });
+  const slnMatches = await repo.glob(["**/*.sln"]);
+  const csprojMatches = await repo.glob(["**/*.csproj"]);
+  const dotnetProjectPath = slnMatches[0] ?? csprojMatches[0];
+
+  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath });
   if (!workflow) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven) detected" };
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected" };
   }
 
   changedFiles.push({ path: workflow.path, newContent: workflow.content });

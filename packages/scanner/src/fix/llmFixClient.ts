@@ -356,6 +356,11 @@ const TEST_CONVENTION_HINT: Record<Ecosystem, string> = {
   npm: "a colocated *.test.ts/*.test.js (or *.spec.ts) file next to what it tests, using whichever test runner is already a devDependency (vitest, jest, etc.) — read package.json to confirm which one and match its existing style (describe/it, assertion syntax).",
   pip: "a test_*.py file (pytest convention) placed near what it tests or under a tests/ directory matching this repo's layout.",
   maven: "a JUnit test class under src/test/java, mirroring the package of the class under test.",
+  // Unreachable today — writeTestSuiteFix.ts's ensureTestFramework declines
+  // every dotnet finding before this prompt is ever built (see its comment
+  // for why). Filled in anyway so this Record stays exhaustive over
+  // Ecosystem, and so it's ready if that decline is ever lifted.
+  dotnet: "an xUnit test class under a *.Tests project, named <ClassUnderTest>Tests.cs, mirroring the namespace of the class under test.",
 };
 
 function buildTestWriterPrompt(input: ProposeTestFileInput): string {

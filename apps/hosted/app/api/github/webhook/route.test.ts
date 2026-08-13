@@ -428,6 +428,132 @@ describe("POST /api/github/webhook", () => {
     });
   });
 
+  describe("installation / installation_repositories (scan on connect)", () => {
+    function installationRequest(overrides: { action?: string; repositories?: { name: string; full_name: string }[] | null; installationId?: number }) {
+      return webhookRequest("installation", {
+        action: overrides.action ?? "created",
+        installation: { id: overrides.installationId ?? 1 },
+        repositories: overrides.repositories === null ? undefined : (overrides.repositories ?? [{ name: "widgets", full_name: "acme/widgets" }]),
+      });
+    }
+
+    function installationRepositoriesRequest(overrides: { action?: string; repositoriesAdded?: { name: string; full_name: string }[] | null; installationId?: number }) {
+      return webhookRequest("installation_repositories", {
+        action: overrides.action ?? "added",
+        installation: { id: overrides.installationId ?? 1 },
+        repositories_added: overrides.repositoriesAdded === null ? undefined : (overrides.repositoriesAdded ?? [{ name: "widgets", full_name: "acme/widgets" }]),
+      });
+    }
+
+    beforeEach(() => {
+      runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+      // Distinguishes the two different GET calls resolveDefaultBranchHeadSha
+      // makes (repo info, then the branch ref) from the single fixed shape
+      // the rest of this file's tests give this same shared mock.
+      githubApiRequestMock.mockImplementation(async (_token: string, path: string) => {
+        if (path.includes("/git/ref/heads/")) return { object: { sha: `${path.split("/repos/")[1].split("/")[1]}-head-sha` } };
+        if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return { default_branch: "main" };
+        return { head: { sha: "pr-head-sha" } };
+      });
+    });
+
+    it("scans and records a check run for every repo granted on a fresh install", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRequest({}) as any);
+      const data = await response.json();
+
+      expect(data).toEqual({ ok: true, scheduled: true, repoCount: 1 });
+      await flushAfterCallbacks();
+
+      expect(mintInstallationTokenMock).toHaveBeenCalledWith(expect.objectContaining({ installationId: 1 }));
+      expect(readRepoFromGitHubMock).toHaveBeenCalledWith("ghs_test", "acme", "widgets", "widgets-head-sha");
+      expect(postCheckRunMock).toHaveBeenCalledTimes(1);
+      expect(postCheckRunMock.mock.calls[0][0].headSha).toBe("widgets-head-sha");
+      expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "widgets-head-sha", expect.any(Number), expect.objectContaining({ total: 0 }));
+    });
+
+    it("also attempts the auto-fix PR for a subscribed account, same as a push would", async () => {
+      computeFixPRMock.mockResolvedValue({ opened: true, reused: false, prUrl: "https://github.com/acme/widgets/pull/1", filesChanged: ["a.py"], llmFixesIncluded: true });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(installationRequest({}) as any);
+      await flushAfterCallbacks();
+
+      expect(computeFixPRMock).toHaveBeenCalledWith(expect.objectContaining({ owner: "acme", repoName: "widgets", includeLlmFixes: true }));
+    });
+
+    it("ignores an installation action other than created (e.g. deleted, suspend)", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRequest({ action: "deleted" }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("deleted");
+      expect(mintInstallationTokenMock).not.toHaveBeenCalled();
+    });
+
+    it("no-ops when a created installation somehow carries no repositories", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRequest({ repositories: [] }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("no repositories");
+      expect(mintInstallationTokenMock).not.toHaveBeenCalled();
+    });
+
+    it("scans repos added to an already-installed app via installation_repositories", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRepositoriesRequest({}) as any);
+      const data = await response.json();
+
+      expect(data).toEqual({ ok: true, scheduled: true, repoCount: 1 });
+      await flushAfterCallbacks();
+
+      expect(postCheckRunMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores an installation_repositories action other than added (e.g. removed)", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRepositoriesRequest({ action: "removed" }) as any);
+      const data = await response.json();
+
+      expect(data.skipped).toContain("removed");
+      expect(mintInstallationTokenMock).not.toHaveBeenCalled();
+    });
+
+    it("caps a large batch at MAX_REPOS_TO_SCAN_ON_CONNECT rather than scanning every granted repo", async () => {
+      const repos = Array.from({ length: 12 }, (_, i) => ({ name: `repo-${i}`, full_name: `acme/repo-${i}` }));
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(installationRequest({ repositories: repos }) as any);
+      const data = await response.json();
+
+      // The response reports the full grant; the cap only limits how many
+      // actually get processed in the background.
+      expect(data.repoCount).toBe(12);
+      await flushAfterCallbacks();
+
+      expect(postCheckRunMock).toHaveBeenCalledTimes(10);
+    });
+
+    it("keeps scanning the rest of a multi-repo batch after one repo fails", async () => {
+      readRepoFromGitHubMock.mockImplementation(async (_token: string, owner: string, repoName: string) => {
+        if (repoName === "broken") throw new Error("empty repository");
+        return { repo: {}, warnings: [] };
+      });
+      const repos = [
+        { name: "broken", full_name: "acme/broken" },
+        { name: "widgets", full_name: "acme/widgets" },
+      ];
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(installationRequest({ repositories: repos }) as any);
+      await flushAfterCallbacks();
+
+      expect(postCheckRunMock).toHaveBeenCalledTimes(1);
+      expect(postCheckRunMock.mock.calls[0][0].headSha).toBe("widgets-head-sha");
+    });
+  });
+
   describe("automatic AI-fix PR on push (subscribed accounts)", () => {
     function pushRequest() {
       return webhookRequest("push", { ref: "refs/heads/main", after: "new-sha", repository: REPO, installation: { id: 1 } });

@@ -19,6 +19,8 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
     mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
   };
 }
 
@@ -138,6 +140,25 @@ describe("computeFixesForPR", () => {
     expect(changedFiles[0].newContent).toContain("io.sentry");
   });
 
+  it("inserts the Sentry PackageReference into the sole .csproj's first <ItemGroup>", async () => {
+    const repo = fakeRepo({ "MyApp.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n' });
+    const { fixResults, changedFiles } = await computeFixesForPR([finding("observability.no-error-monitoring")], repo);
+
+    expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: ["MyApp.csproj"] });
+    expect(changedFiles[0].newContent).toContain("Sentry.AspNetCore");
+  });
+
+  it("declines the .csproj insert when multiple projects exist — same conservative posture as the real-disk CLI path", async () => {
+    const repo = fakeRepo({
+      "MyApp.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n',
+      "MyApp.Tests/MyApp.Tests.csproj": '<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n',
+    });
+    const { fixResults } = await computeFixesForPR([finding("observability.no-error-monitoring")], repo);
+
+    expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(fixResults[0].reason).toContain("found 2 .csproj files");
+  });
+
   it("computes all five fixes together when all five checkIds are present", async () => {
     const repo = fakeRepo({
       "next.config.js": "module.exports = {};\n",
@@ -219,6 +240,26 @@ describe("computeFixesForPR", () => {
       const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
 
       expect(changedFiles[0].newContent).toContain("mvn -B -f backend/pom.xml test");
+    });
+
+    it("adds a dotnet job pointing at the discovered .csproj path when there's no .sln", async () => {
+      const repo = fakeRepo({ "MyApp.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>' });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      const workflow = changedFiles[0].newContent;
+      expect(workflow).toContain("dotnet restore MyApp.csproj");
+      expect(workflow).toContain("dotnet test MyApp.csproj --no-build");
+    });
+
+    it("prefers the .sln over an individual .csproj when both exist", async () => {
+      const repo = fakeRepo({
+        "MyApp.sln": "Microsoft Visual Studio Solution File",
+        "MyApp.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>',
+      });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-ci-pipeline")], repo);
+
+      expect(changedFiles[0].newContent).toContain("dotnet restore MyApp.sln");
+      expect(changedFiles[0].newContent).not.toContain("MyApp.csproj");
     });
 
     it("skips when a CI config already exists, regardless of shape", async () => {

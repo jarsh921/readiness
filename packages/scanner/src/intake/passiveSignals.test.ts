@@ -3,7 +3,7 @@ import { isMatch } from "micromatch";
 import type { RepoHandle } from "@readiness/core";
 import { detectPassiveSignals } from "./passiveSignals.js";
 
-function fakeRepo(files: Record<string, string>, rootPackageJson: Record<string, unknown> = {}): RepoHandle {
+function fakeRepo(files: Record<string, string>, rootPackageJson: Record<string, unknown> = {}, nugetAllCoordinates: Set<string> = new Set()): RepoHandle {
   return {
     rootDir: "/repo",
     async readFile(path: string) {
@@ -18,6 +18,8 @@ function fakeRepo(files: Record<string, string>, rootPackageJson: Record<string,
     pythonRequirements: new Map(),
     mavenDependencies: new Map(),
     mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates,
   };
 }
 
@@ -56,6 +58,12 @@ describe("detectPassiveSignals", () => {
     expect(signals.hasSupabaseClient).toBe(true);
     expect(signals.hasFirebaseClient).toBe(true);
     expect(signals.hasStripeDep).toBe(true);
+    expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("detects Sentry via a NuGet package reference (Sentry.AspNetCore)", async () => {
+    const repo = fakeRepo({}, {}, new Set(["Sentry.AspNetCore"]));
+    const signals = await detectPassiveSignals({ repo });
     expect(signals.hasSentryDep).toBe(true);
   });
 

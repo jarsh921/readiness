@@ -16,20 +16,26 @@ import type { Ecosystem, RepoReader } from "@readiness/core";
  * recursively, so a shallower check here would gate off checks for
  * dependencies the scan already found and parsed, a real (not cosmetic)
  * false negative for a nested service in a monorepo (e.g. apps/api/
- * requirements.txt or apps/backend/pom.xml several levels down).
+ * requirements.txt or apps/backend/pom.xml several levels down). dotnet
+ * search at any depth too, for the same reason — matching nugetManifest.ts,
+ * and because *.csproj has no fixed root-level filename the way
+ * package.json/pom.xml do (a solution's projects commonly live entirely in
+ * subdirectories with no csproj at the true root at all).
  */
 export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
-  const [npmMatch, pipMatch, mavenMatch] = await Promise.all([
+  const [npmMatch, pipMatch, mavenMatch, dotnetMatch] = await Promise.all([
     reader.glob(["package.json"]),
     reader.glob(["**/requirements*.txt"]),
     reader.glob(["**/pom.xml"]),
+    reader.glob(["**/*.csproj"]),
   ]);
 
   if (npmMatch.length > 0) ecosystems.push("npm");
   if (pipMatch.length > 0) ecosystems.push("pip");
   if (mavenMatch.length > 0) ecosystems.push("maven");
+  if (dotnetMatch.length > 0) ecosystems.push("dotnet");
 
   return ecosystems;
 }
