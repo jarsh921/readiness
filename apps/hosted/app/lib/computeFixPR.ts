@@ -75,7 +75,26 @@ interface FullFindingsSection {
   findingCount: number;
 }
 
-function buildFullFindingsSection(findings: Finding[], owner: string, repoName: string, showUpgradeNudge: boolean): FullFindingsSection {
+// remediationTier ("green"/"yellow"/"red") is a REMEDIATION-EFFORT label
+// (auto-fix/guided/decision), not a severity — printing it as a bare color
+// word next to the severity dot (also red/yellow/green, but a DIFFERENT
+// axis) reads as a contradiction whenever the two disagree, e.g. a
+// severe-but-trivially-auto-fixable finding showing "🔴 green". Spelled out
+// in plain English instead so the two axes never look like they're
+// disagreeing about the same thing.
+const REMEDIATION_LABEL: Record<Finding["remediationTier"], string> = {
+  green: "auto-fixable",
+  yellow: "guided fix",
+  red: "needs a decision",
+};
+
+function buildFullFindingsSection(
+  findings: Finding[],
+  owner: string,
+  repoName: string,
+  showUpgradeNudge: boolean,
+  resolvedFindingIds: ReadonlySet<string> = new Set(),
+): FullFindingsSection {
   if (findings.length === 0) return { lines: [], readinessScore: 100, findingCount: 0 };
 
   const ranked = rankByRiskReductionPerEffort(findings, { sort: "risk" });
@@ -93,12 +112,19 @@ function buildFullFindingsSection(findings: Finding[], owner: string, repoName: 
     "<details>",
     `<summary><strong>Full scan results — ${readinessScore}% readiness, ${ranked.length} finding${ranked.length === 1 ? "" : "s"}</strong></summary>`,
     "",
+    ...(resolvedFindingIds.size > 0 ? ["✅ fixed in this PR · ⬜ still outstanding", ""] : []),
   ];
   for (const { domain, items } of sections) {
     lines.push(`**${DOMAIN_LABEL[domain]}**`);
     for (const f of items) {
-      const nudge = showUpgradeNudge && AI_ONLY_FIXABLE_CHECK_IDS.has(f.checkId) ? ` — [want this fixed too?](${upgradeUrl})` : "";
-      lines.push(`- ${SEVERITY_EMOJI[severityTier(effectiveSeverity(f))]} \`${f.remediationTier}\` ${f.title} (sev ${f.severity}, conf ${f.confidence.toFixed(2)})${nudge}`);
+      const resolved = resolvedFindingIds.has(f.id);
+      const status = resolved ? "✅" : "⬜";
+      const severityDot = SEVERITY_EMOJI[severityTier(effectiveSeverity(f))];
+      // Only worth spelling out remediation effort, or offering the upgrade
+      // nudge, for a finding this PR didn't already resolve.
+      const detail = resolved ? "" : ` — ${REMEDIATION_LABEL[f.remediationTier]}`;
+      const nudge = !resolved && showUpgradeNudge && AI_ONLY_FIXABLE_CHECK_IDS.has(f.checkId) ? ` — [want this fixed too?](${upgradeUrl})` : "";
+      lines.push(`- ${status} ${severityDot} ${f.title}${detail}${nudge}`);
     }
     lines.push("");
   }
@@ -417,7 +443,9 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     .map((result) => ({ finding: findings.find((f) => f.id === result.findingId), result }))
     .filter((entry): entry is { finding: Finding; result: FixResult } => entry.finding !== undefined);
 
-  const addressedLabels = [...new Set([...fixableFindings, ...llmFixSummaries.map(({ finding }) => finding)].map(addressedLabel))];
+  const fixedFindings = [...fixableFindings, ...llmFixSummaries.map(({ finding }) => finding)];
+  const addressedLabels = [...new Set(fixedFindings.map(addressedLabel))];
+  const resolvedFindingIds = new Set(fixedFindings.map((f) => f.id));
 
   const { prUrl, number: prNumber } = await createFixPullRequest({
     token: input.token,
@@ -441,7 +469,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
             ...llmFixSummaries.map(({ finding, result }) => `- \`${result.files.join(", ")}\` — ${finding.remediation.summary}`),
           ]
         : []),
-      ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false).lines,
+      ...buildFullFindingsSection(findings, input.owner, input.repoName, input.showUpgradeNudge ?? false, resolvedFindingIds).lines,
     ].join("\n"),
   });
 

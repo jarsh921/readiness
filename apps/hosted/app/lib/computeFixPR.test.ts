@@ -324,6 +324,24 @@ describe("computeFixPR", () => {
     expect(prBody).toContain("**Reliability**");
     expect(prBody).toContain("No row-level security policy"); // the never-fixed finding
     expect(prBody).toContain("https://theslopstopper.com/report/acme/widgets");
+
+    // No raw severity/confidence numbers in this view — concise by request.
+    expect(prBody).not.toMatch(/\(sev \d+, conf \d/);
+
+    const lines = prBody.split("\n");
+    // finding()'s title defaults to its id — "security.missing-headers:1" is
+    // the deterministically-fixed one (changedFiles came back non-empty).
+    const fixedLine = lines.find((l) => l.includes("security.missing-headers:1"));
+    const outstandingLine = lines.find((l) => l.includes("No row-level security policy"));
+
+    // Fixed: marked done, no remediation-effort label (nothing left to act on).
+    expect(fixedLine).toContain("✅");
+    expect(fixedLine).not.toMatch(/auto-fixable|guided fix|needs a decision/);
+    // Outstanding: marked open, and the remediation effort is spelled out in
+    // plain English rather than a bare "red"/"yellow"/"green" word that could
+    // clash with the (separate-axis) severity dot next to it.
+    expect(outstandingLine).toContain("⬜");
+    expect(outstandingLine).toMatch(/auto-fixable|guided fix|needs a decision/);
   });
 
   it("adds an upgrade nudge next to an AI-only-fixable finding when showUpgradeNudge is set (free-tier account)", async () => {
