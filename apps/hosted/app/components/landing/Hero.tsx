@@ -7,10 +7,8 @@ export function Hero() {
     <section className="flex flex-col gap-10 py-16 sm:py-20">
       <div className="flex flex-col gap-4">
         <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">
-          SlopStopper
-          <br />
-          automatically verifies security, functionality, reliability, observability, and accessibility of your app
-          on every push.
+          SlopStopper automatically verifies security, functionality, reliability, observability, and accessibility of
+          your app on every push.
         </h1>
         <p className="text-base leading-relaxed text-ink-dim">
           Static checks read your code, your live URL is crawled, an AI agent tests your site, and PRs are
