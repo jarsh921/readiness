@@ -37,7 +37,7 @@ describe("parseShowcasePrBody", () => {
 
     expect(result).toEqual({
       addresses: ["security.missing-headers", "security.dependency-cves (next@14.2.5)", "accessibility.axe-violations"],
-      filesChangedCount: 3,
+      filesChanged: ["app/error.tsx", "package.json", "app/page.tsx"],
       aiFixes: [
         { files: "package.json", summary: "Upgrade next to a patched version." },
         { files: "app/page.tsx", summary: "Fix \"Images must have alternative text\" — see axe-core's own guidance for this rule." },
@@ -111,13 +111,21 @@ describe("fetchShowcasePr", () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => [
-        { number: 9, title: "SlopStopper: apply 1 auto-fix", body: null, html_url: "https://github.com/x/y/pull/9", user: { login: "someone-else" } },
+        {
+          number: 9,
+          title: "SlopStopper: apply 1 auto-fix",
+          body: null,
+          html_url: "https://github.com/x/y/pull/9",
+          created_at: "2026-08-13T00:00:00Z",
+          user: { login: "someone-else", avatar_url: "https://example.com/other.png" },
+        },
         {
           number: 7,
           title: "SlopStopper: apply 6 auto-fixes and 6 AI fixes",
           body: REAL_PR_BODY,
           html_url: "https://github.com/jarsh921/slopstopper-demo/pull/7",
-          user: { login: "stopslop-scanner[bot]" },
+          created_at: "2026-08-14T01:00:00Z",
+          user: { login: "stopslop-scanner[bot]", avatar_url: "https://avatars.githubusercontent.com/in/12345" },
         },
       ],
     });
@@ -132,6 +140,8 @@ describe("fetchShowcasePr", () => {
     expect(result?.prNumber).toBe(7);
     expect(result?.title).toBe("SlopStopper: apply 6 auto-fixes and 6 AI fixes");
     expect(result?.readinessScore).toBe(51);
+    expect(result?.avatarUrl).toBe("https://avatars.githubusercontent.com/in/12345");
+    expect(result?.createdAt).toBe("2026-08-14T01:00:00Z");
   });
 
   it("returns undefined (not a throw) when the GitHub request fails", async () => {

@@ -22,8 +22,10 @@ export interface ShowcasePr {
   prNumber: number;
   prUrl: string;
   title: string;
+  avatarUrl: string;
+  createdAt: string;
   addresses: string[];
-  filesChangedCount: number;
+  filesChanged: string[];
   aiFixes: ShowcasePrAiFix[];
   readinessScore: number;
   findingCount: number;
@@ -33,7 +35,7 @@ export interface ShowcasePr {
 
 interface ParsedBody {
   addresses: string[];
-  filesChangedCount: number;
+  filesChanged: string[];
   aiFixes: ShowcasePrAiFix[];
   readinessScore: number;
   findingCount: number;
@@ -61,7 +63,7 @@ export function parseShowcasePrBody(body: string): ParsedBody | undefined {
     .map((line) => line.replace(/^- /, "").trim());
 
   const filesChangedMatch = body.match(/Files changed: (.+)/);
-  const filesChangedCount = filesChangedMatch ? (filesChangedMatch[1].match(/`[^`]+`/g)?.length ?? 0) : 0;
+  const filesChanged = filesChangedMatch ? (filesChangedMatch[1].match(/`([^`]+)`/g)?.map((s) => s.slice(1, -1)) ?? []) : [];
 
   const lockfileMatch = body.match(/^(⚠️.+)$/m);
   const lockfileWarning = lockfileMatch ? lockfileMatch[1].trim() : undefined;
@@ -82,7 +84,7 @@ export function parseShowcasePrBody(body: string): ParsedBody | undefined {
 
   return {
     addresses,
-    filesChangedCount,
+    filesChanged,
     aiFixes,
     readinessScore: Number(scanMatch[1]),
     findingCount: Number(scanMatch[2]),
@@ -96,7 +98,8 @@ interface GitHubPullSummary {
   title: string;
   body: string | null;
   html_url: string;
-  user: { login: string } | null;
+  created_at: string;
+  user: { login: string; avatar_url: string } | null;
 }
 
 /**
@@ -119,7 +122,7 @@ export async function fetchShowcasePr(): Promise<ShowcasePr | undefined> {
 
     const pulls = (await res.json()) as GitHubPullSummary[];
     const latest = pulls.find((pr) => pr.user?.login?.toLowerCase() === "stopslop-scanner[bot]");
-    if (!latest?.body) return undefined;
+    if (!latest?.body || !latest.user) return undefined;
 
     const parsed = parseShowcasePrBody(latest.body);
     if (!parsed) return undefined;
@@ -130,6 +133,8 @@ export async function fetchShowcasePr(): Promise<ShowcasePr | undefined> {
       prNumber: latest.number,
       prUrl: latest.html_url,
       title: latest.title,
+      avatarUrl: latest.user.avatar_url,
+      createdAt: latest.created_at,
       ...parsed,
     };
   } catch (err) {
