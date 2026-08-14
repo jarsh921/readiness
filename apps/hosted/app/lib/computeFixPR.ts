@@ -150,6 +150,27 @@ function addressedLabel(finding: Finding): string {
   return finding.checkId;
 }
 
+function countLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * "N auto-fixes" bundled a deterministic template fix and an LLM-authored
+ * one under the same word, even though the PR body itself already draws a
+ * hard line between them ("AI-generated fixes ... review carefully, these
+ * were written by an LLM, not a template"). Splits the title the same way:
+ * a fix-PR always has at least one of the two counts positive (this is
+ * only ever called once allChangedFiles.length > 0 has already been
+ * checked), so joining with "and" never produces an empty or dangling title.
+ */
+function fixPrTitle(deterministicCount: number, aiCount: number): string {
+  const parts = [
+    deterministicCount > 0 ? countLabel(deterministicCount, "auto-fix", "auto-fixes") : undefined,
+    aiCount > 0 ? countLabel(aiCount, "AI fix", "AI fixes") : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return `SlopStopper: apply ${parts.join(" and ")}`;
+}
+
 const UPDATED_RESULTS_MARKER = "🔄 Updated scan results";
 const SUMMARY_LINE = /Full scan results — (\d+)% readiness, (\d+) finding/;
 
@@ -491,7 +512,7 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     owner: input.owner,
     repo: input.repoName,
     files: allChangedFiles,
-    title: `SlopStopper: apply ${allChangedFiles.length} auto-fix${allChangedFiles.length === 1 ? "" : "es"}`,
+    title: fixPrTitle(fixableFindings.length, llmFixSummaries.length),
     body: [
       "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
       "",

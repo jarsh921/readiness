@@ -242,6 +242,37 @@ describe("computeFixPR", () => {
     expect(result.llmFixesIncluded).toBe(false);
     expect(computeLlmFixesForPRMock).not.toHaveBeenCalled();
     expect(recordUsageMock).not.toHaveBeenCalled();
+    // Singular, deterministic-only — no dangling "and 0 AI fixes".
+    expect(createFixPullRequestMock.mock.calls[0][0].title).toBe("SlopStopper: apply 1 auto-fix");
+  });
+
+  it("titles an AI-fixes-only PR without an auto-fix count, and pluralizes both counts correctly", async () => {
+    readRepoFromGitHubMock.mockResolvedValue({ repo: { readFile: vi.fn(async () => undefined) } });
+    runScanMock.mockResolvedValue({
+      findings: [
+        finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:1", false),
+        finding("reliability.n-plus-one-query", "reliability.n-plus-one-query:2", false),
+      ],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [] });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [
+        { checkId: "reliability.n-plus-one-query", findingId: "reliability.n-plus-one-query:1", files: ["app.py"], applied: true, skipped: false, costUsd: 0.01 },
+        { checkId: "reliability.n-plus-one-query", findingId: "reliability.n-plus-one-query:2", files: ["app2.py"], applied: true, skipped: false, costUsd: 0.01 },
+      ],
+      changedFiles: [
+        { path: "app.py", newContent: "y" },
+        { path: "app2.py", newContent: "z" },
+      ],
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(createFixPullRequestMock.mock.calls[0][0].title).toBe("SlopStopper: apply 2 AI fixes");
   });
 
   it("bundles deterministic and AI fixes into one PR, bills the account, and posts follow-up questions", async () => {
@@ -277,6 +308,8 @@ describe("computeFixPR", () => {
     expect(result.filesChanged.sort()).toEqual(["app.py", "next.config.js"]);
     expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", 0.03);
     expect(recordUsageMock).toHaveBeenCalledTimes(1);
+
+    expect(createFixPullRequestMock.mock.calls[0][0].title).toBe("SlopStopper: apply 1 auto-fix and 1 AI fix");
 
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
     expect(prBody).toContain("AI-generated fixes");
