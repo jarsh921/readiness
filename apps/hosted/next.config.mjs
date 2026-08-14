@@ -51,7 +51,14 @@ const nextConfig = {
         headers: [
           {
             key: "Content-Security-Policy",
-            value: `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://o4511782494535680.ingest.us.sentry.io;`,
+            // img-src needs an explicit allowance for GitHub's avatar CDN —
+            // the showcase PR card (components/landing/ShowcasePr.tsx) renders
+            // the real stopslop-scanner bot's avatar straight from
+            // avatars.githubusercontent.com, which the default 'self' data:
+            // policy was silently blocking (found live: a blank box in place
+            // of the avatar, only on browsers that actually enforce CSP for
+            // <img> — some didn't, which is why this wasn't caught earlier).
+            value: `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; connect-src 'self' https://o4511782494535680.ingest.us.sentry.io;`,
           },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Frame-Options", value: "DENY" },
