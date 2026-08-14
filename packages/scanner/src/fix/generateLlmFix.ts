@@ -28,9 +28,12 @@ export interface GenerateLlmFixResult {
  *
  * `changedFiles` is the batch's own in-progress output (computeLlmFixesForPR
  * passes its accumulating array back in on each call) — read through
- * currentContent() rather than repo.readFile() directly, so a second
- * finding that happens to touch a file an earlier finding in the same batch
- * already fixed sees that fix, not the stale original.
+ * currentContent() rather than repo.readFile() directly, and also passed
+ * through to the client's own read_file tool (llmFixClient.ts), so a
+ * second finding that happens to touch a file an earlier finding in the
+ * same batch already fixed sees that fix, not the stale original —
+ * whether it's handed that file's content up front or has to read_file it
+ * itself (a locator-less finding).
  */
 export async function generateLlmFix(
   finding: Finding,
@@ -78,6 +81,7 @@ export async function generateLlmFix(
     locatorSelector: finding.locator?.selector,
     additionalContext,
     repo,
+    changedFiles,
     remainingBudgetUsd: budget.remaining(),
   });
   // Recorded regardless of outcome below — a call the model declined, or one

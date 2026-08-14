@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Ecosystem, RepoReader } from "@readiness/core";
 import { llmFixCostOf, type LlmFixUsage } from "./llmCost.js";
+import type { FixedFile } from "./computeFixesForPR.js";
 
 export interface LlmFixResult {
   applicable: boolean;
@@ -50,9 +51,23 @@ export interface GenerateFixInput {
    */
   repo: RepoReader;
   /**
+   * The batch's own in-progress output (same array computeLlmFixesForPR
+   * threads through generateLlmFix.ts) — read_file checks this BEFORE
+   * falling back to repo.readFile. Without this, a locator-less finding
+   * that reads its target file via the read_file tool (rather than having
+   * fileContent handed to it up front) would see the ORIGINAL repo content
+   * even when an earlier finding in this same batch already rewrote that
+   * exact file — silently discarding that earlier fix once this finding's
+   * own (stale-based) newContent got written back. Found live: two
+   * locator-less findings (a broken link and a missing alt attribute) both
+   * targeting app/page.tsx in the same PR — only the second one's fix
+   * survived until this was added.
+   */
+  changedFiles?: FixedFile[];
+  /**
    * Headroom (USD) left in this PR's shared budget before this finding
-   * starts. generateFix tracks its OWN running cost across tool-use rounds
-   * against this and forces a final answer once it would be exceeded —
+   * starts. generateFix tracks its OWN running cost against this and forces
+   * a final answer once it would be exceeded —
    * without this, a single finding's multi-round exploration had no cost
    * check at all until the whole call returned (the shared LlmFixBudget is
    * only updated after generateFix resolves), so one finding reading
@@ -266,7 +281,15 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
   }
 
   async generateFix(input: GenerateFixInput): Promise<GenerateFixOutput> {
-    const { proposal, usage } = await this.runToolLoop(FIX_SYSTEM_PROMPT, buildFixPrompt(input), TOOLS, "propose_fix", input.repo, input.remainingBudgetUsd);
+    const { proposal, usage } = await this.runToolLoop(
+      FIX_SYSTEM_PROMPT,
+      buildFixPrompt(input),
+      TOOLS,
+      "propose_fix",
+      input.repo,
+      input.changedFiles,
+      input.remainingBudgetUsd,
+    );
     return { result: proposal ? parseProposal(proposal.input) : undefined, usage };
   }
 
@@ -277,6 +300,7 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
       TEST_WRITER_TOOLS,
       "propose_test_file",
       input.repo,
+      undefined,
       input.remainingBudgetUsd,
     );
     return { result: proposal ? parseTestFileProposal(proposal.input) : undefined, usage };
@@ -304,6 +328,7 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
     tools: Anthropic.Tool[],
     finalToolName: string,
     repo: RepoReader,
+    changedFiles: FixedFile[] | undefined,
     remainingBudgetUsd: number | undefined,
   ): Promise<{ proposal: Anthropic.ToolUseBlock | undefined; usage: LlmFixUsage }> {
     const usage: LlmFixUsage = { inputTokens: 0, outputTokens: 0 };
@@ -348,18 +373,24 @@ export class AnthropicLlmFixClient implements LlmFixClient, TestWriterClient {
       messages.push({ role: "assistant", content: response.content });
       const toolResults: Anthropic.ToolResultBlockParam[] = [];
       for (const block of toolUseBlocks) {
-        toolResults.push({ type: "tool_result", tool_use_id: block.id, content: await runReadOnlyTool(block, repo) });
+        toolResults.push({ type: "tool_result", tool_use_id: block.id, content: await runReadOnlyTool(block, repo, changedFiles) });
       }
       messages.push({ role: "user", content: toolResults });
     }
   }
 }
 
-async function runReadOnlyTool(block: Anthropic.ToolUseBlock, repo: RepoReader): Promise<string> {
+async function runReadOnlyTool(block: Anthropic.ToolUseBlock, repo: RepoReader, changedFiles: FixedFile[] | undefined): Promise<string> {
   if (block.name === "read_file") {
     const path = (block.input as { path?: unknown }).path;
     if (typeof path !== "string") return "Invalid input: path must be a string.";
-    const content = await repo.readFile(path);
+    // Check the batch's own in-progress changes first — an earlier finding
+    // in this same PR may have already rewritten this exact file, and that
+    // change lives in changedFiles, not in the (read-only, never-mutated)
+    // repo. See GenerateFixInput.changedFiles's own comment for the live
+    // failure this fixes.
+    const alreadyChanged = changedFiles?.find((f) => f.path === path);
+    const content = alreadyChanged ? alreadyChanged.newContent : await repo.readFile(path);
     if (content === undefined) return `${path} not found in this repo.`;
     if (content.length > MAX_TOOL_READ_CHARS) return `${path} is ${content.length} characters — too large to include here.`;
     return content;

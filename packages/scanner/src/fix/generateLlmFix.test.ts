@@ -183,6 +183,10 @@ describe("generateLlmFix", () => {
     await generateLlmFix(finding(), repo, client, budget, priorChangedFiles);
 
     expect(client.calls[0].fileContent).toBe("already fixed by an earlier finding this batch");
+    // Also passed through as-is so the client's own read_file tool sees it
+    // too, not just the pre-fetched initial prompt content — a locator-less
+    // finding that calls read_file itself needs this same protection.
+    expect(client.calls[0].changedFiles).toBe(priorChangedFiles);
   });
 
   it("passes additionalContext through to the client — the reply-triggered-retry path", async () => {

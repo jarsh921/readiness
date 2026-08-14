@@ -446,6 +446,32 @@ describe("AnthropicLlmFixClient", () => {
       const prompt = createMock.mock.calls[0][0].messages[0].content;
       expect(prompt).toContain("it's app/dashboard/page.tsx");
     });
+
+    it("read_file sees an earlier finding's already-applied change instead of the stale repo content (found live: a broken-link fix and an alt-text fix both targeting the same file — the second one silently discarded the first until this was fixed)", async () => {
+      createMock
+        .mockResolvedValueOnce({
+          content: [{ type: "tool_use", id: "t1", name: "read_file", input: { path: "app/dashboard/page.tsx" } }],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 100, output_tokens: 10 },
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: "tool_use", id: "t2", name: "propose_fix", input: { applicable: true, reason: null, newContent: "final content", filePath: "app/dashboard/page.tsx" } }],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.generateFix(
+        locatorLessInput({
+          // The real repo/original content — should NOT be what read_file returns.
+          repo: fakeRepo({ "app/dashboard/page.tsx": "ORIGINAL content, pre-batch" }),
+          changedFiles: [{ path: "app/dashboard/page.tsx", newContent: "content already fixed earlier in this same batch" }],
+        }),
+      );
+
+      const toolResultMessage = createMock.mock.calls[1][0].messages.at(-1);
+      expect(toolResultMessage.content[0].content).toBe("content already fixed earlier in this same batch");
+    });
   });
 
   describe("prompt caching", () => {
