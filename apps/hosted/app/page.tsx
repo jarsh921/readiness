@@ -9,7 +9,6 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { AgentTestPanel, type AgentTestResponse } from "./components/AgentTestPanel";
 import { CreateFixPrPanel } from "./components/CreateFixPrPanel";
 import { Hero } from "./components/landing/Hero";
-import { ChecksSection } from "./components/landing/ChecksSection";
 import { Pricing } from "./components/landing/Pricing";
 import { SiteFooter } from "./components/landing/SiteFooter";
 import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "./lib/history";
@@ -225,7 +224,6 @@ export default function Home() {
         )}
 
         <Hero />
-        <ChecksSection />
         <Pricing />
       </div>
 

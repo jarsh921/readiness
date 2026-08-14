@@ -11,6 +11,12 @@ import { logWarn } from "./log";
 export const SHOWCASE_OWNER = "jarsh921";
 export const SHOWCASE_REPO = "slopstopper-demo";
 
+// The landing page links to this instead of the reportUrl parsed out of the
+// PR body below — that one is the real, absolute URL GitHub already shows in
+// the merged PR comment (owner's username and all), but the marketing page's
+// own "View the full report" link should stay username-free.
+export const SHOWCASE_REPORT_PATH = "/report/demo";
+
 export interface ShowcasePrAiFix {
   files: string;
   summary: string;

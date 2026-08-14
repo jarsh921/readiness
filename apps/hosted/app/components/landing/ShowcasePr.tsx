@@ -5,7 +5,7 @@ import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
 import { severityTier, effectiveSeverity } from "../../lib/severity";
-import type { ShowcasePr as ShowcasePrData } from "../../lib/showcasePr";
+import { SHOWCASE_REPORT_PATH, type ShowcasePr as ShowcasePrData } from "../../lib/showcasePr";
 
 // GitHub's own dark-theme Primer tokens (read directly off the real PR page,
 // not approximated) — this card is deliberately styled to read as an actual
@@ -213,7 +213,7 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
             </details>
             <p className="mt-3">
               📊{" "}
-              <a href={pr.reportUrl} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
+              <a href={SHOWCASE_REPORT_PATH} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
                 View the full report
               </a>
             </p>
