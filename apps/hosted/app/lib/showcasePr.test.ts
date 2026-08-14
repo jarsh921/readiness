@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { parseShowcasePrBody, fetchShowcasePr, SHOWCASE_OWNER, SHOWCASE_REPO } from "./showcasePr";
+import { parseShowcasePrBody, fetchShowcasePr, toPublicShowcasePr, SHOWCASE_OWNER, SHOWCASE_REPO, type ShowcasePr } from "./showcasePr";
 
 const REAL_PR_BODY = [
   "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
@@ -210,5 +210,38 @@ describe("fetchShowcasePr", () => {
     );
 
     await expect(fetchShowcasePr()).resolves.toBeUndefined();
+  });
+});
+
+describe("toPublicShowcasePr", () => {
+  it("strips owner, prUrl, and reportUrl — the fields that carry the demo repo owner's real GitHub username", () => {
+    const pr: ShowcasePr = {
+      owner: SHOWCASE_OWNER,
+      repo: SHOWCASE_REPO,
+      prNumber: 7,
+      prUrl: `https://github.com/${SHOWCASE_OWNER}/${SHOWCASE_REPO}/pull/7`,
+      title: "SlopStopper: apply 1 auto-fix",
+      avatarUrl: "https://avatars.githubusercontent.com/in/12345",
+      createdAt: "2026-08-14T00:00:00Z",
+      addresses: ["security.missing-headers"],
+      filesChanged: ["next.config.js"],
+      aiFixes: [],
+      readinessScore: 70,
+      findingCount: 5,
+      reportUrl: `https://theslopstopper.com/report/${SHOWCASE_OWNER}/${SHOWCASE_REPO}`,
+      findingsSections: [],
+    };
+
+    const result = toPublicShowcasePr(pr);
+
+    expect(result).not.toHaveProperty("owner");
+    expect(result).not.toHaveProperty("prUrl");
+    expect(result).not.toHaveProperty("reportUrl");
+    expect(JSON.stringify(result)).not.toContain(SHOWCASE_OWNER);
+    // Everything the UI actually renders survives untouched.
+    expect(result.repo).toBe(SHOWCASE_REPO);
+    expect(result.prNumber).toBe(7);
+    expect(result.title).toBe("SlopStopper: apply 1 auto-fix");
+    expect(result.readinessScore).toBe(70);
   });
 });

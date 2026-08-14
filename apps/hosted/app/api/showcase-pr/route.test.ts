@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const fetchShowcasePrMock = vi.fn();
-vi.mock("../../lib/showcasePr.js", () => ({ fetchShowcasePr: fetchShowcasePrMock }));
+// toPublicShowcasePr is real logic worth exercising for real (see
+// showcasePr.test.ts's own dedicated test), not something to stub out here —
+// this file mocks fetchShowcasePr's network call only.
+vi.mock("../../lib/showcasePr.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/showcasePr.js")>();
+  return { ...actual, fetchShowcasePr: fetchShowcasePrMock };
+});
 
 const { GET } = await import("./route.js");
 

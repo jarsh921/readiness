@@ -63,19 +63,21 @@ export async function ReportView({ owner, repo }: { owner: string; repo: string 
     }
   }
 
+  // The showcase repo is public and owner-controlled, but the owner's own
+  // GitHub username still isn't something this page should print for
+  // anonymous visitors — just the repo name is enough to identify what's
+  // being scanned.
+  const displayName = isPublicShowcase ? repo : `${owner}/${repo}`;
+
   const scan = await getPreviousScan(owner, repo);
   if (!scan || !scan.findings) {
-    return (
-      <InfoCard title={`${owner}/${repo}`}>No report on record for this repo yet — it'll appear here after the next scan.</InfoCard>
-    );
+    return <InfoCard title={displayName}>No report on record for this repo yet — it'll appear here after the next scan.</InfoCard>;
   }
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-14">
       <div>
-        <h1 className="text-xl font-semibold text-ink">
-          {owner}/{repo}
-        </h1>
+        <h1 className="text-xl font-semibold text-ink">{displayName}</h1>
         <p className="mt-1 text-xs text-ink-faint">
           Scanned {scan.createdAt.toLocaleString()} at commit <span className="font-mono">{scan.commitSha.slice(0, 7)}</span>
         </p>

@@ -56,6 +56,22 @@ export interface ShowcasePr {
   findingsSections: ShowcasePrDomainSection[];
 }
 
+/** What's actually safe to send to an unauthenticated client — see toPublicShowcasePr. */
+export type PublicShowcasePr = Omit<ShowcasePr, "owner" | "prUrl" | "reportUrl">;
+
+/**
+ * Strips the fields that carry the demo repo owner's real GitHub username
+ * (owner itself, plus prUrl/reportUrl — both github.com/theslopstopper.com
+ * URLs with "jarsh921" baked into the path) before this ever reaches
+ * /api/showcase-pr's JSON response. The component only ever linked to
+ * SHOWCASE_REPORT_PATH, never pr.reportUrl, so nothing here was actually
+ * used client-side — it was just present in a payload anyone can curl.
+ */
+export function toPublicShowcasePr(pr: ShowcasePr): PublicShowcasePr {
+  const { owner: _owner, prUrl: _prUrl, reportUrl: _reportUrl, ...rest } = pr;
+  return rest;
+}
+
 interface ParsedBody {
   addresses: string[];
   filesChanged: string[];
