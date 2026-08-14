@@ -180,12 +180,37 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
             )}
 
             <hr className="my-4" style={{ borderColor: GH_BORDER }} />
-            <p className="font-semibold" style={{ color: GH_FG_MUTED }}>
-              <span aria-hidden="true">▸</span>{" "}
-              <span style={{ color: GH_FG }}>
+            <details>
+              <summary className="cursor-pointer select-none font-semibold" style={{ color: GH_FG }}>
                 Full scan results — {pr.readinessScore}% readiness, {pr.findingCount} findings
-              </span>
-            </p>
+              </summary>
+              <div className="mt-3 flex flex-col gap-3">
+                {pr.findingsSections.length > 0 && <p style={{ color: GH_FG_MUTED }}>✅ fixed in this PR · ⬜ still outstanding</p>}
+                {pr.findingsSections.map((section) => (
+                  <div key={section.domain}>
+                    <p className="font-semibold" style={{ color: GH_FG }}>
+                      {section.domain}
+                    </p>
+                    <ul className="ml-6 mt-1 list-disc">
+                      {section.items.map((item, i) => (
+                        <li key={i}>
+                          <span aria-hidden="true">{item.resolved ? "✅" : "⬜"} {item.severityEmoji}</span> {item.title}
+                          {item.detail && <span style={{ color: GH_FG_MUTED }}> — {item.detail}</span>}
+                          {item.nudge && (
+                            <>
+                              {" — "}
+                              <a href={item.nudge.url} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
+                                {item.nudge.text}
+                              </a>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </details>
             <p className="mt-3">
               📊{" "}
               <a href={pr.reportUrl} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
@@ -234,12 +259,7 @@ export function ShowcasePr() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="font-mono text-ink-faint">
-        a real PR SlopStopper opened —{" "}
-        <a href={pr.prUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-ink-dim">
-          {pr.owner}/{pr.repo}#{pr.prNumber} ↗
-        </a>
-      </p>
+      <p className="font-mono text-ink-faint">a real PR SlopStopper opened</p>
       <div className="rounded-md border p-4 sm:p-6" style={{ borderColor: GH_BORDER, backgroundColor: GH_CANVAS }}>
         <GithubPrCard pr={pr} />
       </div>

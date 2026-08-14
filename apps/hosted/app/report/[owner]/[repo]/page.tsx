@@ -4,6 +4,7 @@ import { GitHubPullRequestError } from "@readiness/scanner";
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
 import { assertRepoAccess } from "../../../lib/repoAccess";
 import { getPreviousScan } from "../../../lib/scans";
+import { SHOWCASE_OWNER, SHOWCASE_REPO } from "../../../lib/showcasePr";
 import { ScoreBadge } from "../../../components/ScoreBadge";
 import { PunchList } from "../../../components/PunchList";
 
@@ -28,40 +29,49 @@ function InfoCard({ title, children }: { title: string; children: React.ReactNod
 export default async function ReportPage({ params }: ReportPageProps) {
   const { owner, repo } = await params;
 
-  const cookieStore = await cookies();
-  const installState = parseGithubInstall(cookieStore.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
+  // The one deliberate exception to "you need your own GitHub App
+  // installation to view a report": this specific repo is the public demo
+  // repo the landing page's real-PR showcase links out to (see
+  // lib/showcasePr.ts) — every OTHER report stays gated behind proving
+  // installation access, since it could be a real customer's private repo.
+  const isPublicShowcase = owner.toLowerCase() === SHOWCASE_OWNER.toLowerCase() && repo.toLowerCase() === SHOWCASE_REPO.toLowerCase();
 
-  if (!installState) {
-    return (
-      <InfoCard title={`${owner}/${repo}`}>
-        <p>
-          Connect this repo's GitHub App installation to view its scan report.{" "}
-          <a href="/api/github/connect" className="text-tier-green underline-offset-2 hover:underline">
-            Connect a GitHub repo
-          </a>
-          , then come back to this page.
-        </p>
-      </InfoCard>
-    );
-  }
+  if (!isPublicShowcase) {
+    const cookieStore = await cookies();
+    const installState = parseGithubInstall(cookieStore.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
 
-  const appId = process.env.GITHUB_APP_ID;
-  const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
-  if (!appId || !privateKey) {
-    return <InfoCard title={`${owner}/${repo}`}>GitHub scanning isn't configured on this deployment.</InfoCard>;
-  }
-
-  try {
-    await assertRepoAccess(appId, privateKey, installState.installationId, owner, repo);
-  } catch (err) {
-    if (err instanceof GitHubPullRequestError) {
+    if (!installState) {
       return (
         <InfoCard title={`${owner}/${repo}`}>
-          That repo isn't accessible through your connected GitHub installation — reconnect with access to it, or ask whoever installed the app to grant it.
+          <p>
+            Connect this repo's GitHub App installation to view its scan report.{" "}
+            <a href="/api/github/connect" className="text-tier-green underline-offset-2 hover:underline">
+              Connect a GitHub repo
+            </a>
+            , then come back to this page.
+          </p>
         </InfoCard>
       );
     }
-    throw err;
+
+    const appId = process.env.GITHUB_APP_ID;
+    const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+    if (!appId || !privateKey) {
+      return <InfoCard title={`${owner}/${repo}`}>GitHub scanning isn't configured on this deployment.</InfoCard>;
+    }
+
+    try {
+      await assertRepoAccess(appId, privateKey, installState.installationId, owner, repo);
+    } catch (err) {
+      if (err instanceof GitHubPullRequestError) {
+        return (
+          <InfoCard title={`${owner}/${repo}`}>
+            That repo isn't accessible through your connected GitHub installation — reconnect with access to it, or ask whoever installed the app to grant it.
+          </InfoCard>
+        );
+      }
+      throw err;
+    }
   }
 
   const scan = await getPreviousScan(owner, repo);

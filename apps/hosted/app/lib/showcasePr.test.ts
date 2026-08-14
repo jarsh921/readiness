@@ -24,7 +24,11 @@ const REAL_PR_BODY = [
   "✅ fixed in this PR · ⬜ still outstanding",
   "",
   "**Security**",
-  "- ✅ 🔴 Missing recommended security headers — auto-fixable",
+  "- ✅ 🔴 Missing recommended security headers",
+  "- ⬜ 🔴 CORS reflects arbitrary origin with credentials allowed — needs a decision",
+  "",
+  "**Reliability**",
+  "- ⬜ 🟡 Possible N+1 database query — guided fix — [want this fixed too?](https://theslopstopper.com/#pricing)",
   "",
   "</details>",
   "",
@@ -46,7 +50,41 @@ describe("parseShowcasePrBody", () => {
       findingCount: 22,
       reportUrl: "https://theslopstopper.com/report/jarsh921/slopstopper-demo",
       lockfileWarning: undefined,
+      findingsSections: [
+        {
+          domain: "Security",
+          items: [
+            { resolved: true, severityEmoji: "🔴", title: "Missing recommended security headers", detail: undefined, nudge: undefined },
+            { resolved: false, severityEmoji: "🔴", title: "CORS reflects arbitrary origin with credentials allowed", detail: "needs a decision", nudge: undefined },
+          ],
+        },
+        {
+          domain: "Reliability",
+          items: [
+            {
+              resolved: false,
+              severityEmoji: "🟡",
+              title: "Possible N+1 database query",
+              detail: "guided fix",
+              nudge: { text: "want this fixed too?", url: "https://theslopstopper.com/#pricing" },
+            },
+          ],
+        },
+      ],
     });
+  });
+
+  it("returns an empty findingsSections array (not a throw) when the <details> block is missing or empty", () => {
+    const body = [
+      "Addresses:",
+      "- security.missing-headers",
+      "",
+      "Full scan results — 40% readiness, 3 findings",
+      "",
+      "📊 [View the full report](https://theslopstopper.com/report/acme/widgets)",
+    ].join("\n");
+
+    expect(parseShowcasePrBody(body)?.findingsSections).toEqual([]);
   });
 
   it("returns an empty aiFixes array for a PR with only deterministic auto-fixes", () => {

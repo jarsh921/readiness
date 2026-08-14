@@ -16,6 +16,22 @@ export interface ShowcasePrAiFix {
   summary: string;
 }
 
+export interface ShowcasePrFindingItem {
+  resolved: boolean;
+  /** The literal emoji character (🔴/🟡/🟢) — rendered as-is rather than translated to a color name and back. */
+  severityEmoji: string;
+  title: string;
+  /** Remediation-effort label ("auto-fixable", "guided fix", "needs a decision") — only present when NOT resolved. */
+  detail?: string;
+  /** The "want this fixed too?" upgrade nudge — only ever present on a free-tier account's own manually-opened PR, never on the automatic showcase PR, but parsed for completeness. */
+  nudge?: { text: string; url: string };
+}
+
+export interface ShowcasePrDomainSection {
+  domain: string;
+  items: ShowcasePrFindingItem[];
+}
+
 export interface ShowcasePr {
   owner: string;
   repo: string;
@@ -31,6 +47,7 @@ export interface ShowcasePr {
   findingCount: number;
   reportUrl: string;
   lockfileWarning?: string;
+  findingsSections: ShowcasePrDomainSection[];
 }
 
 interface ParsedBody {
@@ -41,6 +58,49 @@ interface ParsedBody {
   findingCount: number;
   reportUrl: string;
   lockfileWarning?: string;
+  findingsSections: ShowcasePrDomainSection[];
+}
+
+/**
+ * Parses the collapsed <details> block's per-domain findings checklist —
+ * matches buildFullFindingsSection's own line format exactly:
+ * "- ✅|⬜ 🔴|🟡|🟢 title[ — detail][ — [nudge text](url)]" under a
+ * "**Domain**" heading line.
+ */
+function parseFindingsDetails(detailsContent: string): ShowcasePrDomainSection[] {
+  const sections: ShowcasePrDomainSection[] = [];
+  let current: ShowcasePrDomainSection | undefined;
+
+  for (const rawLine of detailsContent.split("\n")) {
+    const line = rawLine.trim();
+
+    const domainMatch = line.match(/^\*\*(.+)\*\*$/);
+    if (domainMatch) {
+      current = { domain: domainMatch[1], items: [] };
+      sections.push(current);
+      continue;
+    }
+
+    const itemMatch = line.match(/^- (✅|⬜) (🔴|🟡|🟢) (.+)$/u);
+    if (itemMatch && current) {
+      const [, statusEmoji, severityEmoji, rest] = itemMatch;
+      const parts = rest.split(" — ");
+      const title = parts[0];
+      let detail: string | undefined;
+      let nudge: { text: string; url: string } | undefined;
+      for (const part of parts.slice(1)) {
+        const linkMatch = part.match(/^\[(.+)\]\((.+)\)$/);
+        if (linkMatch) {
+          nudge = { text: linkMatch[1], url: linkMatch[2] };
+        } else {
+          detail = part;
+        }
+      }
+      current.items.push({ resolved: statusEmoji === "✅", severityEmoji, title, detail, nudge });
+    }
+  }
+
+  return sections;
 }
 
 /**
@@ -82,6 +142,9 @@ export function parseShowcasePrBody(body: string): ParsedBody | undefined {
   const reportMatch = body.match(/\[View the full report\]\((https?:\/\/[^\s)]+)\)/);
   if (!scanMatch || !reportMatch) return undefined;
 
+  const detailsMatch = body.match(/<details>([\s\S]*?)<\/details>/);
+  const findingsSections = detailsMatch ? parseFindingsDetails(detailsMatch[1]) : [];
+
   return {
     addresses,
     filesChanged,
@@ -90,6 +153,7 @@ export function parseShowcasePrBody(body: string): ParsedBody | undefined {
     findingCount: Number(scanMatch[2]),
     reportUrl: reportMatch[1],
     lockfileWarning,
+    findingsSections,
   };
 }
 
