@@ -30,6 +30,17 @@ function PullRequestIcon({ color, size = 16 }: { color: string; size?: number })
   );
 }
 
+// Octicons "person" — MIT-licensed, from github/primer/octicons. Used for
+// the demo thread's human reply below instead of a real avatar image, since
+// that comment is a generic stand-in, not tied to any real GitHub account.
+function PersonIcon({ color, size = 20 }: { color: string; size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill={color} aria-hidden="true">
+      <path d="M10.561 8.073a6.005 6.005 0 0 1 3.432 5.142.75.75 0 1 1-1.498.07 4.5 4.5 0 0 0-8.99 0 .75.75 0 1 1-1.498-.07 6.005 6.005 0 0 1 3.432-5.142 3.999 3.999 0 1 1 5.122 0ZM10.5 5a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Z" />
+    </svg>
+  );
+}
+
 function relativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diffMs / 60_000);
@@ -68,6 +79,130 @@ function ExampleFallback() {
         <PunchList findings={EXAMPLE_FINDINGS} isExample />
       </div>
     </div>
+  );
+}
+
+/** One comment's avatar+header+body shell — shared by the demo Q&A thread below. The card's main (real, fetched) comment keeps its own inline markup unchanged rather than being retrofitted onto this, to avoid touching working code. */
+function GithubComment({
+  avatar,
+  name,
+  roleBadge,
+  associationBadge,
+  timestamp,
+  children,
+}: {
+  avatar: React.ReactNode;
+  name: string;
+  roleBadge?: string;
+  associationBadge?: string;
+  timestamp: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mt-4 flex gap-3">
+      {avatar}
+      <div className="min-w-0 flex-1 text-sm">
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-t-md border px-4 py-2"
+          style={{ borderColor: GH_BORDER, backgroundColor: "rgba(110,118,129,0.1)" }}
+        >
+          <span className="font-semibold" style={{ color: GH_FG }}>
+            {name}
+          </span>
+          {roleBadge && (
+            <span className="rounded-full border px-1.5 text-xs" style={{ borderColor: GH_BORDER, color: GH_FG_MUTED }}>
+              {roleBadge}
+            </span>
+          )}
+          <span style={{ color: GH_FG_MUTED }}>commented {timestamp}</span>
+          {associationBadge && (
+            <span
+              className="ml-auto rounded-full border px-1.5 text-xs"
+              style={{ borderColor: GH_BORDER, color: GH_FG_MUTED }}
+            >
+              {associationBadge}
+            </span>
+          )}
+        </div>
+        <div
+          className="rounded-b-md border border-t-0 px-4 py-4 text-[14px] leading-[21px]"
+          style={{ borderColor: GH_BORDER, backgroundColor: GH_CANVAS, color: GH_FG }}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A static, illustrative example of the AI-fix Q&A flow (see
+ * webhook/route.ts's issue_comment handling) below the card's real,
+ * live-fetched comment. This exact exchange really happened on this same
+ * demo repo — the bot's question, the reply, and the "pushed a fix" +
+ * follow-up commit are all real, transcribed rather than invented — it's
+ * just pinned here as a fixed example instead of fetched live, since the
+ * real PR's actual open questions change every time it's rescanned and
+ * this specific exchange is a cleaner demonstration than whatever happens
+ * to be open right now. The human commenter's real GitHub username is
+ * replaced with a generic placeholder since this card is public-facing.
+ */
+function QaDemoThread({ avatarUrl }: { avatarUrl: string }) {
+  const botAvatar = (
+    // eslint-disable-next-line @next/next/no-img-element -- same external, unpredictable GitHub avatar URL as the main comment above.
+    <img src={avatarUrl} alt="" width={40} height={40} className="h-10 w-10 flex-shrink-0 rounded-md" />
+  );
+  const personAvatar = (
+    <div
+      className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md"
+      style={{ backgroundColor: "#30363d" }}
+      aria-hidden="true"
+    >
+      <PersonIcon color={GH_FG_MUTED} />
+    </div>
+  );
+
+  return (
+    <>
+      <GithubComment avatar={botAvatar} name="stopslop-scanner" roleBadge="Bot" associationBadge="Author" timestamp="6 hours ago">
+        <p className="font-semibold">
+          AI-fix question (1 of 2) — <code style={{ fontFamily: GH_MONO_FONT }}>reliability.n-plus-one-query</code> in{" "}
+          <code style={{ fontFamily: GH_MONO_FONT }}>lib/dashboard.ts</code>
+        </p>
+        <p className="mt-2">
+          The real fix requires a batch/IN query (e.g. db.findMany({"{"} where: {"{"} id: {"{"} in: projectIds {"}"} {"}"} {"}"}
+          )), but lib/db.ts&apos;s placeholder client only exposes findUnique, create, and listProjectIds — there is no
+          findMany or equivalent batch method to call. I can&apos;t safely change lib/dashboard.ts alone to use a batched
+          call without that method existing (it would break the build), and this task only gives me lib/dashboard.ts to
+          edit. Could you confirm whether I should add a findMany-style batch method to lib/db.ts (and what its expected
+          signature/behavior should be), so dashboard.ts can call it instead of looping over findUnique?
+        </p>
+        <p className="mt-3 text-[13px]" style={{ color: GH_FG_MUTED }}>
+          Reply starting with <code style={{ fontFamily: GH_MONO_FONT }}>1:</code> and I&apos;ll retry the fix — e.g.{" "}
+          <code style={{ fontFamily: GH_MONO_FONT }}>1: it&apos;s declared in apps/api/package.json</code>. This PR has
+          more than one open question; you can answer several in one comment by starting each answer on its own{" "}
+          <code style={{ fontFamily: GH_MONO_FONT }}>N:</code> line.
+        </p>
+        <label className="mt-3 flex items-start gap-2 text-[13px]" style={{ color: GH_FG_MUTED }}>
+          <input type="checkbox" disabled className="mt-0.5" />
+          No change needed — dismiss this finding (uncheck any time to undo)
+        </label>
+      </GithubComment>
+
+      <GithubComment avatar={personAvatar} name="repo-owner" associationBadge="Owner" timestamp="2 hours ago">
+        <p>
+          1: Yes, please add it. Add a{" "}
+          <code style={{ fontFamily: GH_MONO_FONT }}>findMany(ids: string[]): Promise&lt;Project[]&gt;</code> method to
+          lib/db.ts that returns every Project whose id is in the given array (same shape as findUnique&apos;s return
+          value, just as an array) — then dashboard.ts can call db.findMany(projectIds) once instead of looping over
+          findUnique.
+        </p>
+      </GithubComment>
+
+      <GithubComment avatar={botAvatar} name="stopslop-scanner" roleBadge="Bot" associationBadge="Author" timestamp="2 hours ago">
+        <p>Thanks — pushed a fix based on that. 👍</p>
+      </GithubComment>
+    </>
   );
 }
 
@@ -220,6 +355,8 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
           </div>
         </div>
       </div>
+
+      <QaDemoThread avatarUrl={pr.avatarUrl} />
     </div>
   );
 }
