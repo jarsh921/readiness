@@ -562,7 +562,7 @@ async function scanNewlyConnectedRepos(appId: string, privateKey: string, instal
     try {
       const headSha = await resolveDefaultBranchHeadSha(token, owner, repoName);
       const { repo } = await readRepoFromGitHub(token, owner, repoName, headSha);
-      const { findings } = await scanAndReport(token, owner, repoName, headSha, repo);
+      const { findings } = await scanAndReport(token, owner, repoName, headSha, repo, true);
       await attemptAutoFixPR(token, owner, repoName, { repo, findings });
       logWarn("api/github/webhook", "connect-scan finished for one repo", { owner, repoName });
     } catch (err) {
@@ -670,6 +670,17 @@ async function attemptAutoFixPR(token: string, owner: string, repoName: string, 
  * this runs inside an after() callback instead — see the POST handler's
  * live-URL branch). `url`/`chromiumLaunch` are only set on that deferred
  * path; omitted here, this is exactly the static-only scan it always was.
+ *
+ * `persist` controls whether this scan overwrites getPreviousScan's result
+ * — the same row /report/[owner]/[repo] reads as "the current state."
+ * Every caller still needs the Check Run posted on headSha regardless of
+ * which ref that is, but only a push to the default branch (or the
+ * connect-time scan, which explicitly resolves the default branch's head)
+ * should update "the current state": found live that opening a fix PR
+ * fires its own pull_request webhook event, which scanned that PR's own
+ * (already-fixed) branch and silently overwrote the report page with a
+ * scan of code nobody had merged yet — a fix PR sitting unreviewed would
+ * make the report look like the fixes already landed.
  */
 async function scanAndReport(
   token: string,
@@ -677,6 +688,7 @@ async function scanAndReport(
   repoName: string,
   headSha: string,
   repo: RepoHandle,
+  persist: boolean,
   url?: string,
   chromiumLaunch?: ChromiumLaunch,
 ): Promise<{ checkRunUrl: string; findings: Finding[] }> {
@@ -700,7 +712,7 @@ async function scanAndReport(
   const output = buildCheckRunOutput(readinessScore, summary, previous);
 
   const { checkRunUrl } = await postCheckRun({ token, owner, repo: repoName, headSha, ...output });
-  await recordScan(owner, repoName, headSha, readinessScore, summary, ranked);
+  if (persist) await recordScan(owner, repoName, headSha, readinessScore, summary, ranked);
 
   return { checkRunUrl, findings: result.findings };
 }
@@ -824,7 +836,7 @@ export async function POST(request: NextRequest) {
       const chromiumLaunch = process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions();
       after(async () => {
         try {
-          const { findings } = await scanAndReport(token, owner, repoName, headSha, repo, liveUrl, chromiumLaunch);
+          const { findings } = await scanAndReport(token, owner, repoName, headSha, repo, isDefaultBranchPush, liveUrl, chromiumLaunch);
           if (isDefaultBranchPush) await attemptAutoFixPR(token, owner, repoName, { repo, findings });
         } catch (err) {
           logError("api/github/webhook", "deferred live-URL scan failed", err);
@@ -833,7 +845,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, scheduled: true });
     }
 
-    const { checkRunUrl, findings } = await scanAndReport(token, owner, repoName, headSha, repo);
+    const { checkRunUrl, findings } = await scanAndReport(token, owner, repoName, headSha, repo, isDefaultBranchPush);
 
     // Scheduled via after(), not awaited — GitHub's webhook client times
     // out (and marks the delivery failed) if it doesn't get a response

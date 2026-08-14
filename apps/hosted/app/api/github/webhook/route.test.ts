@@ -351,7 +351,11 @@ describe("POST /api/github/webhook", () => {
     expect(checkRunArgs.title).toMatch(/^Readiness: \d+%$/);
     expect(checkRunArgs.summary).toContain("First scan for this repo.");
 
-    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }), expect.any(Array));
+    // A pull_request event scans that PR's own (possibly already-fixed)
+    // branch, not the default branch's actual current state — persisting it
+    // here would make /report/[owner]/[repo] show an unmerged PR's contents
+    // as if they were already live.
+    expect(recordScanMock).not.toHaveBeenCalled();
   });
 
   it("excludes a finding confirmed 'no change needed' from the check run's score and summary", async () => {
@@ -374,8 +378,9 @@ describe("POST /api/github/webhook", () => {
     await POST(request as any);
 
     expect(getDismissedFindingIdsMock).toHaveBeenCalledWith("acme", "widgets");
-    // Only the non-dismissed finding counts toward what gets recorded.
-    expect(recordScanMock).toHaveBeenCalledWith("acme", "widgets", "pr-sha", expect.any(Number), expect.objectContaining({ total: 1 }), expect.any(Array));
+    // A pull_request event never persists — see the "posts a neutral check
+    // run" test above.
+    expect(recordScanMock).not.toHaveBeenCalled();
   });
 
   it("includes a delta against the previous scan when one exists", async () => {
