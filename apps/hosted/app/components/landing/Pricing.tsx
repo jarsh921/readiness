@@ -54,10 +54,10 @@ export function Pricing() {
             </ul>
             {plan.tier === "free" ? (
               <a
-                href="#scan"
+                href="/api/github/connect"
                 className="self-start rounded-lg border border-border px-4 py-2 text-sm font-medium text-ink-dim transition-opacity hover:opacity-90"
               >
-                Scan your app
+                Connect to GitHub
               </a>
             ) : (
               <CheckoutButton tier={plan.tier} label={`Subscribe to ${plan.name}`} />
