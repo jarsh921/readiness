@@ -1,4 +1,4 @@
-const FEEDBACK_EMAIL = "support@exclusiveaccess.com";
+const FEEDBACK_EMAIL = "support@xclusive-access.com";
 
 /** Pre-fills a mailto: with scan context (target + score) when available, so reports come in with something to triage against. */
 export function buildFeedbackMailto(details?: string): string {
