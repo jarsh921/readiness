@@ -20,7 +20,7 @@ export const brokenLinksCheck: Check = {
       applicability: 1,
       remediationTier: "yellow",
       remediation: {
-        summary: "Fix or remove the broken link.",
+        summary: "Fixes or removes the broken link.",
         fixAvailable: false,
         guidance: "Update the link target, or remove the link/route if it's no longer meant to exist.",
       },

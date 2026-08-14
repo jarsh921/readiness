@@ -106,7 +106,7 @@ function rateLimitFinding(file: string): Finding {
     applicability: 1,
     remediationTier: "yellow",
     remediation: {
-      summary: "Add rate limiting to this route.",
+      summary: "Adds rate limiting to this route.",
       fixAvailable: false,
       guidance:
         "A library like @upstash/ratelimit (works well with Vercel's edge/serverless functions) or express-rate-limit (for a traditional Node server) can bound requests per IP/user with a few lines.",

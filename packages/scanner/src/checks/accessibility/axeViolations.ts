@@ -100,7 +100,7 @@ function toFinding(g: GroupedViolation): Finding {
     applicability: 1,
     remediationTier: "yellow",
     remediation: {
-      summary: `Fix "${g.help}" — see axe-core's own guidance for this rule.`,
+      summary: `Fixes "${g.help}" — see axe-core's own guidance for this rule.`,
       fixAvailable: false,
       guidance: g.helpUrl,
     },

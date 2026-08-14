@@ -120,7 +120,7 @@ async function findingsFor(
       applicability: 1,
       remediationTier: "red",
       remediation: {
-        summary: `Upgrade ${result.packageName} to a patched version.`,
+        summary: `Upgrades ${result.packageName} to a patched version.`,
         fixAvailable: false,
         guidance: `Check ${result.packageName}'s changelog for a patched release addressing ${ids}, and confirm the upgrade doesn't break existing usage before bumping.${
           path

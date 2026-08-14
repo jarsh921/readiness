@@ -46,7 +46,7 @@ export const missingExceptionHandlerJavaCheck: Check = {
         applicability: 1,
         remediationTier: "yellow",
         remediation: {
-          summary: "Add a @RestControllerAdvice class with @ExceptionHandler methods for your app's exception types.",
+          summary: "Adds a @RestControllerAdvice class with @ExceptionHandler methods for your app's exception types.",
           fixAvailable: false,
           guidance: "A single @RestControllerAdvice class centralizing @ExceptionHandler methods gives you consistent error responses and a place to log unhandled exceptions.",
         },

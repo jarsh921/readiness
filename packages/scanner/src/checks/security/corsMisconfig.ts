@@ -54,7 +54,7 @@ export const corsMisconfigCheck: Check = {
           applicability: 1,
           remediationTier: "red",
           remediation: {
-            summary: "Restrict Access-Control-Allow-Origin to an explicit allowlist of trusted origins.",
+            summary: "Restricts Access-Control-Allow-Origin to an explicit allowlist of trusted origins.",
             fixAvailable: false,
             guidance:
               "Replace origin reflection with a fixed allowlist check (only your own frontend domain(s)), and only set Allow-Credentials: true for those explicitly trusted origins.",

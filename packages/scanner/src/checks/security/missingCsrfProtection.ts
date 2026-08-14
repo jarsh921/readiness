@@ -145,7 +145,7 @@ function csrfFinding(file: string): Finding {
     applicability: 1,
     remediationTier: "yellow",
     remediation: {
-      summary: "Add CSRF protection to this route, or confirm SameSite cookie settings already cover it.",
+      summary: "Adds CSRF protection to this route, or confirms SameSite cookie settings already cover it.",
       fixAvailable: false,
       guidance:
         'Set the session cookie\'s SameSite attribute to "lax" or "strict" (blocks most cross-site submissions), or add an explicit CSRF token check (e.g. via edge-csrf or csrf-csrf) for stronger protection.',
@@ -166,7 +166,7 @@ function csrfDisabledFindingJava(file: string): Finding {
     applicability: 1,
     remediationTier: "yellow",
     remediation: {
-      summary: "Re-enable CSRF protection, or scope the disable to only the routes that genuinely need it.",
+      summary: "Re-enables CSRF protection, or scopes the disable to only the routes that genuinely need it.",
       fixAvailable: false,
       guidance:
         "If this app has any session-cookie-authenticated endpoints, re-enable CSRF via .csrf(Customizer.withDefaults()) (or remove the disable call entirely) rather than disabling it application-wide. A stateless JSON API using only bearer tokens is the one case where disabling CSRF is usually intentional and correct.",

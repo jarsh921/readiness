@@ -93,7 +93,7 @@ async function findNPlusOne(
         applicability: 1,
         remediationTier: "yellow",
         remediation: {
-          summary: "Batch this into a single query.",
+          summary: "Batches this into a single query.",
           fixAvailable: false,
           guidance: "Replace the per-item call with one findMany({ where: { id: { in: [...] } } }) (or your ORM's equivalent batch/IN query) outside the loop.",
         },

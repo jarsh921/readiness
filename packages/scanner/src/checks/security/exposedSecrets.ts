@@ -50,7 +50,7 @@ export const exposedSecretsCheck: Check = {
         applicability: 1,
         remediationTier: "yellow",
         remediation: {
-          summary: `Move this value server-side and reference it via an environment variable (e.g. ${match.envVarName}).`,
+          summary: `Moves this value server-side and references it via an environment variable (e.g. ${match.envVarName}).`,
           fixAvailable: true,
           guidance: `Run with --fix --repo <path> to scaffold ${match.envVarName} into .env.example. You still need to remove the hardcoded value from source and read it from process.env.${match.envVarName} server-side, then rotate the real credential if this was a live key.`,
         },

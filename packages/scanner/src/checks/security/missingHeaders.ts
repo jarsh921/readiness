@@ -33,7 +33,7 @@ export const missingHeadersCheck: Check = {
         applicability: 1,
         remediationTier: "green",
         remediation: {
-          summary: "Add the missing security headers via your framework's headers() config.",
+          summary: "Adds the missing security headers via your framework's headers() config.",
           fixAvailable: true,
           guidance: "Run with --fix --repo <path> to add a headers() export to next.config.js.",
         },

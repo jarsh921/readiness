@@ -48,7 +48,7 @@ function nextFinding(): Finding {
     applicability: 1,
     remediationTier: "green",
     remediation: {
-      summary: "Add a global app/error.tsx boundary.",
+      summary: "Adds a global app/error.tsx boundary.",
       fixAvailable: true,
       guidance: "Run with --fix --repo <path> to scaffold a standard app/error.tsx.",
     },

@@ -133,7 +133,7 @@ export const externalCallTimeoutsCheck: Check = {
             applicability: 1,
             remediationTier: "yellow",
             remediation: {
-              summary: "Add a timeout to this call.",
+              summary: "Adds a timeout to this call.",
               fixAvailable: false,
               guidance:
                 pattern.ecosystem === "pip"

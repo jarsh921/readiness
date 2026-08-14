@@ -54,7 +54,7 @@ function noCiFinding(): Finding {
     applicability: 1,
     remediationTier: "green",
     remediation: {
-      summary: "Add a CI pipeline that runs your test suite on every push/PR.",
+      summary: "Adds a CI pipeline that runs your test suite on every push/PR.",
       fixAvailable: true,
       guidance:
         "Run with --fix --repo <path> (or use the hosted app's auto-fix PR) to scaffold a GitHub Actions workflow (.github/workflows/ci.yml) that installs dependencies and runs whichever of lint/typecheck/test/build scripts your project already has.",

@@ -38,7 +38,7 @@ export const errorMonitoringCheck: Check = {
         applicability: 1,
         remediationTier: hasSupportedEcosystem ? "green" : "yellow",
         remediation: {
-          summary: "Add Sentry (or an equivalent error-monitoring service).",
+          summary: "Adds Sentry (or an equivalent error-monitoring service).",
           fixAvailable: hasSupportedEcosystem,
           guidance: hasSupportedEcosystem
             ? `Run with --fix --repo <path> to ${guidanceParts.join("; ")}.`

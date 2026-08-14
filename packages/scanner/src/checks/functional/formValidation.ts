@@ -40,7 +40,7 @@ export const formValidationCheck: Check = {
         applicability: 1,
         remediationTier: "yellow",
         remediation: {
-          summary: "Add required/pattern attributes (or equivalent JS validation) to this form's fields.",
+          summary: "Adds required/pattern attributes (or equivalent JS validation) to this form's fields.",
           fixAvailable: false,
           guidance: "This doesn't replace server-side validation — it just prevents obviously-bad input and gives users faster feedback.",
         },
