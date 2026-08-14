@@ -13,4 +13,7 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "security.dependency-cves",
   "reliability.missing-exception-handler-java",
   "security.missing-rate-limit",
+  "functional.broken-links",
+  "functional.form-no-validation",
+  "accessibility.axe-violations",
 ]);

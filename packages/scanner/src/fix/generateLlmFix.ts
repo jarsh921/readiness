@@ -3,6 +3,7 @@ import type { FixResult } from "./index.js";
 import { currentContent, type FixedFile } from "./computeFixesForPR.js";
 import type { LlmFixClient } from "./llmFixClient.js";
 import type { LlmFixBudget } from "./llmCost.js";
+import { LLM_FIXABLE_WITHOUT_FILE_LOCATOR } from "./llmFixAllowlist.js";
 
 // Full-file rewrites need the whole file sent in and the whole file sent
 // back — keep this bounded so a single finding can't consume runaway
@@ -43,23 +44,28 @@ export async function generateLlmFix(
   const findingId = finding.id;
   const filePath = finding.locator?.file;
 
-  if (!filePath) {
+  let fileContent: string | undefined;
+  if (filePath) {
+    fileContent = await currentContent(repo, changedFiles, filePath);
+    if (fileContent === undefined) {
+      return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} not found` } };
+    }
+    if (fileContent.length > MAX_FILE_CHARS) {
+      return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} is too large for an automatic fix — edit manually` } };
+    }
+  } else if (!LLM_FIXABLE_WITHOUT_FILE_LOCATOR.has(checkId)) {
     return { fixResult: { checkId, findingId, files: [], applied: false, skipped: true, reason: "no file locator available for an automated fix" } };
   }
-
-  const fileContent = await currentContent(repo, changedFiles, filePath);
-  if (fileContent === undefined) {
-    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} not found` } };
-  }
-
-  if (fileContent.length > MAX_FILE_CHARS) {
-    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: `${filePath} is too large for an automatic fix — edit manually` } };
-  }
+  // else: a locator-less finding (live/crawl-based — broken link, form
+  // validation, accessibility) — no file to fetch upfront. The model
+  // locates the real file itself via read_file/list_files, guided by the
+  // finding's URL/selector and (on a retry) a developer's answer, and
+  // reports which file it edited in result.filePath below.
 
   // Checked before spending anything on this finding — a request already at
   // its ceiling shouldn't make one more call just to immediately discard it.
   if (!budget.hasBudget()) {
-    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" } };
+    return { fixResult: { checkId, findingId, files: filePath ? [filePath] : [], applied: false, skipped: true, reason: "fix budget for this PR reached — remaining findings left for manual review" } };
   }
 
   const { result, usage } = await client.generateFix({
@@ -68,6 +74,8 @@ export async function generateLlmFix(
     findingGuidance: finding.remediation.guidance,
     filePath,
     fileContent,
+    locatorUrl: finding.locator?.url,
+    locatorSelector: finding.locator?.selector,
     additionalContext,
     repo,
     remainingBudgetUsd: budget.remaining(),
@@ -77,7 +85,7 @@ export async function generateLlmFix(
   budget.record(usage);
 
   if (!result) {
-    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
+    return { fixResult: { checkId, findingId, files: filePath ? [filePath] : [], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
   }
 
   if (!result.applicable) {
@@ -85,7 +93,7 @@ export async function generateLlmFix(
       fixResult: {
         checkId,
         findingId,
-        files: [filePath],
+        files: filePath ? [filePath] : result.filePath ? [result.filePath] : [],
         applied: false,
         skipped: true,
         reason: result.reason ?? "model determined this finding isn't safely fixable",
@@ -94,15 +102,30 @@ export async function generateLlmFix(
     };
   }
 
+  // The file actually being changed: the one we told the model about, or —
+  // for a locator-less finding — the one it found and reported back itself.
+  const resolvedPath = filePath ?? result.filePath;
+  if (!resolvedPath) {
+    return { fixResult: { checkId, findingId, files: [], applied: false, skipped: true, reason: "model reported a fix but didn't say which file it edited" } };
+  }
+
+  // For a locator-less finding, fileContent wasn't fetched upfront — fetch
+  // it now, both to catch the model hallucinating a nonexistent path and to
+  // check for a no-op below, the same way the known-file path already does.
+  const originalContent = filePath ? fileContent : await currentContent(repo, changedFiles, resolvedPath);
+  if (originalContent === undefined) {
+    return { fixResult: { checkId, findingId, files: [resolvedPath], applied: false, skipped: true, reason: `model proposed editing ${resolvedPath}, but that file wasn't found in the repo` } };
+  }
+
   // A response claiming applicable:true but with nothing (or a no-op) in
   // newContent is treated as a skip, not a bug to surface loudly — the same
   // "declining is safe" contract as an explicit applicable:false.
-  if (!result.newContent || result.newContent === fileContent) {
-    return { fixResult: { checkId, findingId, files: [filePath], applied: false, skipped: true, reason: "model reported a fix but returned no usable change" } };
+  if (!result.newContent || result.newContent === originalContent) {
+    return { fixResult: { checkId, findingId, files: [resolvedPath], applied: false, skipped: true, reason: "model reported a fix but returned no usable change" } };
   }
 
   return {
-    fixResult: { checkId, findingId, files: [filePath], applied: true, skipped: false },
-    changedFile: { path: filePath, newContent: result.newContent },
+    fixResult: { checkId, findingId, files: [resolvedPath], applied: true, skipped: false },
+    changedFile: { path: resolvedPath, newContent: result.newContent },
   };
 }

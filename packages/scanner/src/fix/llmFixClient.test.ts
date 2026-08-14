@@ -366,6 +366,88 @@ describe("AnthropicLlmFixClient", () => {
     expect(result).toBeUndefined();
   });
 
+  describe("locator-less findings (no filePath given upfront)", () => {
+    function locatorLessInput(overrides: Partial<Parameters<InstanceType<typeof AnthropicLlmFixClient>["generateFix"]>[0]> = {}) {
+      return {
+        findingTitle: "Broken internal link",
+        findingDetail: "A link to /reports returns a 404.",
+        locatorUrl: "https://example.com/dashboard",
+        locatorSelector: ".nav a",
+        repo: fakeRepo({ "app/dashboard/page.tsx": 'export default function Page() { return <a href="/reports">Reports</a>; }' }),
+        ...overrides,
+      };
+    }
+
+    it("omits File:/fileContent from the prompt and includes the locator's url/selector instead", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed", filePath: "app/dashboard/page.tsx" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.generateFix(locatorLessInput());
+
+      const prompt = createMock.mock.calls[0][0].messages[0].content;
+      expect(prompt).not.toContain("File:");
+      expect(prompt).toContain("https://example.com/dashboard");
+      expect(prompt).toContain(".nav a");
+      expect(prompt).toContain("list_files");
+    });
+
+    it("returns the model-reported filePath alongside the fix", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed content", filePath: "app/dashboard/page.tsx" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result } = await client.generateFix(locatorLessInput());
+
+      expect(result).toEqual({ applicable: true, reason: undefined, newContent: "fixed content", filePath: "app/dashboard/page.tsx" });
+    });
+
+    it("still supports declining with a question, same as a known-file finding", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "propose_fix",
+            input: { applicable: false, reason: "Which file renders the page at https://example.com/dashboard?", newContent: null, filePath: null },
+          },
+        ],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 30 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      const { result } = await client.generateFix(locatorLessInput());
+
+      expect(result).toEqual({
+        applicable: false,
+        reason: "Which file renders the page at https://example.com/dashboard?",
+        newContent: undefined,
+        filePath: undefined,
+      });
+    });
+
+    it("folds a developer's answer (from a Q&A retry) into the locator-less prompt", async () => {
+      createMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "t1", name: "propose_fix", input: { applicable: true, reason: null, newContent: "fixed", filePath: "app/dashboard/page.tsx" } }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+
+      const client = new AnthropicLlmFixClient("claude-opus-5");
+      await client.generateFix(locatorLessInput({ additionalContext: "it's app/dashboard/page.tsx" }));
+
+      const prompt = createMock.mock.calls[0][0].messages[0].content;
+      expect(prompt).toContain("it's app/dashboard/page.tsx");
+    });
+  });
+
   describe("prompt caching", () => {
     it("puts the fixed instructions in a cached system block, and per-finding detail in the user message", async () => {
       createMock.mockResolvedValueOnce({

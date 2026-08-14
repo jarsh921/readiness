@@ -8,6 +8,13 @@ export interface LlmFixResult {
   reason?: string;
   /** required when applicable is true — the FULL new file content, not a diff */
   newContent?: string;
+  /**
+   * Only meaningful when filePath/fileContent weren't given upfront (a
+   * locator-less finding, see below) — the repo-relative path the model
+   * itself found and edited via read_file/list_files. Undefined whenever a
+   * file was already known going in.
+   */
+  filePath?: string;
 }
 
 export interface GenerateFixInput {
@@ -15,8 +22,18 @@ export interface GenerateFixInput {
   findingDetail: string;
   /** the finding's own remediation.guidance, when present — real fix instructions already written for this exact check */
   findingGuidance?: string;
-  filePath: string;
-  fileContent: string;
+  /**
+   * Undefined for a locator-less finding (live/crawl-based — see
+   * LLM_FIXABLE_WITHOUT_FILE_LOCATOR in llmFixAllowlist.ts) — the model must
+   * locate the real file itself via read_file/list_files, guided by
+   * locatorUrl/locatorSelector below, and report which one it edited.
+   */
+  filePath?: string;
+  fileContent?: string;
+  /** Only set for a locator-less finding — the live URL the issue was detected at, the model's main clue for finding the right source file. */
+  locatorUrl?: string;
+  /** Only set for a locator-less finding, when the check also captured a CSS selector (e.g. the specific image or form element). */
+  locatorSelector?: string;
   /**
    * A human's reply to a question this same finding declined with on an
    * earlier attempt (see the PR-comment Q&A flow) — folded into the prompt
@@ -172,8 +189,13 @@ const PROPOSE_FIX_TOOL: Anthropic.Tool = {
         type: ["string", "null"],
         description: "Required (non-null) when applicable is true: the FULL new content of the file named in the prompt, not a diff. Null when applicable is false.",
       },
+      filePath: {
+        type: ["string", "null"],
+        description:
+          "Only when applicable is true AND the prompt did NOT already tell you which file to edit: the exact repo-relative path of the file you found and edited via read_file. Null whenever a file was already given to you, or when applicable is false.",
+      },
     },
-    required: ["applicable", "reason", "newContent"],
+    required: ["applicable", "reason", "newContent", "filePath"],
     additionalProperties: false,
   },
 };
@@ -353,6 +375,7 @@ function parseProposal(raw: unknown): LlmFixResult | undefined {
     applicable: obj.applicable,
     reason: typeof obj.reason === "string" ? obj.reason : undefined,
     newContent: typeof obj.newContent === "string" ? obj.newContent : undefined,
+    filePath: typeof obj.filePath === "string" ? obj.filePath : undefined,
   };
 }
 
@@ -420,25 +443,42 @@ const FIX_SYSTEM_PROMPT = [
   "This fix will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, produce a correct, minimal, production-safe change: only touch what's needed to address the finding below, preserve all unrelated code and formatting exactly as-is, and do not refactor, reformat, or \"improve\" anything else in the file.",
   "",
   "If the file given to you isn't enough to safely decide — e.g. you need to see a lockfile to know which package pulls in a transitive dependency, or another file's exact content — call read_file (or list_files first if you don't know the exact path) before deciding. You may call these more than once.",
-  "When you're ready to answer, call propose_fix. If you can produce a safe, correct, minimal fix for this exact finding, set applicable to true and put the FULL new file content in newContent — every line of the file, unchanged except for your fix. Never a diff or a partial excerpt.",
-  "If you cannot safely fix this even after reading what you need, set applicable to false and explain why in reason:",
+  "Sometimes no file is given to you at all — the finding was detected live (a URL, maybe a CSS selector) with no source file identified automatically. In that case you must locate the real file yourself: use list_files/read_file, starting from the URL path (for a typical app-router or pages-router app the URL usually maps directly to a route file, e.g. /reports -> app/reports/page.tsx or pages/reports.tsx) or by searching for distinctive text/attributes the finding mentions. Always call read_file on the exact file you intend to change before proposing anything — never fabricate file content you haven't actually read.",
+  "When you're ready to answer, call propose_fix. If you can produce a safe, correct, minimal fix for this exact finding, set applicable to true and put the FULL new file content in newContent — every line of the file, unchanged except for your fix, never a diff or partial excerpt. If no file was given to you upfront, also set filePath to the exact repo-relative path of the file you found and edited; leave it null whenever a file was already given to you.",
+  "If you cannot safely fix this even after reading what you need — including not being able to confidently identify the right file for a locator-less finding — set applicable to false and explain why in reason:",
   "- If a human with repo context could unblock you by answering ONE direct question (e.g. which package actually declares a dependency, what a config value should be, what the intended behavior is) that you couldn't answer yourself even by reading more files, phrase reason as that exact question — specific enough to answer in a sentence, addressed to the developer, not a general explanation of the problem.",
   "- If the finding doesn't actually apply to what you see, or no answer a human could give would make this safely fixable (e.g. it genuinely requires editing other files), explain why in reason as a normal explanation, not a question.",
   "Do not guess or produce a partial/best-effort fix in either case — declining is the correct, safe choice.",
 ].join("\n");
 
 function buildFixPrompt(input: GenerateFixInput): string {
-  return [
+  const header = [
     `Finding: ${input.findingTitle}`,
     `Detail: ${input.findingDetail}`,
     input.findingGuidance ? `Suggested remediation: ${input.findingGuidance}` : undefined,
+  ];
+  const answerFollowup = input.additionalContext
+    ? `\nA developer answered this question about an earlier attempt at this same fix: ${input.additionalContext}\nUse that answer to ${input.filePath ? "complete the fix now" : "find and fix the right file now"} — it exists specifically to unblock whatever you were missing before.`
+    : undefined;
+
+  if (input.filePath !== undefined && input.fileContent !== undefined) {
+    return [
+      ...header,
+      "",
+      `File: ${input.filePath}`,
+      "--- current file content ---",
+      input.fileContent,
+      "--- end file content ---",
+      answerFollowup,
+    ].filter((line): line is string => line !== undefined).join("\n");
+  }
+
+  return [
+    ...header,
+    input.locatorUrl ? `Detected at URL: ${input.locatorUrl}` : undefined,
+    input.locatorSelector ? `Detected element (CSS selector): ${input.locatorSelector}` : undefined,
     "",
-    `File: ${input.filePath}`,
-    "--- current file content ---",
-    input.fileContent,
-    "--- end file content ---",
-    input.additionalContext
-      ? `\nA developer answered this question about an earlier attempt at this same fix: ${input.additionalContext}\nUse that answer to complete the fix now — it exists specifically to unblock whatever you were missing before.`
-      : undefined,
+    "This finding came from a live/crawl-based check, not a specific source file — no file was identified automatically. Use list_files and read_file to find the real source file, then propose your fix with filePath set to the exact path you edited.",
+    answerFollowup,
   ].filter((line): line is string => line !== undefined).join("\n");
 }
