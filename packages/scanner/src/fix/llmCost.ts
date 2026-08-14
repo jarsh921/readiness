@@ -42,9 +42,11 @@ export class LlmFixBudget {
     private readonly model: string,
   ) {}
 
+  /** Returns just THIS call's own cost (not the running total) — callers attach it to the one fix this call was for, e.g. so usage can be recorded per-fix rather than only in aggregate for the whole PR. */
   record(usage: LlmFixUsage): number {
-    this.spent += llmFixCostOf(usage, this.model);
-    return this.spent;
+    const cost = llmFixCostOf(usage, this.model);
+    this.spent += cost;
+    return cost;
   }
 
   get totalSpent(): number {

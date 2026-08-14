@@ -33,9 +33,10 @@ vi.mock("@readiness/scanner", async (importOriginal) => {
 });
 
 const recordUsageMock = vi.fn();
+const getEntitlementMock = vi.fn();
 vi.mock("./entitlements.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./entitlements.js")>();
-  return { ...actual, recordUsage: recordUsageMock };
+  return { ...actual, recordUsage: recordUsageMock, getEntitlement: getEntitlementMock };
 });
 
 const postLlmFixQuestionsMock = vi.fn();
@@ -73,6 +74,13 @@ describe("computeFixPR", () => {
     writeTestSuiteFixMock.mockReset().mockResolvedValue({ fixResult: { checkId: "functional.missing-test-coverage", files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" }, changedFiles: [] });
     writeCoverageTestFixesMock.mockReset().mockResolvedValue({ fixResults: [], changedFiles: [] });
     recordUsageMock.mockReset().mockResolvedValue(undefined);
+    getEntitlementMock.mockReset().mockResolvedValue({
+      tier: "pro",
+      limits: { llm_fix: 60, agent_test: 15 },
+      used: { llm_fix: 0, agent_test: 0 },
+      remaining: { llm_fix: 60, agent_test: 15 },
+      spentUsd: { llm_fix: 0, agent_test: 0 },
+    });
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
     githubApiRequestMock.mockReset();
@@ -256,6 +264,7 @@ describe("computeFixPR", () => {
           files: ["app.py"],
           applied: true,
           skipped: false,
+          costUsd: 0.03,
         },
       ],
       changedFiles: [{ path: "app.py", newContent: "y" }],
@@ -266,10 +275,41 @@ describe("computeFixPR", () => {
     expect(result.opened).toBe(true);
     expect(result.llmFixesIncluded).toBe(true);
     expect(result.filesChanged.sort()).toEqual(["app.py", "next.config.js"]);
-    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", expect.any(Number));
+    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", 0.03);
+    expect(recordUsageMock).toHaveBeenCalledTimes(1);
 
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
     expect(prBody).toContain("AI-generated fixes");
+  });
+
+  it("records usage once PER APPLIED FIX with that fix's own cost, not once per PR with the total — and never for a declined attempt even though it spent real tokens too", async () => {
+    readRepoFromGitHubMock.mockResolvedValue({ repo: { readFile: vi.fn(async () => undefined) } });
+    runScanMock.mockResolvedValue({
+      findings: [
+        finding("security.dependency-cves", "security.dependency-cves:npm:next@14.2.5", false),
+        finding("security.dependency-cves", "security.dependency-cves:npm:lodash@4.17.15", false),
+        finding("security.missing-rate-limit", "security.missing-rate-limit:1", false),
+      ],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    computeFixesForPRMock.mockResolvedValue({ fixResults: [], changedFiles: [] });
+    computeLlmFixesForPRMock.mockResolvedValue({
+      fixResults: [
+        { checkId: "security.dependency-cves", findingId: "security.dependency-cves:npm:next@14.2.5", files: ["package.json"], applied: true, skipped: false, costUsd: 0.02 },
+        { checkId: "security.dependency-cves", findingId: "security.dependency-cves:npm:lodash@4.17.15", files: ["package.json"], applied: true, skipped: false, costUsd: 0.03 },
+        { checkId: "security.missing-rate-limit", findingId: "security.missing-rate-limit:1", files: [], applied: false, skipped: true, reason: "declined", declineNeedsHumanInput: true },
+      ],
+      changedFiles: [{ path: "package.json", newContent: "x" }],
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(recordUsageMock).toHaveBeenCalledTimes(2);
+    expect(recordUsageMock).toHaveBeenNthCalledWith(1, 7, "llm_fix", 0.02);
+    expect(recordUsageMock).toHaveBeenNthCalledWith(2, 7, "llm_fix", 0.03);
   });
 
   it("labels multiple fixed dependency-cves findings with their package@version instead of a repeated bare checkId", async () => {
@@ -565,7 +605,7 @@ describe("computeFixPR", () => {
       uncoveredProjects: [],
     });
     writeTestSuiteFixMock.mockResolvedValue({
-      fixResult: { checkId: "functional.missing-test-coverage", findingId: "functional.missing-test-coverage:no-tests:npm", files: ["src/api/list.test.ts"], applied: true, skipped: false },
+      fixResult: { checkId: "functional.missing-test-coverage", findingId: "functional.missing-test-coverage:no-tests:npm", files: ["src/api/list.test.ts"], applied: true, skipped: false, costUsd: 0.05 },
       changedFiles: [{ path: "src/api/list.test.ts", newContent: "test content" }],
     });
 
@@ -573,7 +613,7 @@ describe("computeFixPR", () => {
 
     expect(result.opened).toBe(true);
     expect(result.filesChanged).toEqual(["src/api/list.test.ts"]);
-    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", expect.any(Number));
+    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", 0.05);
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
     expect(prBody).toContain("AI-generated fixes");
     expect(prBody).toContain("src/api/list.test.ts");
@@ -632,7 +672,7 @@ describe("computeFixPR", () => {
     });
     writeCoverageTestFixesMock.mockResolvedValue({
       fixResults: [
-        { checkId: "functional.coverage-report-analysis", findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", files: ["src/api/list.test.ts"], applied: true, skipped: false },
+        { checkId: "functional.coverage-report-analysis", findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", files: ["src/api/list.test.ts"], applied: true, skipped: false, costUsd: 0.04 },
       ],
       changedFiles: [{ path: "src/api/list.test.ts", newContent: "test content" }],
     });
@@ -641,7 +681,7 @@ describe("computeFixPR", () => {
 
     expect(result.opened).toBe(true);
     expect(result.filesChanged).toEqual(["src/api/list.test.ts"]);
-    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", expect.any(Number));
+    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", 0.04);
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
     expect(prBody).toContain("AI-generated fixes");
     expect(prBody).toContain("src/api/list.test.ts");

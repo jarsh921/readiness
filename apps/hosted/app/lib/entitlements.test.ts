@@ -35,16 +35,29 @@ describe("getEntitlement", () => {
       .mockResolvedValueOnce([
         { tier: "pro", status: "active", current_period_start: "2026-01-01T00:00:00Z", current_period_end: "2026-02-01T00:00:00Z" },
       ])
-      .mockResolvedValueOnce([{ kind: "llm_fix", count: "20" }]); // more than pro's 15 limit
+      .mockResolvedValueOnce([{ kind: "llm_fix", count: "80", total_cost: "3.2000" }]); // more than pro's 60 limit
 
     const entitlement = await getEntitlement(1);
 
     expect(entitlement.tier).toBe("pro");
-    expect(entitlement.used.llm_fix).toBe(20);
+    expect(entitlement.used.llm_fix).toBe(80);
     expect(entitlement.remaining.llm_fix).toBe(0);
     // agent_test never appeared in the usage rows — stays at full limit, not zero.
     expect(entitlement.used.agent_test).toBe(0);
     expect(entitlement.remaining.agent_test).toBe(TIER_LIMITS.pro.agent_test);
+  });
+
+  it("sums cost_usd per kind into spentUsd, defaulting to 0 for a kind with no usage rows", async () => {
+    queryMock
+      .mockResolvedValueOnce([
+        { tier: "pro", status: "active", current_period_start: "2026-01-01T00:00:00Z", current_period_end: "2026-02-01T00:00:00Z" },
+      ])
+      .mockResolvedValueOnce([{ kind: "llm_fix", count: "5", total_cost: "0.4300" }]);
+
+    const entitlement = await getEntitlement(1);
+
+    expect(entitlement.spentUsd.llm_fix).toBeCloseTo(0.43, 6);
+    expect(entitlement.spentUsd.agent_test).toBe(0);
   });
 
   it("uses the real Stripe billing period when an active subscription exists", async () => {

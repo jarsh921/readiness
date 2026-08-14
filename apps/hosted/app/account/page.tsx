@@ -53,7 +53,7 @@ export default async function AccountPage() {
         </p>
         <ul className="flex flex-col gap-1 text-xs text-ink-dim">
           <li>
-            AI-fix PRs: {entitlement.used.llm_fix} / {entitlement.limits.llm_fix}
+            AI fixes: {entitlement.used.llm_fix} / {entitlement.limits.llm_fix}
           </li>
           <li>
             Agent-test runs: {entitlement.used.agent_test} / {entitlement.limits.agent_test}

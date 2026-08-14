@@ -78,7 +78,7 @@ export async function POST(request: NextRequest) {
           preCheckSkippedReason = "AI-generated fixes are a paid feature.";
           llmFixesUpgradeRequired = true;
         } else {
-          preCheckSkippedReason = `You've used all ${entitlement.limits.llm_fix} AI-fix PRs for this billing period.`;
+          preCheckSkippedReason = `You've used all ${entitlement.limits.llm_fix} AI fixes for this billing period.`;
         }
       } else {
         includeLlmFixes = true;

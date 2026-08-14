@@ -1,5 +1,5 @@
 import { CheckoutButton } from "../billing/CheckoutButton";
-import { TIER_DISPLAY_PRICES } from "../../lib/entitlements";
+import { TIER_DISPLAY_PRICES, TIER_LIMITS } from "../../lib/entitlements";
 
 interface PlanInfo {
   tier: "free" | "pro" | "team";
@@ -19,13 +19,18 @@ const PLANS: PlanInfo[] = [
     tier: "pro",
     name: "Pro",
     price: TIER_DISPLAY_PRICES.pro,
-    bullets: ["Everything in Free", "AI-generated fixes / PRs on every scan", "15 AI-fix PRs / month", "15 agent-test runs / month"],
+    bullets: [
+      "Everything in Free",
+      "AI-generated fixes / PRs on every scan",
+      `${TIER_LIMITS.pro.llm_fix} AI fixes / month`,
+      `${TIER_LIMITS.pro.agent_test} agent-test runs / month`,
+    ],
   },
   {
     tier: "team",
     name: "Team",
     price: TIER_DISPLAY_PRICES.team,
-    bullets: ["Everything in Pro", "50 AI-fix PRs / month", "50 agent-test runs / month"],
+    bullets: ["Everything in Pro", `${TIER_LIMITS.team.llm_fix} AI fixes / month`, `${TIER_LIMITS.team.agent_test} agent-test runs / month`],
   },
 ];
 

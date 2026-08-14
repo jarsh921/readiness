@@ -158,6 +158,7 @@ describe("writeTestSuiteFix", () => {
       files: ["src/api/list.test.ts"],
       applied: true,
       skipped: false,
+      costUsd: expect.any(Number),
     });
     expect(changedFiles).toEqual([{ path: "src/api/list.test.ts", newContent: "test content" }]);
     expect(runTestsMock).toHaveBeenCalledWith(expect.any(String), "npm");
@@ -400,7 +401,14 @@ describe("writeCoverageTestFixes", () => {
     const { fixResults, changedFiles } = await writeCoverageTestFixes([coverageFinding("src/api/list.ts")], repo, client, budget);
 
     expect(fixResults).toEqual([
-      { checkId: "functional.coverage-report-analysis", findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", files: ["src/api/list.test.ts"], applied: true, skipped: false },
+      {
+        checkId: "functional.coverage-report-analysis",
+        findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts",
+        files: ["src/api/list.test.ts"],
+        applied: true,
+        skipped: false,
+        costUsd: expect.any(Number),
+      },
     ]);
     expect(changedFiles).toEqual([{ path: "src/api/list.test.ts", newContent: "test for list()" }]);
     expect(client.calls[0]).toMatchObject({ targetFilePath: "src/api/list.ts", targetFileContent: "export function list() {}" });

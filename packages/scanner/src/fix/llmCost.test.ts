@@ -36,6 +36,15 @@ describe("LlmFixBudget", () => {
     expect(budget.totalSpent).toBeCloseTo(10, 6);
   });
 
+  it("record() returns just that call's own cost, not the running total — callers attach it to one specific fix", () => {
+    const budget = new LlmFixBudget(10, "claude-opus-5");
+    const first = budget.record({ inputTokens: 1_000_000, outputTokens: 0 }); // $5
+    const second = budget.record({ inputTokens: 200_000, outputTokens: 0 }); // $1
+    expect(first).toBeCloseTo(5, 6);
+    expect(second).toBeCloseTo(1, 6);
+    expect(budget.totalSpent).toBeCloseTo(6, 6);
+  });
+
   it("prices a sonnet-5 budget more cheaply than the same usage would cost on opus-5", () => {
     const opusBudget = new LlmFixBudget(100, "claude-opus-5");
     opusBudget.record({ inputTokens: 1_000_000, outputTokens: 0 });

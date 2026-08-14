@@ -85,8 +85,10 @@ export async function generateLlmFix(
     remainingBudgetUsd: budget.remaining(),
   });
   // Recorded regardless of outcome below — a call the model declined, or one
-  // that came back unparseable, still spent real input/output tokens.
-  budget.record(usage);
+  // that came back unparseable, still spent real input/output tokens. Only
+  // attached to a FixResult below when applied is true — see costUsd's own
+  // comment on FixResult for why.
+  const costUsd = budget.record(usage);
 
   if (!result) {
     return { fixResult: { checkId, findingId, files: filePath ? [filePath] : [], applied: false, skipped: true, reason: "model declined or returned an unusable response" } };
@@ -129,7 +131,7 @@ export async function generateLlmFix(
   }
 
   return {
-    fixResult: { checkId, findingId, files: [resolvedPath], applied: true, skipped: false },
+    fixResult: { checkId, findingId, files: [resolvedPath], applied: true, skipped: false, costUsd },
     changedFile: { path: resolvedPath, newContent: result.newContent },
   };
 }

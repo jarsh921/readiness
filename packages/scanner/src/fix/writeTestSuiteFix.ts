@@ -132,7 +132,8 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
     });
     // Recorded regardless of outcome below — a call the model declined, or
     // one that came back unparseable, still spent real input/output tokens.
-    budget.record(usage);
+    // Only attached to a FixResult below when applied is true.
+    const costUsd = budget.record(usage);
 
     if (!proposal) {
       return { fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: [], applied: false, skipped: true, reason: "model declined or returned an unusable response" }, changedFiles: [] };
@@ -173,7 +174,7 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
     const changedFiles = [...framework.files, testFile];
 
     return {
-      fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: changedFiles.map((f) => f.path), applied: true, skipped: false },
+      fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: changedFiles.map((f) => f.path), applied: true, skipped: false, costUsd },
       changedFiles,
     };
   } finally {
@@ -281,7 +282,7 @@ export async function writeCoverageTestFixes(findings: Finding[], repo: RepoHand
       };
     }
 
-    const proposedTests: Array<{ finding: Finding; testFile: FixedFile }> = [];
+    const proposedTests: Array<{ finding: Finding; testFile: FixedFile; costUsd: number }> = [];
     const declined: FixResult[] = [];
 
     for (const finding of targeted) {
@@ -317,8 +318,9 @@ export async function writeCoverageTestFixes(findings: Finding[], repo: RepoHand
         targetFileContent: fileContent,
       });
       // Recorded regardless of outcome below — a call the model declined,
-      // or one that came back unparseable, still spent real tokens.
-      budget.record(usage);
+      // or one that came back unparseable, still spent real tokens. Only
+      // attached to a FixResult below when this finding's fix is applied.
+      const costUsd = budget.record(usage);
 
       if (!proposal) {
         declined.push({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [filePath], applied: false, skipped: true, reason: "model declined or returned an unusable response" });
@@ -339,7 +341,7 @@ export async function writeCoverageTestFixes(findings: Finding[], repo: RepoHand
 
       const testFile: FixedFile = { path: proposal.testFilePath, newContent: proposal.testFileContent };
       await writeRepoFile(dir, testFile.path, testFile.newContent);
-      proposedTests.push({ finding, testFile });
+      proposedTests.push({ finding, testFile, costUsd });
     }
 
     if (proposedTests.length === 0) {
@@ -361,7 +363,7 @@ export async function writeCoverageTestFixes(findings: Finding[], repo: RepoHand
     return {
       fixResults: [
         ...declined,
-        ...proposedTests.map(({ finding, testFile }): FixResult => ({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [testFile.path], applied: true, skipped: false })),
+        ...proposedTests.map(({ finding, testFile, costUsd }): FixResult => ({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [testFile.path], applied: true, skipped: false, costUsd })),
       ],
       changedFiles: [...framework.files, ...proposedTests.map(({ testFile }) => testFile)],
     };

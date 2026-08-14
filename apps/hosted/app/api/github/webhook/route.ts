@@ -38,7 +38,7 @@ import { dismissCheckboxTransition } from "../../../lib/dismissCheckbox";
 import { getDismissedFindingIds, createDismissal, removeDismissal } from "../../../lib/dismissedFindings";
 import { getLiveUrl } from "../../../lib/repoLiveUrls";
 import { claimWebhookDelivery } from "../../../lib/webhookDeliveries";
-import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "../../../lib/llmFixConfig";
+import { llmFixCeilingUsd, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
 import { logError, logWarn } from "../../../lib/log";
 
@@ -286,7 +286,7 @@ async function handleIssueCommentEvent(payload: IssueCommentEventPayload, appId:
         body:
           entitlement.tier === "free"
             ? "AI-generated fixes are a paid feature — upgrade to keep going."
-            : `You've used all ${entitlement.limits.llm_fix} AI-fix PRs for this billing period — this one will need a manual fix for now.`,
+            : `You've used all ${entitlement.limits.llm_fix} AI fixes for this billing period — this one will need a manual fix for now.`,
       });
       return NextResponse.json({ ok: true, skipped: "quota exhausted" });
     }
@@ -339,6 +339,13 @@ async function processReplyMatches(
     const pr = await githubApiRequest<{ head: { sha: string } }>(token, `/repos/${owner}/${repoName}/pulls/${prNumber}`);
     const { repo } = await readRepoFromGitHub(token, owner, repoName, pr.head.sha);
     const result = await runScan({ repo, yes: true, fix: false, dryRun: true, format: "json", sort: "risk" });
+    // Fetched fresh here (not reused from the caller's earlier check) for
+    // the same reason computeFixPR.ts fetches its own — this is what each
+    // retry's ceiling actually gets scaled from. Fetched once for the whole
+    // batch of matched questions, not re-fetched per question — a multi-
+    // question reply is rare enough that a slightly-stale ceiling on the
+    // 2nd+ question isn't worth another round trip per iteration.
+    const entitlement = await getEntitlement(account.id);
 
     const label = (questionNumber: number, text: string) => (matches.length > 1 ? `Question ${questionNumber}: ${text}` : text);
     const deferred: number[] = [];
@@ -367,7 +374,7 @@ async function processReplyMatches(
       }
 
       const model = llmFixModel();
-      const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD, model);
+      const budget = new LlmFixBudget(llmFixCeilingUsd(entitlement.spentUsd.llm_fix, entitlement.tier), model);
       const { fixResult, changedFile } = await generateLlmFix(finding, repo, new AnthropicLlmFixClient(model), budget, [], text);
 
       // v1 is one round of Q&A per finding — a continued decline gets
@@ -381,7 +388,7 @@ async function processReplyMatches(
           files: [changedFile],
           commitMessage: `SlopStopper: address follow-up for ${fixResult.checkId}`,
         });
-        await recordUsage(account.id, "llm_fix", budget.totalSpent);
+        if (fixResult.costUsd !== undefined) await recordUsage(account.id, "llm_fix", fixResult.costUsd);
         await postIssueComment({ token, owner, repo: repoName, prNumber, body: label(question.questionNumber, "Thanks — pushed a fix based on that. 👍") });
       } else {
         await postIssueComment({

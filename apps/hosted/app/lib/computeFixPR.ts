@@ -19,9 +19,9 @@ import {
   postIssueComment,
 } from "@readiness/scanner";
 import { rankByRiskReductionPerEffort, computeReadinessScore } from "@readiness/scoring";
-import { recordUsage } from "./entitlements";
+import { recordUsage, getEntitlement } from "./entitlements";
 import { postLlmFixQuestions } from "./postLlmFixQuestions";
-import { LLM_FIX_COST_CEILING_USD, llmFixModel } from "./llmFixConfig";
+import { llmFixCeilingUsd, llmFixModel } from "./llmFixConfig";
 import { getDismissedFindingIds } from "./dismissedFindings";
 import { severityTier, effectiveSeverity } from "./severity";
 import { logWarn } from "./log";
@@ -302,12 +302,23 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
 
   if (input.includeLlmFixes && input.accountId !== undefined) {
     const model = llmFixModel();
-    const budget = new LlmFixBudget(LLM_FIX_COST_CEILING_USD, model);
+    // Fetched fresh here rather than trusting the caller's own pre-check
+    // (both callers already check remaining.llm_fix > 0 before ever getting
+    // this far) — this is the entitlement this specific request's ceiling
+    // and attempt cap actually get computed from, so it needs to be
+    // current, not a snapshot from moments earlier.
+    const entitlement = await getEntitlement(input.accountId);
+    const budget = new LlmFixBudget(llmFixCeilingUsd(entitlement.spentUsd.llm_fix, entitlement.tier), model);
     const client = new AnthropicLlmFixClient(model);
 
     eligibleForLlm = rankByRiskReductionPerEffort(findings, { sort: "risk" })
       .filter((f) => LLM_FIXABLE_CHECK_IDS.has(f.checkId))
-      .slice(0, MAX_LLM_FINDINGS_PER_PR);
+      // Bounded by whichever is smaller: the usual per-PR wall-clock/spend
+      // cap, or however many fixes are actually left in the account's
+      // monthly allowance — attempting more than that would spend real LLM
+      // budget on fixes that can't be billed/counted once the quota runs
+      // out mid-PR.
+      .slice(0, Math.min(MAX_LLM_FINDINGS_PER_PR, entitlement.remaining.llm_fix));
 
     if (eligibleForLlm.length > 0) {
       const llmResult = await computeLlmFixesForPR(eligibleForLlm, repo, client, budget);
@@ -368,11 +379,18 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     } else if (llmChangedFiles.length === 0) {
       llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";
     } else {
-      // "AI-fix PR" is the billed unit (one usage_events row per PR that
-      // ends up including at least one LLM fix), not one row per finding
-      // attempted — matches how the feature is framed to users ("15
-      // AI-fix PRs/mo"), even though actual $ cost varies per request.
-      await recordUsage(input.accountId, "llm_fix", budget.totalSpent);
+      // One usage_events row per fix actually APPLIED, each with its own
+      // cost — not one row per PR with the PR's total spend. This is what
+      // "AI fixes remaining" (entitlements.ts) actually counts, so it has
+      // to track the real unit of value delivered (a fix), not however
+      // findings happened to get batched into one PR. A declined/skipped
+      // attempt's cost is real spend too, but isn't billed against the
+      // account's quota — see costUsd's own comment on FixResult.
+      for (const result of llmFixResults) {
+        if (result.applied && result.costUsd !== undefined) {
+          await recordUsage(input.accountId, "llm_fix", result.costUsd);
+        }
+      }
     }
     logWarn("lib/computeFixPR", `llm fix budget spent this request`, `$${budget.totalSpent.toFixed(4)}`);
   }

@@ -227,7 +227,7 @@ describe("POST /api/github/webhook", () => {
     githubApiRequestMock.mockReset().mockResolvedValue({ head: { sha: "pr-head-sha" } });
     getAccountMock.mockReset().mockResolvedValue(ACCOUNT);
     getAccountByGithubLoginMock.mockReset().mockResolvedValue(ACCOUNT);
-    getEntitlementMock.mockReset().mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 1, agent_test: 0 }, remaining: { llm_fix: 14, agent_test: 15 } });
+    getEntitlementMock.mockReset().mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 1, agent_test: 0 }, remaining: { llm_fix: 14, agent_test: 15 }, spentUsd: { llm_fix: 0.5, agent_test: 0 } });
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     findPendingQuestionsForPRMock.mockReset().mockResolvedValue([PENDING_QUESTION]);
     resolvePendingQuestionMock.mockReset().mockResolvedValue(undefined);
@@ -634,7 +634,7 @@ describe("POST /api/github/webhook", () => {
     });
 
     it("skips free-tier accounts", async () => {
-      getEntitlementMock.mockResolvedValue({ tier: "free", limits: { llm_fix: 0, agent_test: 0 }, used: { llm_fix: 0, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 0 } });
+      getEntitlementMock.mockResolvedValue({ tier: "free", limits: { llm_fix: 0, agent_test: 0 }, used: { llm_fix: 0, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 0 }, spentUsd: { llm_fix: 0, agent_test: 0 } });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
@@ -644,7 +644,7 @@ describe("POST /api/github/webhook", () => {
     });
 
     it("skips a subscribed account that has exhausted this period's quota", async () => {
-      getEntitlementMock.mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 15, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 15 } });
+      getEntitlementMock.mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 15, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 15 }, spentUsd: { llm_fix: 9, agent_test: 0 } });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await POST(pushRequest() as any);
@@ -739,7 +739,7 @@ describe("POST /api/github/webhook", () => {
         uncoveredProjects: [],
       });
       generateLlmFixMock.mockResolvedValue({
-        fixResult: { checkId: "security.dependency-cves", findingId: "security.dependency-cves:xyz", files: ["package.json"], applied: true, skipped: false },
+        fixResult: { checkId: "security.dependency-cves", findingId: "security.dependency-cves:xyz", files: ["package.json"], applied: true, skipped: false, costUsd: 0.06 },
         changedFile: { path: "package.json", newContent: "{}" },
       });
 
@@ -759,7 +759,7 @@ describe("POST /api/github/webhook", () => {
       expect(addCommitToFixPRMock).toHaveBeenCalledWith(
         expect.objectContaining({ owner: "acme", repo: "widgets", prNumber: 3, files: [{ path: "package.json", newContent: "{}" }] }),
       );
-      expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", expect.any(Number));
+      expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", 0.06);
       expect(postIssueCommentMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("pushed a fix") }));
       expect(resolvePendingQuestionMock).toHaveBeenCalledWith(1);
     });
@@ -903,7 +903,7 @@ describe("POST /api/github/webhook", () => {
     });
 
     it("posts an explanatory comment and skips the retry when the account's quota is exhausted", async () => {
-      getEntitlementMock.mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 15, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 15 } });
+      getEntitlementMock.mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 15, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 15 }, spentUsd: { llm_fix: 9, agent_test: 0 } });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response = await POST(issueCommentRequest({}) as any);

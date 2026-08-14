@@ -20,6 +20,14 @@ export interface FixResult {
    * unblock, so the PR-comment Q&A flow only posts a question for this case.
    */
   declineNeedsHumanInput?: boolean;
+  /**
+   * Real $ cost of the LLM call(s) that produced this result — set only
+   * when applied is true (a declined/skipped attempt's cost isn't billed
+   * against the account's monthly AI-fix quota, even though it was real
+   * spend; see computeFixPR.ts's own logWarn for that internal visibility).
+   * Lets usage be recorded per-fix rather than only in aggregate per PR.
+   */
+  costUsd?: number;
   /** The originating Finding's own stable id (`${checkId}:${locatorHash}`) — LLM path only, used to re-locate the same finding on a reply-triggered retry. */
   findingId?: string;
 }

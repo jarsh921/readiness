@@ -66,9 +66,11 @@ describe("generateLlmFix", () => {
       files: ["src/api/list.ts"],
       applied: true,
       skipped: false,
+      costUsd: expect.any(Number),
     });
     expect(changedFile).toEqual({ path: "src/api/list.ts", newContent: "const items = await db.findMany({ where: { id: { in: ids } } });" });
     expect(budget.totalSpent).toBeGreaterThan(0);
+    expect(fixResult.costUsd).toBeGreaterThan(0);
   });
 
   it("passes the budget's remaining headroom to the client, not just a spent/unspent boolean", async () => {
@@ -245,6 +247,7 @@ describe("generateLlmFix", () => {
       files: ["app/dashboard/page.tsx"],
       applied: true,
       skipped: false,
+      costUsd: expect.any(Number),
     });
     expect(changedFile).toEqual({ path: "app/dashboard/page.tsx", newContent: "export default function Page() { return <a href=\"/analytics\">Reports</a>; }" });
   });
@@ -339,6 +342,7 @@ describe("generateLlmFix", () => {
       files: ["app/api/tasks/route.ts"],
       applied: true,
       skipped: false,
+      costUsd: expect.any(Number),
     });
     expect(changedFile).toEqual({ path: "app/api/tasks/route.ts", newContent: "export function GET() { /* explicit allowlist */ }" });
   });
