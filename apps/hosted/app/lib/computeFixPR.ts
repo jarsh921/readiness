@@ -495,7 +495,8 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
     body: [
       "Opened automatically by [SlopStopper](https://github.com/apps/stopslop-scanner) after a scan.",
       "",
-      `Addresses: ${addressedLabels.join(", ")}`,
+      "Addresses:",
+      ...addressedLabels.map((label) => `- ${label}`),
       "",
       `Files changed: ${allChangedFiles.map((f) => `\`${f.path}\``).join(", ")}`,
       ...(lockfileWarning ? ["", lockfileWarning] : []),

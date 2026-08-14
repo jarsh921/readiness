@@ -336,10 +336,9 @@ describe("computeFixPR", () => {
     await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
 
     const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
-    const addressesLine = prBody.split("\n").find((line) => line.startsWith("Addresses:"));
-    expect(addressesLine).toContain("security.dependency-cves (next@14.2.5)");
-    expect(addressesLine).toContain("security.dependency-cves (lodash@4.17.15)");
-    expect(addressesLine).not.toMatch(/security\.dependency-cves, security\.dependency-cves/);
+    expect(prBody).toContain("- security.dependency-cves (next@14.2.5)");
+    expect(prBody).toContain("- security.dependency-cves (lodash@4.17.15)");
+    expect(prBody).not.toMatch(/security\.dependency-cves, security\.dependency-cves/);
   });
 
   it("includes the full scan results (not just what's fixed) and a link to the site report, grouped by domain", async () => {
