@@ -14,6 +14,7 @@ import {
   findOpenFixPullRequest,
   regenerateLockfile,
   writeTestSuiteFix,
+  writeCoverageTestFixes,
   githubApiRequest,
   postIssueComment,
 } from "@readiness/scanner";
@@ -51,7 +52,7 @@ const SEVERITY_EMOJI: Record<ReturnType<typeof severityTier>, string> = { red: "
 // is either a free deterministic template or genuinely unfixable — neither
 // of those is something a subscription unlocks, so this list is
 // deliberately not "every finding with fixAvailable: false".
-const AI_ONLY_FIXABLE_CHECK_IDS = new Set([...LLM_FIXABLE_CHECK_IDS, "functional.missing-test-coverage"]);
+const AI_ONLY_FIXABLE_CHECK_IDS = new Set([...LLM_FIXABLE_CHECK_IDS, "functional.missing-test-coverage", "functional.coverage-report-analysis"]);
 
 /**
  * A collapsible, domain-grouped rundown of every finding from this scan —
@@ -347,7 +348,22 @@ export async function computeFixPR(input: ComputeFixPRInput): Promise<ComputeFix
       );
     }
 
-    if (eligibleForLlm.length === 0 && !testFix.fixResult.findingId) {
+    // Separate again from both the checks above: targets
+    // functional.coverage-report-analysis findings, which (unlike
+    // functional.missing-test-coverage) already name a specific file — see
+    // writeCoverageTestFixes's own comment for why this shares the batch's
+    // budget but runs its own install+test-run cycle.
+    const coverageTestFix = await writeCoverageTestFixes(findings, repo, client, budget);
+    if (coverageTestFix.fixResults.length > 0) {
+      llmFixResults.push(...coverageTestFix.fixResults);
+      llmChangedFiles.push(...coverageTestFix.changedFiles);
+      logWarn(
+        "lib/computeFixPR",
+        `llm coverage test-writing: ${coverageTestFix.fixResults.filter((r) => r.applied).length}/${coverageTestFix.fixResults.length} applied`,
+      );
+    }
+
+    if (eligibleForLlm.length === 0 && !testFix.fixResult.findingId && coverageTestFix.fixResults.length === 0) {
       llmFixesSkippedReason = "No AI-fixable findings for this repo right now.";
     } else if (llmChangedFiles.length === 0) {
       llmFixesSkippedReason = "No AI fixes could be safely generated for this repo's findings right now.";

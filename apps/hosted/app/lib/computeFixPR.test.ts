@@ -10,6 +10,7 @@ const computeLlmFixesForPRMock = vi.fn();
 const createFixPullRequestMock = vi.fn();
 const regenerateLockfileMock = vi.fn();
 const writeTestSuiteFixMock = vi.fn();
+const writeCoverageTestFixesMock = vi.fn();
 const githubApiRequestMock = vi.fn();
 const postIssueCommentMock = vi.fn();
 
@@ -25,6 +26,7 @@ vi.mock("@readiness/scanner", async (importOriginal) => {
     createFixPullRequest: createFixPullRequestMock,
     regenerateLockfile: regenerateLockfileMock,
     writeTestSuiteFix: writeTestSuiteFixMock,
+    writeCoverageTestFixes: writeCoverageTestFixesMock,
     githubApiRequest: githubApiRequestMock,
     postIssueComment: postIssueCommentMock,
   };
@@ -69,6 +71,7 @@ describe("computeFixPR", () => {
     createFixPullRequestMock.mockReset().mockResolvedValue({ prUrl: "https://github.com/acme/widgets/pull/9", branchName: "readiness-fixes-x", number: 9 });
     regenerateLockfileMock.mockReset();
     writeTestSuiteFixMock.mockReset().mockResolvedValue({ fixResult: { checkId: "functional.missing-test-coverage", files: [], applied: false, skipped: true, reason: "no unit/integration test-coverage finding to act on" }, changedFiles: [] });
+    writeCoverageTestFixesMock.mockReset().mockResolvedValue({ fixResults: [], changedFiles: [] });
     recordUsageMock.mockReset().mockResolvedValue(undefined);
     postLlmFixQuestionsMock.mockReset().mockResolvedValue(undefined);
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
@@ -610,6 +613,76 @@ describe("computeFixPR", () => {
         skipped: true,
         reason: "no test framework dependency found",
       },
+      changedFiles: [],
+    });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(result.opened).toBe(false);
+    expect(recordUsageMock).not.toHaveBeenCalled();
+  });
+
+  it("includes applied coverage-report-analysis test fixes in the PR, billing, and AI-fix summary", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("functional.coverage-report-analysis", "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    writeCoverageTestFixesMock.mockResolvedValue({
+      fixResults: [
+        { checkId: "functional.coverage-report-analysis", findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", files: ["src/api/list.test.ts"], applied: true, skipped: false },
+      ],
+      changedFiles: [{ path: "src/api/list.test.ts", newContent: "test content" }],
+    });
+
+    const result = await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(result.opened).toBe(true);
+    expect(result.filesChanged).toEqual(["src/api/list.test.ts"]);
+    expect(recordUsageMock).toHaveBeenCalledWith(7, "llm_fix", expect.any(Number));
+    const prBody = createFixPullRequestMock.mock.calls[0][0].body as string;
+    expect(prBody).toContain("AI-generated fixes");
+    expect(prBody).toContain("src/api/list.test.ts");
+  });
+
+  it("passes the same shared budget object to writeCoverageTestFixes as computeLlmFixesForPR", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("functional.coverage-report-analysis", "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(writeCoverageTestFixesMock).toHaveBeenCalledTimes(1);
+    const budgetArg = writeCoverageTestFixesMock.mock.calls[0][3];
+    expect(budgetArg).toBeDefined();
+    expect(typeof budgetArg.hasBudget).toBe("function");
+  });
+
+  it("still opens no PR when the coverage test fix declines (non-question-worthy) and nothing else is fixable", async () => {
+    runScanMock.mockResolvedValue({
+      findings: [finding("functional.coverage-report-analysis", "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", false)],
+      skipped: [],
+      intake: {},
+      passiveSignals: {},
+      uncoveredProjects: [],
+    });
+    writeCoverageTestFixesMock.mockResolvedValue({
+      fixResults: [
+        {
+          checkId: "functional.coverage-report-analysis",
+          findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts",
+          files: [],
+          applied: false,
+          skipped: true,
+          reason: "src/api/list.ts not found",
+        },
+      ],
       changedFiles: [],
     });
 

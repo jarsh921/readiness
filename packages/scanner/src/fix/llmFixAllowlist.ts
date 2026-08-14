@@ -1,19 +1,17 @@
 /**
  * checkIds eligible for LLM-generated fixes (packages/scanner/src/fix/generateLlmFix.ts).
  * Most checks here have a concrete `locator.file` pointing at real repo
- * source, directly groundable for a code edit. Three
+ * source, directly groundable for a code edit. Four
  * (LLM_FIXABLE_WITHOUT_FILE_LOCATOR, below) don't — see its own comment.
  * Deliberately excluded, not just omitted:
  *
  * - security.missing-rls: needs schema/business-logic knowledge (which
  *   tables, what the authorization model should be) that the scanner never
- *   has — a guessed policy is worse than no policy.
- * - security.cors-misconfig: only has a `locator.url` (detected via live
- *   crawl). Unlike the three in LLM_FIXABLE_WITHOUT_FILE_LOCATOR, this one
- *   stays excluded even though the same explore-to-find-the-file approach
- *   could technically apply — the actual blocker is CORS policy being a
- *   business decision (which origins should be trusted) the scanner has no
- *   way to infer, not the missing file.
+ *   has — a guessed policy is worse than no policy. Unlike CORS below, this
+ *   isn't "ask one question and unblock" — a real answer here is a full
+ *   authorization model across potentially many tables, too much to safely
+ *   extract from a PR-comment reply and turn into security-critical policy
+ *   code. Stays manual.
  * - security.missing-headers, reliability.missing-error-boundary,
  *   security.exposed-secrets, observability.no-error-monitoring,
  *   reliability.missing-ci-pipeline: already covered by deterministic fixes
@@ -24,6 +22,12 @@
  *   doesn't fit. Handled by its own dedicated flow, writeTestSuiteFix.ts,
  *   called directly by computeFixPR.ts alongside (not through) this
  *   allowlist's dispatch.
+ * - functional.coverage-report-analysis: DOES have a locator.file, but isn't
+ *   wired to any fix path yet — the fix here is "write a test targeting
+ *   this specific already-identified file," a capability
+ *   writeTestSuiteFix.ts doesn't have (it only explores to find something
+ *   worth testing in a repo with zero tests). Tracked separately, not a
+ *   generateLlmFix.ts single-file-rewrite fit either.
  */
 export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "reliability.n-plus-one-query",
@@ -35,6 +39,7 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "functional.broken-links",
   "functional.form-no-validation",
   "accessibility.axe-violations",
+  "security.cors-misconfig",
 ]);
 
 /**
@@ -48,9 +53,17 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
  * assumed to always carry a locator.file; if one somehow doesn't, that's an
  * unexpected scanner-side gap, not something worth spending LLM budget
  * exploring blindly for — generateLlmFix.ts still skips those immediately.
+ *
+ * security.cors-misconfig is included here too, but for it the question the
+ * model is most likely to end up asking isn't "which file" — it's "which
+ * origins are trusted" (a business decision, not something guessable from
+ * source). FIX_SYSTEM_PROMPT's "never fabricate a plausible-sounding value"
+ * instruction (llmFixClient.ts) exists specifically so this doesn't invent a
+ * domain name instead of asking.
  */
 export const LLM_FIXABLE_WITHOUT_FILE_LOCATOR: ReadonlySet<string> = new Set([
   "functional.broken-links",
   "functional.form-no-validation",
   "accessibility.axe-violations",
+  "security.cors-misconfig",
 ]);

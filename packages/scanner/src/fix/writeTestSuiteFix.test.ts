@@ -11,7 +11,7 @@ const installDependenciesMock = vi.fn();
 const runTestsMock = vi.fn();
 vi.mock("./runTestSuite.js", () => ({ installDependencies: installDependenciesMock, runTests: runTestsMock }));
 
-const { writeTestSuiteFix } = await import("./writeTestSuiteFix.js");
+const { writeTestSuiteFix, writeCoverageTestFixes } = await import("./writeTestSuiteFix.js");
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -339,5 +339,213 @@ describe("writeTestSuiteFix", () => {
 
       expect(fixResult).toMatchObject({ applied: false, skipped: true, reason: expect.stringContaining("no <dependencies> block") });
     });
+  });
+});
+
+function coverageFinding(path: string, overrides: Partial<Finding> = {}): Finding {
+  return {
+    id: `functional.coverage-report-analysis:flagged-untested:${path}`,
+    checkId: "functional.coverage-report-analysis",
+    domain: "functional",
+    title: "Untested file also flagged by another check",
+    detail: `${path} has 0% line coverage per the uploaded coverage report.`,
+    severity: 8,
+    confidence: 0.6,
+    applicability: 1,
+    remediationTier: "yellow",
+    remediation: { summary: "Add a test covering this file before shipping.", fixAvailable: false },
+    locator: { file: path },
+    ...overrides,
+  };
+}
+
+/** Returns queued responses in call order, unlike FakeTestWriterClient which always returns the same one — needed to give different files different outcomes within one batch. */
+class QueuedTestWriterClient implements TestWriterClient {
+  calls: unknown[] = [];
+  constructor(private readonly responses: ProposeTestFileOutput[]) {}
+  async proposeTestFile(input: unknown): Promise<ProposeTestFileOutput> {
+    this.calls.push(input);
+    const next = this.responses.shift();
+    if (!next) throw new Error("QueuedTestWriterClient: no more queued responses");
+    return next;
+  }
+}
+
+describe("writeCoverageTestFixes", () => {
+  beforeEach(() => {
+    materializeRepoToDiskMock.mockReset().mockResolvedValue({ fileCount: 3 });
+    installDependenciesMock.mockReset().mockResolvedValue({ ok: true, stdout: "", stderr: "" });
+    runTestsMock.mockReset().mockResolvedValue({ ok: true, stdout: "1 passing", stderr: "" });
+  });
+
+  it("does nothing when there are no coverage-report-analysis findings with a file locator", async () => {
+    const client = new QueuedTestWriterClient([]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const rollupFinding = coverageFinding("unused", { id: "functional.coverage-report-analysis:rollup", locator: undefined });
+    const { fixResults, changedFiles } = await writeCoverageTestFixes([rollupFinding], fakeRepo(), client, budget);
+
+    expect(fixResults).toEqual([]);
+    expect(changedFiles).toEqual([]);
+    expect(materializeRepoToDiskMock).not.toHaveBeenCalled();
+  });
+
+  it("writes and verifies a test targeting the specific file the finding names", async () => {
+    const repo = fakeRepo({ async readFile(path: string) { return path === "src/api/list.ts" ? "export function list() {}" : undefined; } });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: true, testFilePath: "src/api/list.test.ts", testFileContent: "test for list()" }, usage: { inputTokens: 500, outputTokens: 100 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults, changedFiles } = await writeCoverageTestFixes([coverageFinding("src/api/list.ts")], repo, client, budget);
+
+    expect(fixResults).toEqual([
+      { checkId: "functional.coverage-report-analysis", findingId: "functional.coverage-report-analysis:flagged-untested:src/api/list.ts", files: ["src/api/list.test.ts"], applied: true, skipped: false },
+    ]);
+    expect(changedFiles).toEqual([{ path: "src/api/list.test.ts", newContent: "test for list()" }]);
+    expect(client.calls[0]).toMatchObject({ targetFilePath: "src/api/list.ts", targetFileContent: "export function list() {}" });
+    expect(runTestsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes multiple test files in ONE shared install+test-run cycle, not one per finding", async () => {
+    const repo = fakeRepo({
+      async readFile(path: string) {
+        if (path === "src/a.ts") return "a";
+        if (path === "src/b.ts") return "b";
+        return undefined;
+      },
+    });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: true, testFilePath: "src/a.test.ts", testFileContent: "test a" }, usage: { inputTokens: 100, outputTokens: 50 } },
+      { result: { applicable: true, testFilePath: "src/b.test.ts", testFileContent: "test b" }, usage: { inputTokens: 100, outputTokens: 50 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults, changedFiles } = await writeCoverageTestFixes([coverageFinding("src/a.ts"), coverageFinding("src/b.ts")], repo, client, budget);
+
+    expect(fixResults.filter((r) => r.applied)).toHaveLength(2);
+    expect(changedFiles).toEqual([
+      { path: "src/a.test.ts", newContent: "test a" },
+      { path: "src/b.test.ts", newContent: "test b" },
+    ]);
+    expect(installDependenciesMock).toHaveBeenCalledTimes(1);
+    expect(runTestsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("caps how many findings it attempts per PR", async () => {
+    const paths = ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"];
+    const repo = fakeRepo({ async readFile(path: string) { return paths.includes(path) ? "x" : undefined; } });
+    const client = new QueuedTestWriterClient(
+      paths.slice(0, 3).map((p) => ({ result: { applicable: true, testFilePath: `${p}.test.ts`, testFileContent: "x" }, usage: { inputTokens: 10, outputTokens: 5 } })),
+    );
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults } = await writeCoverageTestFixes(paths.map((p) => coverageFinding(p)), repo, client, budget);
+
+    expect(fixResults).toHaveLength(3);
+    expect(client.calls).toHaveLength(3);
+  });
+
+  it("only processes one ecosystem per call — a Python file among npm candidates isn't attempted this pass", async () => {
+    const repo = fakeRepo({
+      async readFile(path: string) {
+        if (path === "src/a.ts") return "a";
+        if (path === "app.py") return "b";
+        return undefined;
+      },
+    });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: true, testFilePath: "src/a.test.ts", testFileContent: "test a" }, usage: { inputTokens: 100, outputTokens: 50 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults } = await writeCoverageTestFixes([coverageFinding("src/a.ts"), coverageFinding("app.py")], repo, client, budget);
+
+    expect(fixResults).toHaveLength(1);
+    expect(fixResults[0].findingId).toContain("src/a.ts");
+    expect(installDependenciesMock).toHaveBeenCalledWith(expect.any(String), "npm");
+  });
+
+  it("declines every finding attempted this pass when the framework check itself fails", async () => {
+    const repo = fakeRepo({
+      packageJson: { name: "app" },
+      async readFile(path: string) {
+        return path === "package.json" ? JSON.stringify({ name: "app", scripts: { test: "exit 1" } }) : "x";
+      },
+    });
+    const client = new QueuedTestWriterClient([]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults } = await writeCoverageTestFixes([coverageFinding("src/a.ts")], repo, client, budget);
+
+    expect(fixResults).toEqual([
+      expect.objectContaining({ applied: false, skipped: true, declineNeedsHumanInput: true, reason: expect.stringContaining('"test" script already exists') }),
+    ]);
+    expect(materializeRepoToDiskMock).not.toHaveBeenCalled();
+  });
+
+  it("declines without doing any work once the budget is already exhausted", async () => {
+    const client = new QueuedTestWriterClient([]);
+    const budget = new LlmFixBudget(0, "claude-opus-5");
+
+    const { fixResults } = await writeCoverageTestFixes([coverageFinding("src/a.ts")], fakeRepo(), client, budget);
+
+    expect(fixResults).toEqual([expect.objectContaining({ applied: false, skipped: true, reason: expect.stringContaining("fix budget") })]);
+    expect(materializeRepoToDiskMock).not.toHaveBeenCalled();
+  });
+
+  it("declines a finding whose named file no longer exists, without failing the rest of the batch", async () => {
+    const repo = fakeRepo({ async readFile(path: string) { return path === "src/b.ts" ? "b" : undefined; } });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: true, testFilePath: "src/b.test.ts", testFileContent: "test b" }, usage: { inputTokens: 100, outputTokens: 50 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults, changedFiles } = await writeCoverageTestFixes([coverageFinding("src/a.ts"), coverageFinding("src/b.ts")], repo, client, budget);
+
+    const aResult = fixResults.find((r) => r.findingId?.endsWith("src/a.ts"));
+    const bResult = fixResults.find((r) => r.findingId?.endsWith("src/b.ts"));
+    expect(aResult).toMatchObject({ applied: false, skipped: true, reason: "src/a.ts not found" });
+    expect(bResult).toMatchObject({ applied: true, files: ["src/b.test.ts"] });
+    expect(changedFiles).toEqual([{ path: "src/b.test.ts", newContent: "test b" }]);
+  });
+
+  it("declines every proposed file in the batch together when the shared test run fails", async () => {
+    runTestsMock.mockResolvedValue({ ok: false, stdout: "1 failing", stderr: "AssertionError", error: undefined });
+    const repo = fakeRepo({
+      async readFile(path: string) {
+        if (path === "src/a.ts") return "a";
+        if (path === "src/b.ts") return "b";
+        return undefined;
+      },
+    });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: true, testFilePath: "src/a.test.ts", testFileContent: "test a" }, usage: { inputTokens: 100, outputTokens: 50 } },
+      { result: { applicable: true, testFilePath: "src/b.test.ts", testFileContent: "test b" }, usage: { inputTokens: 100, outputTokens: 50 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults, changedFiles } = await writeCoverageTestFixes([coverageFinding("src/a.ts"), coverageFinding("src/b.ts")], repo, client, budget);
+
+    expect(fixResults).toHaveLength(2);
+    for (const r of fixResults) {
+      expect(r).toMatchObject({ applied: false, skipped: true });
+      expect(r.reason).toContain("didn't pass when actually run");
+    }
+    expect(changedFiles).toEqual([]);
+  });
+
+  it("declines a finding the model itself declined, and still includes it in the batch's decline list", async () => {
+    const repo = fakeRepo({ async readFile() { return "x"; } });
+    const client = new QueuedTestWriterClient([
+      { result: { applicable: false, reason: "this file has no meaningful logic to test" }, usage: { inputTokens: 200, outputTokens: 20 } },
+    ]);
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+
+    const { fixResults } = await writeCoverageTestFixes([coverageFinding("src/a.ts")], repo, client, budget);
+
+    expect(fixResults).toEqual([
+      expect.objectContaining({ applied: false, skipped: true, declineNeedsHumanInput: true, reason: "this file has no meaningful logic to test" }),
+    ]);
   });
 });

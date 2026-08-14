@@ -16,4 +16,5 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "functional.broken-links",
   "functional.form-no-validation",
   "accessibility.axe-violations",
+  "security.cors-misconfig",
 ]);

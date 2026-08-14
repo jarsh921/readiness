@@ -310,4 +310,32 @@ describe("generateLlmFix", () => {
     expect(changedFile).toBeUndefined();
   });
 
+  it("security.cors-misconfig also goes through the locator-less exploration path (no file locator, url only)", async () => {
+    const repo = fakeRepo({ "app/api/tasks/route.ts": "export function GET() { /* reflects Origin */ }" });
+    const client = new FakeLlmFixClient({
+      result: { applicable: true, newContent: "export function GET() { /* explicit allowlist */ }", filePath: "app/api/tasks/route.ts" },
+      usage: { inputTokens: 100, outputTokens: 50 },
+    });
+    const budget = new LlmFixBudget(1, "claude-opus-5");
+    const corsFinding = finding({
+      id: "security.cors-misconfig:test",
+      checkId: "security.cors-misconfig",
+      title: "CORS reflects arbitrary origin with credentials allowed",
+      detail: "/api/tasks reflected an unrecognized Origin header back verbatim while also setting Access-Control-Allow-Credentials: true.",
+      locator: { url: "https://example.com/api/tasks" },
+    });
+
+    const { fixResult, changedFile } = await generateLlmFix(corsFinding, repo, client, budget);
+
+    expect(client.calls[0].filePath).toBeUndefined();
+    expect(client.calls[0].locatorUrl).toBe("https://example.com/api/tasks");
+    expect(fixResult).toEqual({
+      checkId: "security.cors-misconfig",
+      findingId: "security.cors-misconfig:test",
+      files: ["app/api/tasks/route.ts"],
+      applied: true,
+      skipped: false,
+    });
+    expect(changedFile).toEqual({ path: "app/api/tasks/route.ts", newContent: "export function GET() { /* explicit allowlist */ }" });
+  });
 });

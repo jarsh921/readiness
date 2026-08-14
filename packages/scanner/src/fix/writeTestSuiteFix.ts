@@ -11,10 +11,16 @@ import { installDependencies, runTests } from "./runTestSuite.js";
 import { allDependencyNames } from "../repo/allDependencyNames.js";
 
 const CHECK_ID = "functional.missing-test-coverage";
+const COVERAGE_CHECK_ID = "functional.coverage-report-analysis";
 const NPM_TEST_FRAMEWORKS = ["vitest", "jest", "mocha", "ava", "tap"];
 const MAVEN_TEST_MARKERS = ["junit", "spring-boot-starter-test"];
 const NPM_DEFAULT_FRAMEWORK_SPEC = { name: "vitest", version: "^2.0.0" };
 const PYTHON_PYTEST_SPEC = "pytest>=8.0.0";
+// Real cost per file (one LLM call each) plus one shared install+test-run
+// cycle for the whole batch — capped lower than computeFixPR.ts's general
+// MAX_LLM_FINDINGS_PER_PR (8) since each of these also burns wall-clock
+// inside that one shared install+test run, not just an LLM round-trip.
+const MAX_COVERAGE_TEST_FILES_PER_PR = 3;
 
 export interface WriteTestSuiteFixResult {
   fixResult: FixResult;
@@ -169,6 +175,195 @@ export async function writeTestSuiteFix(findings: Finding[], repo: RepoHandle, c
     return {
       fixResult: { checkId: CHECK_ID, findingId: candidate.id, files: changedFiles.map((f) => f.path), applied: true, skipped: false },
       changedFiles,
+    };
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export interface WriteCoverageTestFixesResult {
+  fixResults: FixResult[];
+  changedFiles: FixedFile[];
+}
+
+/** No coverage report tags ecosystem per under-tested file, so infer it from the file's own extension — simple and matches how ensureTestFramework already thinks in per-ecosystem terms. */
+function inferEcosystemFromPath(path: string): Ecosystem {
+  if (path.endsWith(".py")) return "pip";
+  if (path.endsWith(".java")) return "maven";
+  return "npm";
+}
+
+/**
+ * Counterpart to writeTestSuiteFix above, for functional.coverage-report-analysis
+ * findings instead of functional.missing-test-coverage — these already name
+ * a specific under-tested file (locator.file) with a real correlating risk
+ * signal, so there's no exploring to do: the model writes a test targeting
+ * that exact file (ProposeTestFileInput.targetFilePath, llmFixClient.ts).
+ * Since a coverage report exists at all, a test framework is presumably
+ * already configured — ensureTestFramework still runs as a cheap sanity
+ * check, but isn't expected to ever need to add one here.
+ *
+ * Writes up to MAX_COVERAGE_TEST_FILES_PER_PR test files in ONE shared
+ * materialize+install+test-run cycle instead of repeating the (expensive)
+ * install per finding — a real dependency install dominates wall-clock far
+ * more than one extra LLM call does. If the batch's test run fails, every
+ * file written this pass is declined together (bisecting which one broke
+ * isn't worth the extra install/test cycles it would cost) — still strictly
+ * safer than opening a PR with an unverified test.
+ *
+ * Only ever attempts findings from ONE ecosystem per call (whichever the
+ * first candidate finding belongs to) — a repo with under-tested files in
+ * more than one ecosystem gets the rest on a later pass rather than this
+ * running two separate install cycles in one request.
+ */
+export async function writeCoverageTestFixes(findings: Finding[], repo: RepoHandle, client: TestWriterClient, budget: LlmFixBudget): Promise<WriteCoverageTestFixesResult> {
+  const candidates = findings.filter((f): f is Finding & { locator: { file: string } } => f.checkId === COVERAGE_CHECK_ID && !!f.locator?.file);
+  if (candidates.length === 0) {
+    return { fixResults: [], changedFiles: [] };
+  }
+
+  const ecosystem = inferEcosystemFromPath(candidates[0].locator.file);
+  const targeted = candidates.filter((f) => inferEcosystemFromPath(f.locator.file) === ecosystem).slice(0, MAX_COVERAGE_TEST_FILES_PER_PR);
+
+  const framework = await ensureTestFramework(repo, ecosystem);
+  if (!framework.applicable) {
+    return {
+      fixResults: targeted.map((f) => ({
+        checkId: COVERAGE_CHECK_ID,
+        findingId: f.id,
+        files: [],
+        applied: false,
+        skipped: true,
+        reason: framework.reason,
+        declineNeedsHumanInput: true,
+      })),
+      changedFiles: [],
+    };
+  }
+
+  // Checked before doing any real work — a request already at its ceiling
+  // shouldn't materialize a repo and install dependencies just to discard
+  // the result.
+  if (!budget.hasBudget()) {
+    return {
+      fixResults: targeted.map((f) => ({
+        checkId: COVERAGE_CHECK_ID,
+        findingId: f.id,
+        files: [],
+        applied: false,
+        skipped: true,
+        reason: "fix budget for this PR reached — remaining findings left for manual review",
+      })),
+      changedFiles: [],
+    };
+  }
+
+  let dir: string | undefined;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "readiness-coveragetestwriter-"));
+    await materializeRepoToDisk(repo, dir);
+    for (const file of framework.files) {
+      await writeRepoFile(dir, file.path, file.newContent);
+    }
+
+    const install = await installDependencies(dir, ecosystem);
+    if (!install.ok) {
+      return {
+        fixResults: targeted.map((f) => ({
+          checkId: COVERAGE_CHECK_ID,
+          findingId: f.id,
+          files: [],
+          applied: false,
+          skipped: true,
+          reason: `couldn't install dependencies to write and verify a real test: ${install.error ?? "unknown error"}`,
+        })),
+        changedFiles: [],
+      };
+    }
+
+    const proposedTests: Array<{ finding: Finding; testFile: FixedFile }> = [];
+    const declined: FixResult[] = [];
+
+    for (const finding of targeted) {
+      // Re-checked per finding — an earlier finding in this same loop can
+      // have spent the rest of the budget.
+      if (!budget.hasBudget()) {
+        declined.push({
+          checkId: COVERAGE_CHECK_ID,
+          findingId: finding.id,
+          files: [],
+          applied: false,
+          skipped: true,
+          reason: "fix budget for this PR reached — remaining findings left for manual review",
+        });
+        continue;
+      }
+
+      const filePath = finding.locator.file;
+      const fileContent = await repo.readFile(filePath);
+      if (fileContent === undefined) {
+        declined.push({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [filePath], applied: false, skipped: true, reason: `${filePath} not found` });
+        continue;
+      }
+
+      const { result: proposal, usage } = await client.proposeTestFile({
+        findingTitle: finding.title,
+        findingDetail: finding.detail,
+        findingGuidance: finding.remediation.guidance,
+        ecosystem,
+        repo,
+        remainingBudgetUsd: budget.remaining(),
+        targetFilePath: filePath,
+        targetFileContent: fileContent,
+      });
+      // Recorded regardless of outcome below — a call the model declined,
+      // or one that came back unparseable, still spent real tokens.
+      budget.record(usage);
+
+      if (!proposal) {
+        declined.push({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [filePath], applied: false, skipped: true, reason: "model declined or returned an unusable response" });
+        continue;
+      }
+      if (!proposal.applicable || !proposal.testFilePath || !proposal.testFileContent) {
+        declined.push({
+          checkId: COVERAGE_CHECK_ID,
+          findingId: finding.id,
+          files: [filePath],
+          applied: false,
+          skipped: true,
+          reason: proposal.reason ?? "model determined no test could be safely written",
+          declineNeedsHumanInput: true,
+        });
+        continue;
+      }
+
+      const testFile: FixedFile = { path: proposal.testFilePath, newContent: proposal.testFileContent };
+      await writeRepoFile(dir, testFile.path, testFile.newContent);
+      proposedTests.push({ finding, testFile });
+    }
+
+    if (proposedTests.length === 0) {
+      return { fixResults: declined, changedFiles: [] };
+    }
+
+    const testRun = await runTests(dir, ecosystem);
+    if (!testRun.ok) {
+      const runFailureReason = `generated ${proposedTests.length} test file(s) for this batch, but the test suite didn't pass when actually run — declining rather than opening a PR with a broken test (${testRun.error ?? testRun.stderr.slice(0, 300)})`;
+      return {
+        fixResults: [
+          ...declined,
+          ...proposedTests.map(({ finding }): FixResult => ({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [], applied: false, skipped: true, reason: runFailureReason })),
+        ],
+        changedFiles: [],
+      };
+    }
+
+    return {
+      fixResults: [
+        ...declined,
+        ...proposedTests.map(({ finding, testFile }): FixResult => ({ checkId: COVERAGE_CHECK_ID, findingId: finding.id, files: [testFile.path], applied: true, skipped: false })),
+      ],
+      changedFiles: [...framework.files, ...proposedTests.map(({ testFile }) => testFile)],
     };
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});

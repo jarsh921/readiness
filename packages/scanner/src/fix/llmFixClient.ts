@@ -93,11 +93,21 @@ export interface ProposeTestFileInput {
   findingTitle: string;
   findingDetail: string;
   findingGuidance?: string;
-  /** Which ecosystem's test conventions to follow — this only ever fires for an ecosystem confirmed to have zero test files, so there's no sibling test file in the repo to imitate. */
+  /** Which ecosystem's test conventions to follow. */
   ecosystem: Ecosystem;
-  /** Read-only repo access for the same read_file/list_files tools generateFix uses, to find real business logic worth testing. */
+  /** Read-only repo access for the same read_file/list_files tools generateFix uses. Used to find real business logic worth testing when targetFilePath isn't given, or to read sibling files for convention when it is. */
   repo: RepoReader;
   remainingBudgetUsd?: number;
+  /**
+   * When set, write a test for THIS specific already-identified file
+   * instead of exploring the repo to find something worth testing (the
+   * functional.coverage-report-analysis path — writeTestSuiteFix.ts already
+   * knows exactly which under-tested file each finding names, unlike the
+   * "zero tests in this repo at all" path this was originally built for).
+   * targetFileContent must be set whenever targetFilePath is.
+   */
+  targetFilePath?: string;
+  targetFileContent?: string;
 }
 
 export interface ProposeTestFileOutput {
@@ -410,13 +420,13 @@ const TEST_CONVENTION_HINT: Record<Ecosystem, string> = {
 // into buildTestWriterPrompt below) so it's byte-identical call to call and
 // eligible for prompt caching (see runToolLoop's cache_control usage).
 const TEST_WRITER_SYSTEM_PROMPT = [
-  "You are writing ONE new automated test file for a real production codebase that currently has zero automated tests in this ecosystem.",
+  "You are writing ONE new automated test file for a real production codebase.",
   "This will be opened as a pull request for a human to review — it will NEVER be auto-merged. Still, the test must be genuinely useful: a test that passes without actually exercising real behavior (e.g. asserting a constant equals itself, or mocking away the exact thing it claims to verify) is WORSE than no test at all, because it looks like coverage that doesn't exist. Do not write a vacuous or trivial test.",
   "",
   "Your job, in order:",
-  "1. Use read_file / list_files to explore this repository and find ONE piece of real, meaningful logic worth testing first — a calculation, a validation rule, a data transformation, an API handler's actual behavior. Not a trivial getter, not pure styling/markup, not a third-party library's own code.",
+  "1. If a specific file is already named in the prompt below, that's your target — read it (it's given directly, or use read_file if you need the latest content) and write a test for its real behavior. Otherwise, use read_file / list_files to explore this repository and find ONE piece of real, meaningful logic worth testing first — a calculation, a validation rule, a data transformation, an API handler's actual behavior. Not a trivial getter, not pure styling/markup, not a third-party library's own code.",
   "2. Confirm a usable test framework is ALREADY a declared dependency for this ecosystem (e.g. check package.json's devDependencies for vitest/jest, requirements.txt for pytest, pom.xml for JUnit/spring-boot-starter-test). Do not introduce a new test-framework dependency yourself — if none is present, decline and say so; a human needs to add one first.",
-  "3. Write ONE test file following this ecosystem's normal convention, given below.",
+  "3. Write ONE test file following this ecosystem's normal convention, given below — use read_file/list_files to check for an existing sibling test file first and match its style if one exists.",
   "4. The test must be runnable exactly as-is against the repo's existing dependencies — no new imports the repo doesn't already have available.",
   "",
   "When ready, call propose_test_file. If you found something real and meaningful to test, and a usable test framework already exists, set applicable to true with testFilePath and testFileContent (the full file, not a diff).",
@@ -427,10 +437,27 @@ const TEST_WRITER_SYSTEM_PROMPT = [
 ].join("\n");
 
 function buildTestWriterPrompt(input: ProposeTestFileInput): string {
-  return [
+  const header = [
     `Finding: ${input.findingTitle}`,
     `Detail: ${input.findingDetail}`,
     input.findingGuidance ? `Suggested approach: ${input.findingGuidance}` : undefined,
+  ];
+
+  if (input.targetFilePath !== undefined && input.targetFileContent !== undefined) {
+    return [
+      ...header,
+      "",
+      `Write a test for this specific file: ${input.targetFilePath}`,
+      "--- current file content ---",
+      input.targetFileContent,
+      "--- end file content ---",
+      "",
+      `This ecosystem's test file convention: ${TEST_CONVENTION_HINT[input.ecosystem]}`,
+    ].filter((line): line is string => line !== undefined).join("\n");
+  }
+
+  return [
+    ...header,
     "",
     `This ecosystem's test file convention: ${TEST_CONVENTION_HINT[input.ecosystem]}`,
   ].filter((line): line is string => line !== undefined).join("\n");
@@ -445,7 +472,8 @@ const FIX_SYSTEM_PROMPT = [
   "If the file given to you isn't enough to safely decide — e.g. you need to see a lockfile to know which package pulls in a transitive dependency, or another file's exact content — call read_file (or list_files first if you don't know the exact path) before deciding. You may call these more than once.",
   "Sometimes no file is given to you at all — the finding was detected live (a URL, maybe a CSS selector) with no source file identified automatically. In that case you must locate the real file yourself: use list_files/read_file, starting from the URL path (for a typical app-router or pages-router app the URL usually maps directly to a route file, e.g. /reports -> app/reports/page.tsx or pages/reports.tsx) or by searching for distinctive text/attributes the finding mentions. Always call read_file on the exact file you intend to change before proposing anything — never fabricate file content you haven't actually read.",
   "When you're ready to answer, call propose_fix. If you can produce a safe, correct, minimal fix for this exact finding, set applicable to true and put the FULL new file content in newContent — every line of the file, unchanged except for your fix, never a diff or partial excerpt. If no file was given to you upfront, also set filePath to the exact repo-relative path of the file you found and edited; leave it null whenever a file was already given to you.",
-  "If you cannot safely fix this even after reading what you need — including not being able to confidently identify the right file for a locator-less finding — set applicable to false and explain why in reason:",
+  "Never fabricate a plausible-sounding value you can't verify from the repo itself — a domain name, an API endpoint, a config value, an allowed origin, anything like that. If a fix needs a value like this and you can't find it authoritatively in the repo (an existing config, an env var, another endpoint's already-correct behavior), that's exactly the kind of thing to ask about instead of inventing — a wrong guess here can be worse than the original finding (e.g. a made-up 'trusted' origin in a CORS allowlist would be a real security regression).",
+  "If you cannot safely fix this even after reading what you need — including not being able to confidently identify the right file for a locator-less finding, or not being able to verify a value the fix depends on — set applicable to false and explain why in reason:",
   "- If a human with repo context could unblock you by answering ONE direct question (e.g. which package actually declares a dependency, what a config value should be, what the intended behavior is) that you couldn't answer yourself even by reading more files, phrase reason as that exact question — specific enough to answer in a sentence, addressed to the developer, not a general explanation of the problem.",
   "- If the finding doesn't actually apply to what you see, or no answer a human could give would make this safely fixable (e.g. it genuinely requires editing other files), explain why in reason as a normal explanation, not a question.",
   "Do not guess or produce a partial/best-effort fix in either case — declining is the correct, safe choice.",
