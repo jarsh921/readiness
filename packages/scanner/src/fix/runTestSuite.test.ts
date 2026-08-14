@@ -60,6 +60,35 @@ describe("runTestSuite", () => {
     expect(capturedArgs).toContain("--ignore-scripts");
   });
 
+  it("runs npm install with --omit=optional to reduce peak disk usage in the sandbox's limited /tmp", async () => {
+    let capturedArgs: string[] | undefined;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: (err: unknown, result?: unknown) => void) => {
+      capturedArgs = args;
+      callback(null, { stdout: "", stderr: "" });
+    });
+
+    await installDependencies("/tmp/repo", "npm");
+
+    expect(capturedArgs).toContain("--omit=optional");
+  });
+
+  it("reports a clear, specific reason when the sandbox runs out of disk space (ENOSPC), instead of the raw npm/tar error wall", async () => {
+    execFileMock.mockImplementation((_cmd: string, _args: string[], _opts: unknown, callback: (err: unknown) => void) => {
+      const err = new Error(
+        "Command failed: npm install --no-audit --no-fund --ignore-scripts --omit=optional\nnpm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write",
+      ) as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+      err.stdout = "";
+      err.stderr = "npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write";
+      callback(err);
+    });
+
+    const result = await installDependencies("/tmp/repo", "npm");
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("ran out of disk space in the sandbox");
+    expect(result.error).not.toContain("TAR_ENTRY_ERROR");
+  });
+
   it("runs the right install command per ecosystem", async () => {
     const calls: Array<[string, string[]]> = [];
     execFileMock.mockImplementation((cmd: string, args: string[], _opts: unknown, callback: (err: unknown, result?: unknown) => void) => {

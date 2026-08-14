@@ -55,10 +55,16 @@ export interface RunCommandResult {
  * real-world supply-chain attack vector) even at the cost of some repos
  * with native/build-step dependencies failing to install cleanly — that's
  * an accepted tradeoff: the caller treats a failed install as "skip this
- * fix, don't force it," never as a reason to loosen this.
+ * fix, don't force it," never as a reason to loosen this. --omit=optional
+ * skips optionalDependencies (native-binary fallbacks, platform variants,
+ * etc.) — found live: Vercel's sandbox only has 500MB of /tmp scratch
+ * space total (npm's own download cache and the extracted node_modules
+ * both have to fit in it simultaneously), and optional deps that do
+ * happen to match the sandbox's linux/x64 platform were real, avoidable
+ * weight toward that ceiling for dependencies nothing here actually needs.
  */
 export async function installDependencies(cwd: string, ecosystem: Ecosystem): Promise<RunCommandResult> {
-  if (ecosystem === "npm") return runCommand("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts"], cwd, INSTALL_TIMEOUT_MS);
+  if (ecosystem === "npm") return runCommand("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=optional"], cwd, INSTALL_TIMEOUT_MS);
   if (ecosystem === "pip") return runCommand("pip", ["install", "-r", "requirements.txt"], cwd, INSTALL_TIMEOUT_MS);
   return runCommand("mvn", ["-B", "install", "-DskipTests", "-Dmaven.test.skip=true"], cwd, INSTALL_TIMEOUT_MS);
 }
@@ -82,11 +88,23 @@ async function runCommand(cmd: string, args: string[], cwd: string, timeoutMs: n
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string; killed?: boolean; signal?: string };
     const timedOut = e.killed && e.signal === "SIGTERM";
+    // Found live: a real npm install ran the sandbox's 500MB /tmp scratch
+    // space out of room mid-extract, and the raw error was a multi-hundred-
+    // character wall of npm notices with pacote's own "ENOSPC" buried deep
+    // inside — surfaced here as its own clear, specific reason instead,
+    // same as the timeout special-case above. This is a real ceiling for
+    // any repo whose full dependency tree doesn't fit in 500MB, not
+    // something a bigger budget or timeout can work around.
+    const outOfDisk = /ENOSPC/.test(e.stderr ?? "") || /ENOSPC/.test(e.message ?? "");
     return {
       ok: false,
       stdout: e.stdout ?? "",
       stderr: e.stderr ?? "",
-      error: timedOut ? `${cmd} timed out after ${timeoutMs / 1000}s` : (e.message ?? `${cmd} failed`),
+      error: timedOut
+        ? `${cmd} timed out after ${timeoutMs / 1000}s`
+        : outOfDisk
+          ? `${cmd} ran out of disk space in the sandbox (this repo's dependencies don't fit in the environment's 500MB scratch space)`
+          : (e.message ?? `${cmd} failed`),
     };
   }
 }

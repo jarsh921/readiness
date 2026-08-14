@@ -793,4 +793,44 @@ describe("computeFixPR", () => {
     expect(computeLlmFixesForPRMock).not.toHaveBeenCalled();
     expect(result.opened).toBe(false);
   });
+
+  it("caps how many findings it attempts per PR at 12, even when more are eligible and quota allows it", async () => {
+    const manyFindings = Array.from({ length: 15 }, (_, i) => finding("reliability.n-plus-one-query", `reliability.n-plus-one-query:${i}`, false));
+    runScanMock.mockResolvedValue({ findings: manyFindings, skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    getEntitlementMock.mockResolvedValue({
+      tier: "team",
+      limits: { llm_fix: 200, agent_test: 50 },
+      used: { llm_fix: 0, agent_test: 0 },
+      remaining: { llm_fix: 200, agent_test: 50 }, // plenty of quota left — the cap, not quota, should bind here
+      spentUsd: { llm_fix: 0, agent_test: 0 },
+    });
+    computeLlmFixesForPRMock.mockImplementation(async (eligible: Array<{ checkId: string; id: string }>) => ({
+      fixResults: eligible.map((f) => ({ checkId: f.checkId, findingId: f.id, files: [], applied: false, skipped: true, reason: "declined" })),
+      changedFiles: [],
+    }));
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(computeLlmFixesForPRMock.mock.calls[0][0]).toHaveLength(12);
+  });
+
+  it("also caps attempts at whatever's left in the monthly quota when that's smaller than the usual per-PR cap", async () => {
+    const manyFindings = Array.from({ length: 15 }, (_, i) => finding("reliability.n-plus-one-query", `reliability.n-plus-one-query:${i}`, false));
+    runScanMock.mockResolvedValue({ findings: manyFindings, skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+    getEntitlementMock.mockResolvedValue({
+      tier: "pro",
+      limits: { llm_fix: 60, agent_test: 15 },
+      used: { llm_fix: 57, agent_test: 0 },
+      remaining: { llm_fix: 3, agent_test: 15 }, // fewer than the 12-per-PR cap
+      spentUsd: { llm_fix: 8, agent_test: 0 },
+    });
+    computeLlmFixesForPRMock.mockImplementation(async (eligible: Array<{ checkId: string; id: string }>) => ({
+      fixResults: eligible.map((f) => ({ checkId: f.checkId, findingId: f.id, files: [], applied: false, skipped: true, reason: "declined" })),
+      changedFiles: [],
+    }));
+
+    await computeFixPR({ token: "t", owner: "acme", repoName: "widgets", includeLlmFixes: true, accountId: 7 });
+
+    expect(computeLlmFixesForPRMock.mock.calls[0][0]).toHaveLength(3);
+  });
 });

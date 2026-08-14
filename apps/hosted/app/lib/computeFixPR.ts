@@ -27,8 +27,19 @@ import { severityTier, effectiveSeverity } from "./severity";
 import { logWarn } from "./log";
 
 // Capped independently of the cost ceiling — bounds wall-clock time (each
-// call is sequential, see computeLlmFixesForPR.ts) as much as spend.
-const MAX_LLM_FINDINGS_PER_PR = 8;
+// call is sequential, see computeLlmFixesForPR.ts) as much as spend, since
+// the whole request (scan + every fix attempt + test-writing + lockfile
+// regen + opening the PR) shares one route's maxDuration=300 budget.
+// Raised from 8: found live that 8 was tight enough to regularly leave
+// lower-priority-but-still-eligible findings (a second/third N+1 query, a
+// CSRF finding, a locator-less form-validation finding) unattempted every
+// single run even though the request finished with time and $ budget to
+// spare — a full run of 8 (including several locator-less findings, each
+// needing several read_file/list_files rounds) still landed well inside
+// 300s. Not gospel — revisit with real timing data if a request starts
+// timing out before finishing (see readiness scan + test-writing's own
+// install/test timeouts for how much headroom this really has to share).
+const MAX_LLM_FINDINGS_PER_PR = 12;
 
 const SITE_URL = "https://theslopstopper.com";
 
