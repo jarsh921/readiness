@@ -10,6 +10,7 @@ const { regenerateLockfile } = await import("./regenerateLockfile.js");
 describe("regenerateLockfile", () => {
   beforeEach(() => {
     execFileMock.mockReset();
+    process.env.SUPER_SECRET_API_KEY = "sk-should-never-leak";
   });
 
   it("writes package.json + the old lockfile to a temp dir, runs npm install --package-lock-only there, and returns the regenerated content", async () => {
@@ -44,6 +45,20 @@ describe("regenerateLockfile", () => {
 
     expect(capturedEnv?.HOME).toBe(capturedCwd);
     expect(capturedEnv?.npm_config_cache).toBe(join(capturedCwd!, ".npm-cache"));
+  });
+
+  it("never passes the parent's full environment to the child process — only an explicit allowlist", async () => {
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    execFileMock.mockImplementation((_cmd: string, _args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, callback: (err: unknown, result?: unknown) => void) => {
+      capturedEnv = options.env;
+      void writeFile(join(options.cwd, "package-lock.json"), "{}", "utf-8").then(() => callback(null, { stdout: "", stderr: "" }));
+    });
+
+    await regenerateLockfile('{"name":"acme"}', "{}");
+
+    expect(capturedEnv).toBeDefined();
+    expect(capturedEnv!.SUPER_SECRET_API_KEY).toBeUndefined();
+    expect(Object.keys(capturedEnv!).every((k) => ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "npm_config_cache"].includes(k))).toBe(true);
   });
 
   it("writes the exact package.json content it was given into the temp dir before running npm", async () => {

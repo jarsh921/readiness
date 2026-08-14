@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { join } from "node:path";
 
 const execFileMock = vi.fn();
 vi.mock("node:child_process", () => ({ execFile: execFileMock }));
@@ -28,7 +29,23 @@ describe("runTestSuite", () => {
 
     expect(capturedEnv).toBeDefined();
     expect(capturedEnv!.SUPER_SECRET_API_KEY).toBeUndefined();
-    expect(Object.keys(capturedEnv!).every((k) => ["PATH", "HOME", "TMPDIR", "TEMP", "TMP"].includes(k))).toBe(true);
+    expect(Object.keys(capturedEnv!).every((k) => ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "npm_config_cache"].includes(k))).toBe(true);
+  });
+
+  it("points HOME/TMPDIR/TEMP/TMP and npm's own cache dir at the writable cwd, not the ambient (possibly unwritable) environment", async () => {
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    execFileMock.mockImplementation((_cmd: string, _args: string[], opts: { env: NodeJS.ProcessEnv }, callback: (err: unknown, result?: unknown) => void) => {
+      capturedEnv = opts.env;
+      callback(null, { stdout: "", stderr: "" });
+    });
+
+    await installDependencies("/tmp/some-repo-dir", "npm");
+
+    expect(capturedEnv!.HOME).toBe("/tmp/some-repo-dir");
+    expect(capturedEnv!.TMPDIR).toBe("/tmp/some-repo-dir");
+    expect(capturedEnv!.TEMP).toBe("/tmp/some-repo-dir");
+    expect(capturedEnv!.TMP).toBe("/tmp/some-repo-dir");
+    expect(capturedEnv!.npm_config_cache).toBe(join("/tmp/some-repo-dir", ".npm-cache"));
   });
 
   it("runs npm install with --ignore-scripts to block lifecycle scripts", async () => {

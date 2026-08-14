@@ -53,10 +53,21 @@ export async function regenerateLockfile(packageJsonContent: string, packageLock
     // cache dir at the tmpdir already created above (writable, and cleaned
     // up in `finally` either way) sidesteps that regardless of what the
     // ambient environment's real $HOME looks like.
+    //
+    // Explicit allowlist, NOT `...process.env` — this resolves a dependency
+    // tree from a package.json this process didn't write (an auto-fix bump),
+    // on the same infrastructure that holds ANTHROPIC_API_KEY,
+    // GITHUB_APP_PRIVATE_KEY, POSTGRES_URL, Stripe keys, etc. `--ignore-scripts`
+    // blocks lifecycle hooks, but that's not a reason to also hand the
+    // process every secret in this environment. Matches the same posture
+    // runTestSuite.ts already uses for the sibling test-writing fix, which
+    // actually does run arbitrary repo code (test files) and never had this
+    // gap — this call should never have been more permissive than that one.
+    const path = process.env.PATH;
     await execFileAsync("npm", ["install", "--package-lock-only", "--no-audit", "--no-fund", "--ignore-scripts"], {
       cwd: dir,
       timeout: NPM_TIMEOUT_MS,
-      env: { ...process.env, HOME: dir, npm_config_cache: join(dir, ".npm-cache") },
+      env: { ...(path !== undefined ? { PATH: path } : {}), HOME: dir, TMPDIR: dir, TEMP: dir, TMP: dir, npm_config_cache: join(dir, ".npm-cache") },
     });
 
     const regenerated = await readFile(join(dir, "package-lock.json"), "utf-8");

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Ecosystem } from "@readiness/core";
 
@@ -12,22 +13,30 @@ const INSTALL_TIMEOUT_MS = 90_000;
 const TEST_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
-// Explicit allowlist, NOT process.env passthrough. This subprocess runs
-// arbitrary code from a user's own repo (their install scripts if not
-// blocked, their test files always) on the same infrastructure that holds
-// ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY, POSTGRES_URL, Stripe keys,
-// etc. — those must simply not exist in this child process's environment,
-// regardless of what the repo's code tries to read. Only what npm/pip/mvn
-// actually need to run at all: PATH to find their own binaries, HOME/TMP*
-// for cache/config directories they expect to exist.
-const ENV_ALLOWLIST = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP"] as const;
-
-function sandboxedEnv(): NodeJS.ProcessEnv {
+/**
+ * Explicit allowlist, NOT process.env passthrough. This subprocess runs
+ * arbitrary code from a user's own repo (their install scripts if not
+ * blocked, their test files always) on the same infrastructure that holds
+ * ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY, POSTGRES_URL, Stripe keys,
+ * etc. — those must simply not exist in this child process's environment,
+ * regardless of what the repo's code tries to read. Only PATH passes
+ * through from the ambient environment; HOME/TMPDIR/TEMP/TMP are pointed
+ * at `homeDir` (the same writable tmpdir already used as `cwd`) rather
+ * than the ambient values — found live: this sandbox's ambient $HOME isn't
+ * writable, so npm/pip/mvn's own cache-dir creation fails with a
+ * confusing, registry-looking error that's actually a permission problem
+ * (see regenerateLockfile.ts, which found and fixed the same failure in a
+ * sibling code path).
+ */
+function sandboxedEnv(homeDir: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ENV_ALLOWLIST) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
+  const path = process.env.PATH;
+  if (path !== undefined) env.PATH = path;
+  env.HOME = homeDir;
+  env.TMPDIR = homeDir;
+  env.TEMP = homeDir;
+  env.TMP = homeDir;
+  env.npm_config_cache = join(homeDir, ".npm-cache");
   return env;
 }
 
@@ -65,7 +74,7 @@ async function runCommand(cmd: string, args: string[], cwd: string, timeoutMs: n
   try {
     const { stdout, stderr } = await execFileAsync(cmd, args, {
       cwd,
-      env: sandboxedEnv(),
+      env: sandboxedEnv(cwd),
       timeout: timeoutMs,
       maxBuffer: MAX_OUTPUT_BYTES,
     });
