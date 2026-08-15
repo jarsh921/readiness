@@ -23,6 +23,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+interface RawAnchor {
+  href: string;
+  ariaHidden: boolean;
+  rel: string;
+  hiddenByStyle: boolean;
+}
+
+// Anti-bot honeypot links — invisible, aria-hidden, rel="nofollow" anchors
+// some CDNs/WAFs inject into every page to bait bots that blindly follow
+// every <a href> (exactly what this crawler otherwise does). A real user
+// can't see or reach these, so a navigation failure on one isn't a broken
+// link anyone will ever hit. Requires all three signals together — narrow
+// on purpose, so a merely-nofollow or merely-hidden link (either of which
+// can be legitimate on its own) still gets checked. Confirmed live against
+// perseus.observer, whose Cloudflare deployment injects
+// `/cdn-cgi/content?id=<single-use-nonce>` honeypot links matching this
+// exact shape (aria-hidden="true" rel="nofollow noopener"
+// style="display: none !important; visibility: hidden !important") on
+// every page, which were false-positiving as broken links.
+export function isHoneypotLink(link: RawAnchor): boolean {
+  return link.ariaHidden && link.hiddenByStyle && /nofollow/i.test(link.rel);
+}
+
 /**
  * Same-origin crawl, run ONCE per scan and shared across every check that
  * needs it (brokenLinks, formValidation). Never submits forms — only
@@ -69,13 +92,25 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
 
       if (status >= 200 && status < 400) {
         const links = await page
-          .$$eval("a[href]", (anchors) => anchors.map((a) => (a as HTMLAnchorElement).href))
-          .catch(() => [] as string[]);
+          .$$eval("a[href]", (anchors) =>
+            anchors.map((a) => {
+              const el = a as HTMLAnchorElement;
+              return {
+                href: el.href,
+                ariaHidden: el.getAttribute("aria-hidden") === "true",
+                rel: el.getAttribute("rel") ?? "",
+                hiddenByStyle: /display:\s*none|visibility:\s*hidden/i.test(el.getAttribute("style") ?? ""),
+              };
+            }),
+          )
+          .catch(() => [] as RawAnchor[]);
 
-        for (const rawLink of links) {
+        for (const raw of links) {
+          if (isHoneypotLink(raw)) continue;
+
           let linkUrl: URL;
           try {
-            linkUrl = new URL(rawLink);
+            linkUrl = new URL(raw.href);
           } catch {
             continue;
           }
