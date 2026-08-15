@@ -38,6 +38,24 @@ describe("parsePythonRequirements", () => {
     expect(versions.get("sentry-sdk")).toBe("1.40.0");
   });
 
+  it("picks up an exact pin from pyproject.toml's PEP 621 dependencies array, skipping unpinned ranges and optional-dependencies groups", async () => {
+    const versions = await parsePythonRequirements(
+      createLocalRepoReader(join(import.meta.dirname, "../../../../fixtures/sample-python-pyproject")),
+    );
+    expect(versions.get("requests")).toBe("2.31.0");
+    expect(versions.get("sentry-sdk")).toBe("1.40.0");
+    expect(versions.has("pyyaml")).toBe(false); // range, not an exact pin
+    expect(versions.has("pytest")).toBe(false); // optional-dependencies group, out of scope
+  });
+
+  it("resolves a real version from uv.lock even when pyproject.toml only declares a range — regression for a real gap found live against Perseus-Computing-LLC/ledger", async () => {
+    const versions = await parsePythonRequirements(
+      createLocalRepoReader(join(import.meta.dirname, "../../../../fixtures/sample-python-uvlock")),
+    );
+    expect(versions.get("pyyaml")).toBe("6.0.3");
+    expect(versions.get("certifi")).toBe("2026.7.22");
+  });
+
   it("DI refactor parity: a fake in-memory RepoReader over the same fixture content produces identical output to the real local-fs reader", async () => {
     const localVersions = await parsePythonRequirements(createLocalRepoReader(FIXTURE_ROOT));
 

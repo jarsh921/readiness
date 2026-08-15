@@ -30,6 +30,11 @@ describe("detectEcosystems", () => {
     expect(eco).toContain("pip");
   });
 
+  it("detects pip from a pyproject.toml-only project with no requirements.txt — regression for a real gap found live against Perseus-Computing-LLC/ledger", async () => {
+    const eco = await detectEcosystems(fakeReader(["pyproject.toml"]));
+    expect(eco).toContain("pip");
+  });
+
   it("detects maven from a pom.xml at any depth, excluding target/ (fixtures/sample-maven)", async () => {
     const eco = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-maven")));
     expect(eco).toContain("maven");

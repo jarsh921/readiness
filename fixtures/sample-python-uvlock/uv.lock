@@ -1,0 +1,26 @@
+version = 1
+revision = 3
+requires-python = ">=3.10"
+
+[[package]]
+name = "pyyaml"
+version = "6.0.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fake/pyyaml-6.0.3.tar.gz", hash = "sha256:fake" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fake/pyyaml-6.0.3-py3-none-any.whl", hash = "sha256:fake" },
+]
+
+[[package]]
+name = "certifi"
+version = "2026.7.22"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fake/certifi-2026.7.22.tar.gz", hash = "sha256:fake" }
+
+[[package]]
+name = "sample-uvlock-app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "pyyaml" },
+]

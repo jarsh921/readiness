@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sample-pyproject-app"
+version = "0.1.0"
+description = "Fixture for pyproject.toml dependency parsing"
+requires-python = ">=3.10"
+dependencies = [
+    "PyYAML>=5.4,<7",
+    "requests==2.31.0",
+    "sentry-sdk==1.40.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.0.0"]

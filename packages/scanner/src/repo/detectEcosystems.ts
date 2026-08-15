@@ -25,15 +25,20 @@ import type { Ecosystem, RepoReader } from "@readiness/core";
 export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
-  const [npmMatch, pipMatch, mavenMatch, dotnetMatch] = await Promise.all([
+  const [npmMatch, pipMatch, pyprojectMatch, mavenMatch, dotnetMatch] = await Promise.all([
     reader.glob(["package.json"]),
     reader.glob(["**/requirements*.txt"]),
+    // A pyproject.toml-only project (PEP 621, Poetry, uv — no
+    // requirements.txt at all) is still a real Python project; missing this
+    // meant every pip-gated check silently no-op'd on it. Matches
+    // pythonManifest.ts now parsing pyproject.toml/uv.lock/poetry.lock too.
+    reader.glob(["**/pyproject.toml"]),
     reader.glob(["**/pom.xml"]),
     reader.glob(["**/*.csproj"]),
   ]);
 
   if (npmMatch.length > 0) ecosystems.push("npm");
-  if (pipMatch.length > 0) ecosystems.push("pip");
+  if (pipMatch.length > 0 || pyprojectMatch.length > 0) ecosystems.push("pip");
   if (mavenMatch.length > 0) ecosystems.push("maven");
   if (dotnetMatch.length > 0) ecosystems.push("dotnet");
 
