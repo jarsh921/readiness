@@ -70,7 +70,24 @@ const ALLOWLIST_CONTEXT =
 // are not a secret just because they're high-entropy. Confirmed live against
 // a real ASP.NET Core site (dipetrillolaw.com) that was false-positiving on
 // exactly this.
-const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ)/;
+//
+// VP8 is libwebp's internal C-derived naming convention (VP8LColorIndex...,
+// VP8LHuffman..., VP8GetInfo, etc.) — any JS/WASM port of the WebP codec
+// bundles dozens of these as plain string identifiers, several long/mixed-
+// case/digit-containing enough to trip the generic fallback on their own.
+//
+// The base64/base62 alphabet ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop...")
+// is the single most common "looks random but isn't" string in any bundle —
+// it's the defining constant of virtually every hand-rolled base64 encoder/
+// decoder shipped to the client, and by construction has maximum possible
+// Shannon entropy for its alphabet (every character appears with equal
+// frequency) despite being a fixed, sequential, non-random literal. Matching
+// on its sequential A-Z-then-a-z prefix is safe — no real credential is
+// shaped like the literal alphabet in order. Both confirmed live against a
+// real Next.js site (falbor.xyz) that was false-positiving on exactly these
+// two — a bundled WebP decoder and a bundled base64 implementation, not
+// anything resembling an exposed credential.
+const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ|VP8|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz)/;
 
 const GENERIC_MIN_LENGTH = 32;
 const GENERIC_MIN_ENTROPY = 4.0;

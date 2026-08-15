@@ -103,4 +103,16 @@ describe("scanForSecrets — generic high-entropy fallback", () => {
     const matches = scanForSecrets(`<input type="hidden" name="api_token" value="${csrfValue}" />`);
     expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
   });
+
+  it("does not flag a bundled WebP codec's internal identifier — regression for a real false positive found live against falbor.xyz", () => {
+    const matches = scanForSecrets(`X("VP8LColorIndexInverseTransformAlpha","MapAlpha","8b",function(t){return t})`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("does not flag a bundled base64 encoder/decoder's alphabet constant — regression for a real false positive found live against falbor.xyz", () => {
+    const matches = scanForSecrets(
+      `var o="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",f=0;`,
+    );
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
 });
