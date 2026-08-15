@@ -25,6 +25,9 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     mavenAllCoordinates: new Set(),
     nugetDependencies: new Map(),
     nugetAllCoordinates: new Set(),
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),
   };
 }
 
@@ -81,6 +84,13 @@ describe("ciPipelineCheck", () => {
 
   it("detects a GitLab CI config too", async () => {
     const findings = await ciPipelineCheck.run(baseInput(fakeRepo({ ".gitlab-ci.yml": "test:\n  script:\n    - pytest" })));
+    expect(findings).toEqual([]);
+  });
+
+  it("recognizes cargo test as a test command", async () => {
+    const findings = await ciPipelineCheck.run(
+      baseInput(fakeRepo({ ".github/workflows/ci.yml": "jobs:\n  build:\n    steps:\n      - run: cargo test --locked" })),
+    );
     expect(findings).toEqual([]);
   });
 });

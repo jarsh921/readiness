@@ -66,4 +66,19 @@ describe("missingTestCoverageCheck", () => {
     expect(ids).toContain("functional.missing-test-coverage:no-tests:dotnet");
     expect(findings).toHaveLength(1);
   });
+
+  it("finds nothing for a cargo repo with an inline #[cfg(test)] block and a tests/ integration test (fixtures/sample-rust)", async () => {
+    const input = await buildInput(join(FIXTURES, "sample-rust"));
+    const findings = await missingTestCoverageCheck.run(input);
+    expect(findings).toEqual([]);
+  });
+
+  it("flags no-tests:cargo for a crate with no #[cfg(test)]/#[test] anywhere and no tests/ directory — content-based, not just filename globbing", async () => {
+    const input = await buildInput(join(FIXTURES, "sample-rust-untested"));
+    const findings = await missingTestCoverageCheck.run(input);
+
+    const ids = findings.map((f) => f.id);
+    expect(ids).toContain("functional.missing-test-coverage:no-tests:cargo");
+    expect(findings).toHaveLength(1);
+  });
 });

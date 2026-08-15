@@ -13,7 +13,8 @@ export const dependencyCvesCheck: Check = {
   id: "security.dependency-cves",
   domain: "security",
   title: "Dependencies with known vulnerabilities",
-  description: "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, or NuGet PackageReference/Directory.Packages.props).",
+  description:
+    "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, or Cargo.lock/Cargo.toml).",
   requires: ["repo"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
@@ -70,6 +71,19 @@ export const dependencyCvesCheck: Check = {
         })),
       );
       findings.push(...nugetCoverageNote(repo));
+    }
+
+    if (repo.cargoDependencies.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.cargoDependencies, "crates.io", {
+          confidence: repo.cargoHasLockfile ? 0.9 : 0.5,
+          locatorFile: "Cargo.toml",
+          lowConfidenceNote: repo.cargoHasLockfile
+            ? undefined
+            : "No Cargo.lock found — only explicitly `=`-pinned dependencies in Cargo.toml were checked, not resolved ranges, so confidence is lower.",
+        })),
+      );
+      findings.push(...cargoCoverageNote(repo));
     }
 
     return findings;
@@ -177,6 +191,30 @@ function nugetCoverageNote(repo: RepoHandle): Finding[] {
         fixAvailable: false,
       },
       locator: { file: "*.csproj" },
+    },
+  ];
+}
+
+function cargoCoverageNote(repo: RepoHandle): Finding[] {
+  const coverage = repo.cargoResolutionCoverage;
+  if (!coverage || coverage.total === 0 || coverage.resolved >= coverage.total) return [];
+
+  return [
+    {
+      id: "security.dependency-cves:cargo-coverage-note",
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: "Cargo dependency scan has partial coverage",
+      detail: `Resolved ${coverage.resolved} of ${coverage.total} directly-declared Cargo dependencies to a literal version. Without a Cargo.lock, only explicitly \`=\`-pinned dependencies are visible to this scan — everything else is a range this scan can't safely query OSV against, so those weren't checked.`,
+      severity: 2,
+      confidence: 1,
+      applicability: 1,
+      remediationTier: "yellow",
+      remediation: {
+        summary: "For full coverage, commit a Cargo.lock and/or run `cargo audit` locally or in CI.",
+        fixAvailable: false,
+      },
+      locator: { file: "Cargo.toml" },
     },
   ];
 }

@@ -5,7 +5,12 @@ import { allDependencyNames } from "../../repo/allDependencyNames.js";
 // requires running the repo's own test suite with instrumentation
 // (nyc/istanbul/c8/coverage.py/jacoco), which this tool doesn't do; making
 // one up from file-count ratios would be a dishonest, unverifiable claim.
-const ANY_TEST_GLOBS: Record<Ecosystem, string[]> = {
+// cargo deliberately has no entry here — its dominant unit-test convention
+// is an inline `#[cfg(test)] mod tests { ... }` block in the SAME file as
+// the code under test, invisible to filename globbing the way every other
+// ecosystem's convention is glob-visible. See CARGO_TEST_GLOB (integration
+// tests only) and hasCargoTests below for its own two-step check.
+const ANY_TEST_GLOBS: Record<Exclude<Ecosystem, "cargo">, string[]> = {
   npm: ["**/*.test.{js,jsx,ts,tsx,mjs,cjs}", "**/*.spec.{js,jsx,ts,tsx,mjs,cjs}", "**/__tests__/**/*.{js,jsx,ts,tsx}"],
   pip: ["**/test_*.py", "**/*_test.py", "**/tests/**/*.py"],
   maven: ["**/src/test/java/**/*.java"],
@@ -15,6 +20,12 @@ const ANY_TEST_GLOBS: Record<Ecosystem, string[]> = {
   // one, same "presence by convention" posture as the other three.
   dotnet: ["**/*Tests.cs", "**/*Test.cs"],
 };
+
+// Integration tests (tests/*.rs, each compiled as its own crate) ARE
+// glob-visible — checked first since it's cheap, before falling back to
+// content-scanning every .rs file for an inline #[cfg(test)]/#[test].
+const CARGO_INTEGRATION_TEST_GLOB = ["**/tests/**/*.rs"];
+const CARGO_TEST_ATTRIBUTE = /#\[cfg\(test\)\]|#\[test\]/;
 
 // e2e is detected by dependency presence, not file globs — an e2e spec
 // file is naming-indistinguishable from a unit spec under the same
@@ -28,6 +39,7 @@ const NO_TESTS_GUIDANCE: Record<Ecosystem, string> = {
   pip: "Add test_*.py files using pytest; start with the highest-risk business logic, not 100% coverage.",
   maven: "Add tests under src/test/java using JUnit — spring-boot-starter-test (if already a dependency) already bundles JUnit, Mockito, and MockMvc for this.",
   dotnet: "Add a *.Tests project (dotnet new xunit) with *Tests.cs files using xUnit, NUnit, or MSTest; start with the highest-risk business logic, not 100% coverage.",
+  cargo: "Add a #[cfg(test)] mod tests block alongside the code it covers, or a tests/*.rs integration test for the crate's public API; start with the highest-risk business logic, not 100% coverage.",
 };
 
 export const missingTestCoverageCheck: Check = {
@@ -46,8 +58,8 @@ export const missingTestCoverageCheck: Check = {
     const untestedEcosystems = new Set<Ecosystem>();
 
     for (const ecosystem of ecosystems) {
-      const found = await repo.glob(ANY_TEST_GLOBS[ecosystem]);
-      if (found.length === 0) {
+      const found = ecosystem === "cargo" ? await hasCargoTests(repo) : (await repo.glob(ANY_TEST_GLOBS[ecosystem])).length > 0;
+      if (!found) {
         untestedEcosystems.add(ecosystem);
         findings.push(noTestsFinding(ecosystem));
       }
@@ -80,6 +92,25 @@ async function hasNpmUi(repo: RepoHandle, detectedFramework: PassiveSignals["det
   // monorepo instead of the specific app directory.
   const htmlFiles = await repo.glob(["**/index.html"]);
   return htmlFiles.length > 0;
+}
+
+/**
+ * Integration tests (tests/*.rs) are checked first via a cheap glob. Only
+ * if none exist does this fall back to reading every *.rs file looking for
+ * an inline #[cfg(test)]/#[test] — short-circuits on the first match so a
+ * large crate with tests near the top doesn't pay for reading its entire
+ * source tree.
+ */
+async function hasCargoTests(repo: RepoHandle): Promise<boolean> {
+  const integrationTests = await repo.glob(CARGO_INTEGRATION_TEST_GLOB);
+  if (integrationTests.length > 0) return true;
+
+  const rustFiles = await repo.glob(["**/*.rs"]);
+  for (const relPath of rustFiles) {
+    const content = await repo.readFile(relPath);
+    if (content && CARGO_TEST_ATTRIBUTE.test(content)) return true;
+  }
+  return false;
 }
 
 function noTestsFinding(ecosystem: Ecosystem): Finding {

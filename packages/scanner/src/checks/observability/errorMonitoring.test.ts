@@ -56,6 +56,13 @@ describe("errorMonitoringCheck", () => {
     expect(findings[0].remediation.guidance).toContain("Sentry.AspNetCore");
   });
 
+  it("is green/fixAvailable for a cargo-only project now that the Cargo.toml scaffold exists", async () => {
+    const findings = await errorMonitoringCheck.run(ctx({ hasRepo: true }, ["cargo"]));
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].remediation.guidance).toContain("sentry crate");
+  });
+
   it("stays yellow/not-fixable when no supported ecosystem is detected at all", async () => {
     const findings = await errorMonitoringCheck.run(ctx({ hasRepo: true }, []));
     expect(findings[0].remediationTier).toBe("yellow");

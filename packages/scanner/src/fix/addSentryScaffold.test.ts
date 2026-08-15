@@ -13,6 +13,7 @@ import {
   PYTHON_SENTRY_SDK_SPEC,
   JAVA_SENTRY_VERSION,
   DOTNET_SENTRY_VERSION,
+  CARGO_SENTRY_VERSION,
 } from "./addSentryScaffold.js";
 
 async function exists(path: string): Promise<boolean> {
@@ -275,6 +276,65 @@ describe("applySentryScaffoldFix", () => {
     // Still finds exactly the one real .csproj at root — bin/obj presence
     // alone shouldn't cause a false "multiple .csproj" decline.
     expect(result).toMatchObject({ applied: true, skipped: false, files: ["MyApp.csproj"] });
+  });
+
+  it("inserts the sentry dependency into the sole Cargo.toml's [dependencies] table", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    const originalCargoToml = '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1.0"\n';
+    await writeFile(join(dir, "Cargo.toml"), originalCargoToml, "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["Cargo.toml"], reason: undefined });
+    const newCargoToml = await readFile(join(dir, "Cargo.toml"), "utf-8");
+    expect(newCargoToml).toContain(`sentry = "${CARGO_SENTRY_VERSION}"`);
+    expect(newCargoToml).toContain('serde = "1.0"'); // untouched existing dependency
+  });
+
+  it("skips Cargo.toml with a surfaced reason when there's no [dependencies] table to insert into", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "Cargo.toml"), '[package]\nname = "app"\nversion = "0.1.0"\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(result.reason).toContain("no [dependencies]");
+  });
+
+  it("skips Cargo.toml silently (no reason) when a sentry dependency is already present", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "Cargo.toml"), '[package]\nname = "app"\n\n[dependencies]\nsentry = "0.32"\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [], reason: "Sentry config/dependency already present" });
+  });
+
+  it("declines with a clear reason for a workspace with no root [dependencies] table — guessing which member crate is the entry point would be wrong more often than right", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "Cargo.toml"), '[workspace]\nmembers = ["app", "helper"]\n', "utf-8");
+    await mkdir(join(dir, "app"));
+    await writeFile(join(dir, "app", "Cargo.toml"), '[package]\nname = "app"\n\n[dependencies]\n', "utf-8");
+    await mkdir(join(dir, "helper"));
+    await writeFile(join(dir, "helper", "Cargo.toml"), '[package]\nname = "helper"\n\n[dependencies]\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true, files: [] });
+    expect(result.reason).toContain("found 3 Cargo.toml files");
+    expect(await readFile(join(dir, "app", "Cargo.toml"), "utf-8")).not.toContain("sentry"); // untouched, not guessed at
+  });
+
+  it("targets the workspace root Cargo.toml when it has its own [dependencies] table (binary crate case)", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-sentry-"));
+    await writeFile(join(dir, "Cargo.toml"), '[package]\nname = "app"\n\n[dependencies]\nserde = "1.0"\n\n[workspace]\nmembers = ["helper"]\n', "utf-8");
+    await mkdir(join(dir, "helper"));
+    await writeFile(join(dir, "helper", "Cargo.toml"), '[package]\nname = "helper"\n\n[dependencies]\n', "utf-8");
+
+    const result = await applySentryScaffoldFix({ repoRoot: dir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: ["Cargo.toml"] });
+    expect(await readFile(join(dir, "Cargo.toml"), "utf-8")).toContain(`sentry = "${CARGO_SENTRY_VERSION}"`);
   });
 
   it("handles an npm+pip monorepo in one pass, scaffolding both", async () => {

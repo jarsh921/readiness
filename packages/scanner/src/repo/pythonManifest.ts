@@ -1,5 +1,6 @@
 import { join, dirname } from "node:path/posix";
 import type { RepoReader } from "@readiness/core";
+import { parseTomlPackageTable } from "./tomlPackageTable.js";
 
 const PIN_PATTERN = /^([A-Za-z0-9][A-Za-z0-9_.\-]*)\s*==\s*([A-Za-z0-9_.\-]+)/;
 const INCLUDE_PATTERN = /^(?:-r|--requirement|-c|--constraint)\s+(.+)$/;
@@ -26,7 +27,11 @@ export async function parsePythonRequirements(reader: RepoReader): Promise<Map<s
   const lockFiles = await reader.glob(["**/uv.lock", "**/poetry.lock"]);
   for (const relPath of lockFiles) {
     const content = await reader.readFile(relPath);
-    if (content) parseLockPackages(content, versions);
+    if (!content) continue;
+    for (const entry of parseTomlPackageTable(content)) {
+      const name = entry.name.toLowerCase();
+      if (!versions.has(name)) versions.set(name, entry.version);
+    }
   }
 
   const requirementsFiles = await reader.glob(["**/requirements*.txt"]);
@@ -41,45 +46,6 @@ export async function parsePythonRequirements(reader: RepoReader): Promise<Map<s
   }
 
   return versions;
-}
-
-/**
- * uv.lock and poetry.lock both lay out resolved packages as a flat
- * array-of-tables: `[[package]]` followed by `name = "..."` / `version =
- * "..."` lines. A full TOML parser is overkill for the two scalar fields
- * needed here — this walks line by line, only capturing name/version while
- * inside a `[[package]]` block, and resets on any other `[...]` table
- * header (e.g. the per-package `[[package.dependencies]]`-style or
- * `source = {...}` lines don't reset it since they aren't table headers,
- * but a later `[[package]]` correctly starts the next one).
- */
-function parseLockPackages(content: string, versions: Map<string, string>): void {
-  let inPackageBlock = false;
-  let pendingName: string | undefined;
-
-  for (const rawLine of content.split("\n")) {
-    const line = rawLine.trim();
-    if (line === "[[package]]") {
-      inPackageBlock = true;
-      pendingName = undefined;
-      continue;
-    }
-    if (/^\[.*\]$/.test(line)) {
-      inPackageBlock = false;
-      continue;
-    }
-    if (!inPackageBlock) continue;
-
-    const nameMatch = /^name\s*=\s*"([^"]+)"/.exec(line);
-    if (nameMatch) {
-      pendingName = nameMatch[1].toLowerCase();
-      continue;
-    }
-    const versionMatch = /^version\s*=\s*"([^"]+)"/.exec(line);
-    if (versionMatch && pendingName && !versions.has(pendingName)) {
-      versions.set(pendingName, versionMatch[1]);
-    }
-  }
 }
 
 /**

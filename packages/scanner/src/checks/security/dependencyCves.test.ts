@@ -27,6 +27,9 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     mavenAllCoordinates: new Set(),
     nugetDependencies: new Map(),
     nugetAllCoordinates: new Set(),
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),
     ...overrides,
   };
 }
@@ -119,5 +122,72 @@ describe("dependencyCvesCheck", () => {
     const findings = await dependencyCvesCheck.run({ repo: fakeRepo() });
 
     expect(findings[0].detail).toBe("OSV.dev lists: GHSA-known (patched in 5.1.16), GHSA-unknown.");
+  });
+
+  it("queries crates.io for a Cargo.lock-resolved dependency at confidence 0.9", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "time", version: "0.2.22", vulnerabilities: [{ id: "RUSTSEC-2020-0071", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        cargoDependencies: new Map([["time", "0.2.22"]]),
+        cargoHasLockfile: true,
+      }),
+    });
+
+    expect(queryOsvForDependenciesMock).toHaveBeenCalledWith(expect.anything(), "crates.io");
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("security.dependency-cves:crates.io:time@0.2.22");
+    expect(findings[0].confidence).toBe(0.9);
+    expect(findings[0].detail).toBe("OSV.dev lists: RUSTSEC-2020-0071.");
+  });
+
+  it("lowers confidence and adds a note when no Cargo.lock was found (manifest-only exact pin)", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "time", version: "0.2.22", vulnerabilities: [{ id: "RUSTSEC-2020-0071", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        cargoDependencies: new Map([["time", "0.2.22"]]),
+        cargoHasLockfile: false,
+      }),
+    });
+
+    expect(findings[0].confidence).toBe(0.5);
+    expect(findings[0].detail).toContain("No Cargo.lock found");
+  });
+
+  it("emits a cargo-coverage-note finding when fewer directly-declared deps resolved than were seen", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        cargoDependencies: new Map([["once_cell", "1.19.0"]]),
+        cargoResolutionCoverage: { resolved: 1, total: 3 },
+      }),
+    });
+
+    const note = findings.find((f) => f.id === "security.dependency-cves:cargo-coverage-note");
+    expect(note).toBeDefined();
+    expect(note?.detail).toContain("Resolved 1 of 3");
+  });
+
+  it("does not emit a cargo-coverage-note when every directly-declared dependency resolved", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        cargoDependencies: new Map([["once_cell", "1.19.0"]]),
+        cargoResolutionCoverage: { resolved: 1, total: 1 },
+      }),
+    });
+
+    expect(findings.some((f) => f.id === "security.dependency-cves:cargo-coverage-note")).toBe(false);
   });
 });

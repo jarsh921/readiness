@@ -9,6 +9,7 @@ import {
   computePythonSentryScaffold,
   computeMavenSentryDependencyInsert,
   computeDotnetSentryDependencyInsert,
+  computeCargoSentryDependencyInsert,
 } from "./addSentryScaffold.js";
 import { computeCiWorkflowFile } from "./addCiPipelineScaffold.js";
 import { CI_CONFIG_GLOBS } from "../checks/reliability/ciPipeline.js";
@@ -116,9 +117,16 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
   const requirementsRaw = await repo.readFile("requirements.txt");
   const pomRaw = await repo.readFile("pom.xml");
   const csprojFiles = await repo.glob(["**/*.csproj"]);
+  const cargoTomlFiles = await repo.glob(["**/Cargo.toml"]);
 
-  if (packageJsonRaw === undefined && requirementsRaw === undefined && pomRaw === undefined && csprojFiles.length === 0) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected in the repo" };
+  if (
+    packageJsonRaw === undefined &&
+    requirementsRaw === undefined &&
+    pomRaw === undefined &&
+    csprojFiles.length === 0 &&
+    cargoTomlFiles.length === 0
+  ) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET/Rust) detected in the repo" };
   }
 
   const files: string[] = [];
@@ -186,6 +194,35 @@ async function computeSentryScaffoldFix(repo: RepoHandle, changedFiles: FixedFil
     }
   } else if (csprojFiles.length > 1) {
     partialReasons.push(`found ${csprojFiles.length} .csproj files — can't safely guess which project is the web app; add the Sentry.AspNetCore PackageReference manually`);
+  }
+
+  if (cargoTomlFiles.length > 0) {
+    // Same ambiguity policy as applySentryScaffoldFix's real-fs twin: a
+    // single Cargo.toml is unambiguous; a workspace targets its root only
+    // if that root itself declares [dependencies] (a real crate, not a
+    // pure virtual workspace manifest), otherwise declines.
+    let target: string | undefined;
+    if (cargoTomlFiles.length === 1) {
+      target = cargoTomlFiles[0];
+    } else if (cargoTomlFiles.includes("Cargo.toml")) {
+      const rootContent = (await repo.readFile("Cargo.toml")) ?? "";
+      if (/^\[dependencies\]$/m.test(rootContent)) target = "Cargo.toml";
+    }
+
+    if (target) {
+      const cargoTomlRaw = (await repo.readFile(target)) ?? "";
+      const cargoResult = computeCargoSentryDependencyInsert(cargoTomlRaw);
+      if (cargoResult.applicable) {
+        setChangedFile(changedFiles, target, cargoResult.newContent);
+        files.push(target);
+      } else if (cargoResult.reason !== "a sentry dependency already appears in this Cargo.toml") {
+        partialReasons.push(`${target}: ${cargoResult.reason}`);
+      }
+    } else if (cargoTomlFiles.length > 1) {
+      partialReasons.push(
+        `found ${cargoTomlFiles.length} Cargo.toml files (a workspace) with no root [dependencies] table — can't safely guess which member crate is the entry point; add the sentry crate manually`,
+      );
+    }
   }
 
   if (files.length === 0) {

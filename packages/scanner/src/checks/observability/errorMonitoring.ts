@@ -18,13 +18,15 @@ export const errorMonitoringCheck: Check = {
     const pipDetected = ecosystems.includes("pip");
     const mavenDetected = ecosystems.includes("maven");
     const dotnetDetected = ecosystems.includes("dotnet");
-    const hasSupportedEcosystem = npmDetected || pipDetected || mavenDetected || dotnetDetected;
+    const cargoDetected = ecosystems.includes("cargo");
+    const hasSupportedEcosystem = npmDetected || pipDetected || mavenDetected || dotnetDetected || cargoDetected;
 
     const guidanceParts: string[] = [];
     if (npmDetected) guidanceParts.push("scaffold Sentry config files and add @sentry/nextjs to package.json (then run npm install and set a real DSN)");
     if (pipDetected) guidanceParts.push("add sentry-sdk to requirements.txt and a sentry_init.py you call once at startup (then set a real DSN)");
     if (mavenDetected) guidanceParts.push("add the io.sentry:sentry dependency to pom.xml (you'll still need to call Sentry.init() yourself and set a real DSN)");
     if (dotnetDetected) guidanceParts.push("add the Sentry.AspNetCore PackageReference to your web project's .csproj (you'll still need to call UseSentry() in Program.cs yourself and set a real DSN)");
+    if (cargoDetected) guidanceParts.push("add the sentry crate to Cargo.toml (you'll still need to call sentry::init() yourself in main() and set a real DSN)");
 
     return [
       {

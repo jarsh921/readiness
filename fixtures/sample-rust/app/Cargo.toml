@@ -1,0 +1,9 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = "1.0"
+once_cell = "=1.19.0"
+helper = { path = "../helper" }

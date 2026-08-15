@@ -72,6 +72,12 @@ describe("computeCiWorkflowFile (pure)", () => {
     expect(workflow?.content).toContain("dotnet test MyApp.sln --no-build");
   });
 
+  it("builds a cargo job pointing at the discovered Cargo.toml path", () => {
+    const workflow = computeCiWorkflowFile({ hasNpm: false, hasNpmLockfile: false, npmScripts: {}, pipHasPytest: false, cargoTomlPath: "Cargo.toml" });
+    expect(workflow?.content).toContain("cargo build --locked --manifest-path Cargo.toml");
+    expect(workflow?.content).toContain("cargo test --locked --manifest-path Cargo.toml");
+  });
+
   it("builds one job per detected ecosystem in a single workflow", () => {
     const workflow = computeCiWorkflowFile({
       hasNpm: true,
@@ -81,11 +87,13 @@ describe("computeCiWorkflowFile (pure)", () => {
       pipHasPytest: true,
       pomPath: "pom.xml",
       dotnetProjectPath: "MyApp.csproj",
+      cargoTomlPath: "Cargo.toml",
     });
     expect(workflow?.content).toContain("npm:");
     expect(workflow?.content).toContain("python:");
     expect(workflow?.content).toContain("maven:");
     expect(workflow?.content).toContain("dotnet:");
+    expect(workflow?.content).toContain("cargo:");
   });
 });
 
@@ -153,6 +161,18 @@ describe("applyCiPipelineFix (real disk)", () => {
     const content = await readFile(join(dir, ".github", "workflows", "ci.yml"), "utf-8");
     expect(content).toContain("pip install -r api/requirements.txt");
     expect(content).toContain("pytest");
+  });
+
+  it("finds a Cargo.toml and scaffolds a cargo job", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-"));
+    await writeFile(join(dir, "Cargo.toml"), '[package]\nname = "app"\n', "utf-8");
+
+    const result = await applyCiPipelineFix({ repoRoot: dir, dryRun: false });
+
+    expect(result.applied).toBe(true);
+    const content = await readFile(join(dir, ".github", "workflows", "ci.yml"), "utf-8");
+    expect(content).toContain("cargo build --locked --manifest-path Cargo.toml");
+    expect(content).toContain("cargo test --locked --manifest-path Cargo.toml");
   });
 
   it("skips node_modules and other build-output dirs while searching for a nested manifest", async () => {

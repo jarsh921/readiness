@@ -2,7 +2,7 @@ export type Severity = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
-export type Ecosystem = "npm" | "pip" | "maven" | "dotnet";
+export type Ecosystem = "npm" | "pip" | "maven" | "dotnet" | "cargo";
 
 export interface Finding {
   /** stable per-instance id: `${checkId}:${locatorHash}` */
@@ -145,6 +145,14 @@ export interface RepoHandle {
   nugetResolutionCoverage?: { resolved: number; total: number };
   /** ALL NuGet package names seen (Include= values), resolved or not — for presence checks */
   nugetAllCoordinates: Set<string>;
+  /** parsed from Cargo.lock (preferred, fully resolved) or Cargo.toml exact `=X.Y.Z` pins as a fallback; crate name -> version */
+  cargoDependencies: Map<string, string>;
+  /** true when at least one Cargo.lock was found and used to resolve cargoDependencies — mirrors npm's package-lock.json-presence confidence split. Cargo.lock can live anywhere in a workspace (unlike npm's root-only package-lock.json), so this can't be a cheap single readFile() the way npm's check is; it's precomputed here since the parser already globs for it. */
+  cargoHasLockfile: boolean;
+  /** for Cargo: how many declared dependencies had a resolvable literal version vs. total seen */
+  cargoResolutionCoverage?: { resolved: number; total: number };
+  /** ALL crate names seen (Cargo.toml [dependencies]/[dev-dependencies]/[build-dependencies] plus Cargo.lock), resolved or not — for presence checks */
+  cargoAllCoordinates: Set<string>;
 }
 
 /** Minimal contract every repo parser (Python/Maven/ecosystem detection) needs — local-fs, zip-backed, and (future) GitHub-backed readers all implement just this. */

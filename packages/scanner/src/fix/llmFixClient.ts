@@ -440,10 +440,11 @@ const TEST_CONVENTION_HINT: Record<Ecosystem, string> = {
   pip: "a test_*.py file (pytest convention) placed near what it tests or under a tests/ directory matching this repo's layout.",
   maven: "a JUnit test class under src/test/java, mirroring the package of the class under test.",
   // Unreachable today — writeTestSuiteFix.ts's ensureTestFramework declines
-  // every dotnet finding before this prompt is ever built (see its comment
-  // for why). Filled in anyway so this Record stays exhaustive over
+  // every dotnet/cargo finding before this prompt is ever built (see its
+  // comment for why). Filled in anyway so this Record stays exhaustive over
   // Ecosystem, and so it's ready if that decline is ever lifted.
   dotnet: "an xUnit test class under a *.Tests project, named <ClassUnderTest>Tests.cs, mirroring the namespace of the class under test.",
+  cargo: "a #[cfg(test)] mod tests block in the same file as the code under test (the idiomatic Rust convention), or a tests/*.rs integration test file for testing the crate's public API from outside.",
 };
 
 // Fixed across every finding this runs against (never interpolates

@@ -17,6 +17,8 @@ export interface ComputeCiWorkflowInput {
   pomPath?: string;
   /** First .sln found (recursive), falling back to the first .csproj if no .sln exists. Undefined means no .NET project detected. Unlike the Sentry-scaffold fix's "decline on ambiguity" posture, guessing one project/solution here is low-stakes — it only shapes an editable CI YAML suggestion, not a silent source-file mutation. */
   dotnetProjectPath?: string;
+  /** First Cargo.toml found (recursive, same reasoning as dotnetProjectPath — a workspace root works fine as --manifest-path regardless of which member ends up being the "real" entry point, unlike the Sentry-scaffold fix's stricter posture). Undefined means no Rust project detected. */
+  cargoTomlPath?: string;
 }
 
 export interface CiWorkflowFile {
@@ -35,6 +37,7 @@ export function computeCiWorkflowFile(input: ComputeCiWorkflowInput): CiWorkflow
   if (input.requirementsPath) jobs.push(buildPipJob(input.requirementsPath, input.pipHasPytest));
   if (input.pomPath) jobs.push(buildMavenJob(input.pomPath));
   if (input.dotnetProjectPath) jobs.push(buildDotnetJob(input.dotnetProjectPath));
+  if (input.cargoTomlPath) jobs.push(buildCargoJob(input.cargoTomlPath));
   if (jobs.length === 0) return undefined;
 
   const content = `name: CI\n\non:\n  push:\n    branches: [main, master]\n  pull_request:\n\njobs:\n${jobs.join("\n")}\n`;
@@ -88,6 +91,16 @@ function buildDotnetJob(projectPath: string): string {
   return ["  dotnet:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
 }
 
+export function buildCargoJob(cargoTomlPath: string): string {
+  const steps = [
+    "      - uses: actions/checkout@v4",
+    "      - uses: dtolnay/rust-toolchain@stable",
+    `      - run: cargo build --locked --manifest-path ${cargoTomlPath}`,
+    `      - run: cargo test --locked --manifest-path ${cargoTomlPath}`,
+  ];
+  return ["  cargo:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+}
+
 export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixResult> {
   const checkId = "reliability.missing-ci-pipeline";
 
@@ -107,10 +120,11 @@ export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixRe
   const pipHasPytest = requirementsPath ? /pytest/i.test(await readFile(join(opts.repoRoot, requirementsPath), "utf-8").catch(() => "")) : false;
   const pomPath = await findFirst(opts.repoRoot, (name) => name === "pom.xml");
   const dotnetProjectPath = (await findFirst(opts.repoRoot, (name) => name.endsWith(".sln"))) ?? (await findFirst(opts.repoRoot, (name) => name.endsWith(".csproj")));
+  const cargoTomlPath = await findFirst(opts.repoRoot, (name) => name === "Cargo.toml");
 
-  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath });
+  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath, cargoTomlPath });
   if (!workflow) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected" };
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET/Rust) detected" };
   }
 
   if (!opts.dryRun) {

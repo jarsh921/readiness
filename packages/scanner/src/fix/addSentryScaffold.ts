@@ -8,6 +8,7 @@ export const SENTRY_VERSION = "^8.0.0";
 export const PYTHON_SENTRY_SDK_SPEC = "sentry-sdk>=2.0.0";
 export const JAVA_SENTRY_VERSION = "7.14.0";
 export const DOTNET_SENTRY_VERSION = "4.13.0";
+export const CARGO_SENTRY_VERSION = "0.34";
 
 export const PYTHON_SENTRY_INIT_SNIPPET = `import os
 import sentry_sdk
@@ -80,9 +81,10 @@ export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<F
   const hasRequirements = await exists(join(opts.repoRoot, "requirements.txt"));
   const hasPom = await exists(join(opts.repoRoot, "pom.xml"));
   const csprojFiles = await findAllCsproj(opts.repoRoot);
+  const cargoTomlFiles = await findAllCargoToml(opts.repoRoot);
 
-  if (!hasPackageJson && !hasRequirements && !hasPom && csprojFiles.length === 0) {
-    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET) detected in the repo" };
+  if (!hasPackageJson && !hasRequirements && !hasPom && csprojFiles.length === 0 && cargoTomlFiles.length === 0) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET/Rust) detected in the repo" };
   }
 
   const files: string[] = [];
@@ -159,6 +161,40 @@ export async function applySentryScaffoldFix(opts: ApplyFixesOptions): Promise<F
     // one is the actual web app entry point isn't something file names
     // alone can safely determine.
     partialReasons.push(`found ${csprojFiles.length} .csproj files — can't safely guess which project is the web app; add the Sentry.AspNetCore PackageReference manually`);
+  }
+
+  if (cargoTomlFiles.length > 0) {
+    // A single-crate repo (one Cargo.toml) is unambiguous. A Cargo
+    // workspace usually has several member crates plus a root Cargo.toml —
+    // if that root itself declares [dependencies] (i.e. it's a real crate,
+    // not a pure virtual workspace manifest with only a [workspace] table),
+    // it's the safe, conventional place to add a dependency any member can
+    // then use, same reasoning as targeting the one .csproj when there's
+    // only one. Otherwise — a pure virtual workspace root, or more than one
+    // real crate and no obvious entry point — decline rather than guess
+    // which member crate actually runs.
+    let target: string | undefined;
+    if (cargoTomlFiles.length === 1) {
+      target = cargoTomlFiles[0];
+    } else if (cargoTomlFiles.includes("Cargo.toml")) {
+      const rootContent = await readFile(join(opts.repoRoot, "Cargo.toml"), "utf-8").catch(() => "");
+      if (/^\[dependencies\]$/m.test(rootContent)) target = "Cargo.toml";
+    }
+
+    if (target) {
+      const cargoTomlRaw = await readFile(join(opts.repoRoot, target), "utf-8").catch(() => "");
+      const cargoResult = computeCargoSentryDependencyInsert(cargoTomlRaw);
+      if (cargoResult.applicable) {
+        writes.push({ path: target, content: cargoResult.newContent });
+        files.push(target);
+      } else if (cargoResult.reason !== "a sentry dependency already appears in this Cargo.toml") {
+        partialReasons.push(`${target}: ${cargoResult.reason}`);
+      }
+    } else if (cargoTomlFiles.length > 1) {
+      partialReasons.push(
+        `found ${cargoTomlFiles.length} Cargo.toml files (a workspace) with no root [dependencies] table — can't safely guess which member crate is the entry point; add the sentry crate manually`,
+      );
+    }
   }
 
   if (files.length === 0) {
@@ -302,6 +338,41 @@ export function computeDotnetSentryDependencyInsert(csprojContent: string): Dotn
   const insertAt = match.index + match[0].length;
   const referenceLine = `\n    <PackageReference Include="Sentry.AspNetCore" Version="${DOTNET_SENTRY_VERSION}" />`;
   const newContent = csprojContent.slice(0, insertAt) + referenceLine + csprojContent.slice(insertAt);
+  return { applicable: true, newContent };
+}
+
+export interface CargoSentryDependencyResult {
+  applicable: boolean;
+  reason?: string;
+  newContent: string;
+}
+
+/**
+ * Pure — no I/O. Additive-only: inserts a `sentry = "X.Y"` line right after
+ * the first literal `[dependencies]` table header, same "safe, minimal,
+ * decline rather than guess" contract as computeMavenSentryDependencyInsert
+ * above — a regex match, not a real TOML parse, so a Cargo.toml with no
+ * top-level [dependencies] table (a pure virtual workspace manifest, or a
+ * crate with only dev/build dependencies) declines rather than risk
+ * inserting somewhere wrong. Deliberately doesn't scaffold an actual
+ * sentry::init() call anywhere — same "don't guess business/app structure"
+ * posture as the Java/`.NET paths, and a stray .rs file isn't even
+ * guaranteed to compile in unless declared via a `mod` statement, so there's
+ * no safe default entry point to write one into either.
+ */
+export function computeCargoSentryDependencyInsert(cargoTomlContent: string): CargoSentryDependencyResult {
+  if (/sentry/i.test(cargoTomlContent)) {
+    return { applicable: false, reason: "a sentry dependency already appears in this Cargo.toml", newContent: cargoTomlContent };
+  }
+
+  const match = /^\[dependencies\]$/m.exec(cargoTomlContent);
+  if (!match) {
+    return { applicable: false, reason: "no [dependencies] table found in this Cargo.toml — add the sentry crate manually", newContent: cargoTomlContent };
+  }
+
+  const insertAt = match.index + match[0].length;
+  const dependencyLine = `\nsentry = "${CARGO_SENTRY_VERSION}"`;
+  const newContent = cargoTomlContent.slice(0, insertAt) + dependencyLine + cargoTomlContent.slice(insertAt);
   return { applicable: true, newContent };
 }
 
@@ -449,6 +520,34 @@ async function findAllCsproj(root: string): Promise<string[]> {
         if (SKIP_DIRS.has(entry.name)) continue;
         await walk(join(dir, entry.name), entryRelative, depth + 1);
       } else if (entry.name.endsWith(".csproj")) {
+        found.push(entryRelative);
+      }
+    }
+  }
+  await walk(root, "", 0);
+  return found;
+}
+
+// Same bounded breadth-limited walk as findAllCsproj, matching Cargo.toml
+// instead — needed for the same reason: a Cargo workspace commonly has
+// several member crates' Cargo.toml files, and knowing there's more than
+// one (vs. exactly one, safe to guess) is the whole ambiguity decision.
+async function findAllCargoToml(root: string): Promise<string[]> {
+  const found: string[] = [];
+  async function walk(dir: string, relative: string, depth: number): Promise<void> {
+    if (depth > MAX_DEPTH) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        await walk(join(dir, entry.name), entryRelative, depth + 1);
+      } else if (entry.name === "Cargo.toml") {
         found.push(entryRelative);
       }
     }

@@ -3,6 +3,7 @@ import { parseLockfileResolvedVersions } from "./lockfile.js";
 import { parsePythonRequirements } from "./pythonManifest.js";
 import { parseMavenDependencies } from "./mavenManifest.js";
 import { parseNugetDependencies } from "./nugetManifest.js";
+import { parseCargoDependencies } from "./cargoManifest.js";
 
 /** The one place that assembles a full RepoHandle from any RepoReader — local fs, zip upload, or (future) GitHub. */
 export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: string): Promise<RepoHandle> {
@@ -25,6 +26,12 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     coverage: nugetResolutionCoverage,
     allCoordinates: nugetAllCoordinates,
   } = await parseNugetDependencies(reader);
+  const {
+    dependencies: cargoDependencies,
+    hasLockfile: cargoHasLockfile,
+    coverage: cargoResolutionCoverage,
+    allCoordinates: cargoAllCoordinates,
+  } = await parseCargoDependencies(reader);
 
   return {
     ...reader,
@@ -38,6 +45,10 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     nugetDependencies,
     nugetResolutionCoverage,
     nugetAllCoordinates,
+    cargoDependencies,
+    cargoHasLockfile,
+    cargoResolutionCoverage,
+    cargoAllCoordinates,
   };
 }
 

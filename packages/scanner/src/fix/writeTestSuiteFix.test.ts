@@ -38,7 +38,9 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     mavenAllCoordinates: new Set(),
     nugetDependencies: new Map(),
     nugetAllCoordinates: new Set(),
-    ...overrides,
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),    ...overrides,
   };
 }
 

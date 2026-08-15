@@ -25,6 +25,9 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
     mavenAllCoordinates: new Set(),
     nugetDependencies: new Map(),
     nugetAllCoordinates: new Set(),
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),
   };
 }
 
