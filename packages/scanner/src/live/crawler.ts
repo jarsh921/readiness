@@ -4,6 +4,25 @@ import { localLaunchOptions, type ChromiumLaunch } from "./launchChromium.js";
 import { axeSource } from "./axeSource.js";
 
 const DEFAULT_MAX_PAGES = 25;
+// Wall-clock ceiling on the whole crawl loop, independent of maxPages — a
+// page-count cap alone doesn't bound total time once each page can itself
+// take up to ~28s (15s nav + 3s hydration wait + 10s axe). Found live:
+// apps/hosted's /api/scan route (maxDuration=60) hit a hard
+// FUNCTION_INVOCATION_TIMEOUT on osmedicalequipcare.com — a real ~15-page
+// site — the same day the networkidle wait below was added, with zero
+// results returned (strictly worse than the under-reporting it fixed).
+// 35s leaves headroom under that 60s ceiling for cold Chromium launch
+// (included in this budget, not additional — the deadline is set before
+// chromium.launch() below) plus the lightweight header/CORS fetches that
+// run after this returns, plus worst-case per-page overshoot: once a page's
+// nav/wait/axe sequence has started, it isn't preemptible, so a single
+// pathological last page (15s nav + up to 10s axe) can still run past the
+// deadline by design — this budget is what bounds the *common* case, not a
+// hard guarantee against every possible overshoot. The CLI/local dashboard
+// have no such ceiling but gain nothing from an unbounded crawl either, so
+// the same default applies everywhere rather than threading a hosted-only
+// override through every caller.
+const DEFAULT_BUDGET_MS = 35_000;
 // Per-page axe-core run budget — bounds one slow/pathological page so it
 // can't blow past apps/hosted's Vercel maxDuration across a full crawl.
 const AXE_TIMEOUT_MS = 10_000;
@@ -59,8 +78,12 @@ export function isHoneypotLink(link: RawAnchor): boolean {
  * calls checkUrlIsSafeToCrawl() before ever reaching runScan, since that's
  * the only caller with an untrusted, public-facing input.
  */
-export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chromiumLaunch?: ChromiumLaunch } = {}): Promise<CrawlResult> {
+export async function crawlSite(
+  baseUrl: string,
+  opts: { maxPages?: number; budgetMs?: number; chromiumLaunch?: ChromiumLaunch } = {},
+): Promise<CrawlResult> {
   const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
+  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
   const origin = new URL(baseUrl).origin;
 
   const { launchOptions } = opts.chromiumLaunch ?? (await localLaunchOptions());
@@ -76,7 +99,7 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
 
     const queue: string[] = [normalize(baseUrl)];
 
-    while (queue.length > 0 && pages.length < maxPages) {
+    while (queue.length > 0 && pages.length < maxPages && Date.now() < deadline) {
       const url = queue.shift()!;
       if (visited.has(url)) continue;
       visited.add(url);
@@ -104,7 +127,13 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
         // page whose network never truly idles (persistent analytics/RUM
         // beacons, websockets) doesn't get marked as a failed navigation —
         // it just doesn't get the extra wait.
-        await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {});
+        // Playwright treats timeout:0 as "no timeout" (wait forever), not
+        // "don't wait" — skip the call entirely once budget is exhausted
+        // rather than passing 0 through.
+        const remainingBudgetMs = deadline - Date.now();
+        if (remainingBudgetMs > 0) {
+          await page.waitForLoadState("networkidle", { timeout: Math.min(3_000, remainingBudgetMs) }).catch(() => {});
+        }
 
         const links = await page
           .$$eval("a[href]", (anchors) =>
