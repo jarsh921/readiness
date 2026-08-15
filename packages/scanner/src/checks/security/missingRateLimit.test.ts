@@ -97,6 +97,13 @@ describe("missingRateLimitCheck — Python", () => {
     expect(findings).toEqual([]);
   });
 
+  it("flags an aiohttp RouteTableDef POST route with no rate-limit marker — regression for a real gap found live against scyto/ha-bluetooth-audio-manager", async () => {
+    const content = 'routes = web.RouteTableDef()\n\n@routes.post("/api/restart")\nasync def restart(request):\n    return web.json_response({"ok": True})\n';
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "api.py": content }), ["pip"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("api.py");
+  });
+
   it("does not flag a GET-only FastAPI route", async () => {
     const content = '@app.get("/status")\ndef status():\n    return {"ok": True}\n';
     const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));

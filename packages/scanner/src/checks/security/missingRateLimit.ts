@@ -21,9 +21,15 @@ const RATE_LIMIT_MARKER = /rate-limiter-flexible|express-rate-limit|@upstash\/ra
 // being written into a synthetic acme-ml-serving fixture, not a decorator
 // on any function in this file.
 const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py", "!**/benchmark/**", "!**/benchmarks/**"];
-// Covers both FastAPI's @app.post(...)/@router.post(...) and Flask's
-// methods=["POST"] shape in one pattern.
-const MUTATING_ROUTE_PY = /@(?:app|router)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
+// Covers FastAPI's @app.post(...)/@router.post(...), Flask's
+// methods=["POST"] shape, and aiohttp's RouteTableDef convention
+// (routes = web.RouteTableDef(); @routes.post(...)) in one pattern.
+// Confirmed live against a real repo (scyto/ha-bluetooth-audio-manager)
+// whose aiohttp-based web API — 10+ real @routes.post/@routes.put
+// endpoints controlling Bluetooth pairing/connection state, none
+// rate-limited — was entirely invisible to this check before "routes" was
+// added to the object-name alternation.
+const MUTATING_ROUTE_PY = /@(?:app|router|routes)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
 const RATE_LIMIT_MARKER_PY = /slowapi|flask[-_]limiter|django[-_]ratelimit|rate_limit|ratelimit|Limiter/i;
 
 const JAVA_GLOBS = ["**/*.java", "!**/target/**"];

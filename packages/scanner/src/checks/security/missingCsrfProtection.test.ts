@@ -109,6 +109,14 @@ describe("missingCsrfProtectionCheck — Python (absence-based, same shape as np
     const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "main.py": content }), ["pip"]));
     expect(findings).toEqual([]);
   });
+
+  it("flags a session-authenticated aiohttp RouteTableDef route with no CSRF marker — regression for a real gap found live against scyto/ha-bluetooth-audio-manager", async () => {
+    const content =
+      'routes = web.RouteTableDef()\n\n@routes.post("/api/set-adapter")\nasync def set_adapter(request):\n    user_id = request.session["user_id"]\n    return web.json_response({"ok": True})\n';
+    const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "api.py": content }), ["pip"]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("api.py");
+  });
 });
 
 describe("missingCsrfProtectionCheck — Java/Spring (explicit-disable, inverted shape)", () => {

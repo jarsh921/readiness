@@ -14,11 +14,14 @@ const MUTATING_EXPORT = /export\s+(async\s+)?function\s+(POST|PUT|DELETE|PATCH)\
 const SESSION_COOKIE_AUTH = /cookies\(\)|req\.cookies|getServerSession|next-auth/i;
 const CSRF_MARKER = /csrf|csrfToken|sameSite|next-csrf|csrf-csrf|edge-csrf/i;
 
-// Flask/FastAPI have no built-in CSRF protection (unlike Django/Spring
-// Security, which enable it by default — see the maven branch below), so
-// this ecosystem uses the exact same absence-based shape as npm.
+// Flask/FastAPI/aiohttp have no built-in CSRF protection (unlike Django/
+// Spring Security, which enable it by default — see the maven branch
+// below), so this ecosystem uses the exact same absence-based shape as npm.
+// "routes" covers aiohttp's RouteTableDef convention alongside FastAPI's
+// app/router and Flask's methods=[...] — see missingRateLimit.ts's
+// identical pattern for the real repo this was confirmed against.
 const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py"];
-const MUTATING_ROUTE_PY = /@(?:app|router)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
+const MUTATING_ROUTE_PY = /@(?:app|router|routes)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
 const SESSION_AUTH_PY = /request\.session|session\[/i;
 
 // Spring Security enables CSRF protection by DEFAULT for session-based auth
