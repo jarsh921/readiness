@@ -11,7 +11,16 @@ const PAGES_ROUTER_GLOBS = ["pages/api/**/*.ts", "pages/api/**/*.js"];
 const MUTATING_EXPORT = /export\s+(async\s+)?function\s+(POST|PUT|DELETE|PATCH)\b/;
 const RATE_LIMIT_MARKER = /rate-limiter-flexible|express-rate-limit|@upstash\/ratelimit|@vercel\/firewall|ratelimit|rateLimit/i;
 
-const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py"];
+// benchmark/**, benchmarks/**: these commonly contain scripts that
+// *generate* synthetic fixture repos by writing out route-decorator-shaped
+// text as Python string literals (e.g. a benchmark harness scaffolding a
+// fake FastAPI service to test against) — not real application code that
+// will ever run as a live route. Confirmed live against a real repo
+// (Perseus-Computing-LLC/perseus) whose benchmark/heavy/setup_mixed.py was
+// false-positiving on exactly this: an `"@app.post('/predict')\n"` string
+// being written into a synthetic acme-ml-serving fixture, not a decorator
+// on any function in this file.
+const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py", "!**/benchmark/**", "!**/benchmarks/**"];
 // Covers both FastAPI's @app.post(...)/@router.post(...) and Flask's
 // methods=["POST"] shape in one pattern.
 const MUTATING_ROUTE_PY = /@(?:app|router)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
