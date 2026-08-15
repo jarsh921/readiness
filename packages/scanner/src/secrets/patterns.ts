@@ -101,7 +101,17 @@ const ALLOWLIST_CONTEXT =
 // real Next.js site (falbor.xyz) that was false-positiving on exactly these
 // two — a bundled WebP decoder and a bundled base64 implementation, not
 // anything resembling an exposed credential.
-const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ|VP8|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz)/;
+//
+// A leading "/" means the value is a URL path, not a credential — no real
+// secret is ever formatted as a path (they're bare tokens/hashes, never
+// slash-delimited segments). A path is public by construction regardless of
+// how it got into the bundle: it's the literal address a fetch() call
+// requests, visible to anyone via the Network tab whether or not it also
+// happens to appear in the page/bundle source. Confirmed live against a
+// real Next.js site (streamvista.xyz) false-positiving on
+// "/api/sports/badges/<lz-string-compressed-query>" — a GET route with a
+// compressed/serialized query segment baked into the path, not a secret.
+const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ|VP8|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz|\/)/;
 
 const GENERIC_MIN_LENGTH = 32;
 const GENERIC_MIN_ENTROPY = 4.0;

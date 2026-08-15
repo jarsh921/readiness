@@ -127,4 +127,16 @@ describe("scanForSecrets — generic high-entropy fallback", () => {
     const matches = scanForSecrets(`const config = { content: "unrelated" };\nconst apiKey = "${csrfValue}";`);
     expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
   });
+
+  it("does not flag a URL path with a compressed/encoded query segment — regression for a real false positive found live against streamvista.xyz", () => {
+    const matches = scanForSecrets(
+      `fetch("/api/sports/badges/GwZg7AZpYEZgHCAjAJgCzrAThFlBWSUYAUwVmDW2nmAmD32FrWGHXbeAENgBjUgg5sSdTt0z1Rvdqyw8xAkpjJ8wAE3IpIIbiAgh1IPvsO4zMECgIUmfFFzBl4ReaIdNaYJ2NEQgA")`,
+    );
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("still flags a real-looking secret that doesn't start with a leading slash", () => {
+    const matches = scanForSecrets(`const apiKey = "${csrfValue}";`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
+  });
 });
