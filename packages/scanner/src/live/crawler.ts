@@ -11,18 +11,24 @@ const DEFAULT_MAX_PAGES = 25;
 // FUNCTION_INVOCATION_TIMEOUT on osmedicalequipcare.com — a real ~15-page
 // site — the same day the networkidle wait below was added, with zero
 // results returned (strictly worse than the under-reporting it fixed).
-// 35s leaves headroom under that 60s ceiling for cold Chromium launch
-// (included in this budget, not additional — the deadline is set before
-// chromium.launch() below) plus the lightweight header/CORS fetches that
-// run after this returns, plus worst-case per-page overshoot: once a page's
-// nav/wait/axe sequence has started, it isn't preemptible, so a single
-// pathological last page (15s nav + up to 10s axe) can still run past the
-// deadline by design — this budget is what bounds the *common* case, not a
-// hard guarantee against every possible overshoot. The CLI/local dashboard
-// have no such ceiling but gain nothing from an unbounded crawl either, so
-// the same default applies everywhere rather than threading a hosted-only
-// override through every caller.
-const DEFAULT_BUDGET_MS = 35_000;
+// 25s, not the more generous number this comment used to say — measured
+// live in production (apps/hosted's /api/scan, maxDuration=60) against
+// osmedicalequipcare.com: a 35s crawl budget produced a 54.4s total request
+// (real serverless overhead — cold Chromium launch, network RTT to the
+// target, the checks/serialization after this returns — adds roughly 20s
+// on top of the budgeted crawl time, not the few hundred ms local testing
+// suggested). That's too close to the 60s ceiling to trust under any real
+// variance. 25s leaves comfortable margin for that same ~20s of overhead
+// plus worst-case per-page overshoot: once a page's nav/wait/axe sequence
+// has started, it isn't preemptible, so a single pathological last page
+// (15s nav + up to 10s axe) can still run past the deadline by design —
+// this budget bounds the *common* case, not a hard guarantee against every
+// possible overshoot. The CLI/local dashboard have no such ceiling but
+// gain nothing from an unbounded crawl either, so the same default applies
+// everywhere rather than threading a hosted-only override through every
+// caller — it does mean a large/slow site may get a partial crawl even
+// when run locally.
+const DEFAULT_BUDGET_MS = 25_000;
 // Per-page axe-core run budget — bounds one slow/pathological page so it
 // can't blow past apps/hosted's Vercel maxDuration across a full crawl.
 const AXE_TIMEOUT_MS = 10_000;
