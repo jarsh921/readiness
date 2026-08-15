@@ -53,8 +53,22 @@ const KNOWN_PATTERNS: KnownPattern[] = [
 // suppressing those would hide a real leak. Symfony's default CSRF field
 // name is also just "_token" for the same reason and isn't covered by this
 // list — a real gap, not an oversight, given that tradeoff.
+//
+// <meta ... content="..."> covers third-party site-ownership-verification
+// tags: Google Search Console's google-site-verification, Bing's
+// msvalidate.01, Facebook's facebook-domain-verification, Pinterest's
+// p:domain_verify, Yandex's yandex-verification, and every other
+// security/analytics/SEO vendor's variant of the same pattern. These are
+// high-entropy, vendor-issued tokens placed directly in a public <meta>
+// tag specifically so a third-party crawler can verify domain ownership —
+// structurally public by construction (a <meta> tag can't be hidden from
+// anyone who views source), not a leak. Matches on the tag shape itself
+// rather than enumerating every vendor's specific meta name, since new
+// vendor tags appear often enough that a name-by-name list would always be
+// one step behind. Confirmed live against a real Next.js site
+// (seoloupe.com) false-positiving on GridinSoft's "gridinsoft-key" tag.
 const ALLOWLIST_CONTEXT =
-  /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry|csrf|xsrf|authenticity_token|requestverificationtoken)/i;
+  /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry|csrf|xsrf|authenticity_token|requestverificationtoken|<meta[^>]*\bcontent\s*=)/i;
 
 // Platform-issued resource IDs that are identifiers, not secrets: Vercel
 // deployment/project/team IDs (dpl_/prj_/team_), and similarly-shaped IDs

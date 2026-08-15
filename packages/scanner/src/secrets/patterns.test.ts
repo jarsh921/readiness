@@ -115,4 +115,16 @@ describe("scanForSecrets — generic high-entropy fallback", () => {
     );
     expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
   });
+
+  it("does not flag a third-party site-ownership-verification meta tag — regression for a real false positive found live against seoloupe.com", () => {
+    const matches = scanForSecrets(
+      `<meta name="gridinsoft-key" content="s1nqo34n6sommzwwyowq99wllo7nnc1hu6cjjjzovlhg09zrp0h3bhixayvmyuk5" />`,
+    );
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
+
+  it("still flags a real-looking secret that happens to also contain the literal substring 'content=' elsewhere in an unrelated line", () => {
+    const matches = scanForSecrets(`const config = { content: "unrelated" };\nconst apiKey = "${csrfValue}";`);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(true);
+  });
 });
