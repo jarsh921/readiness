@@ -91,6 +91,21 @@ export async function crawlSite(baseUrl: string, opts: { maxPages?: number; chro
       pages.push({ url, status });
 
       if (status >= 200 && status < 400) {
+        // Client-rendered SPAs (React/Vue/Vite, no SSR) are still mostly
+        // empty at domcontentloaded — confirmed live against
+        // osmedicalequipcare.com, whose real content (nav, hero, lazy/
+        // animated-in sections) only finishes mounting ~2.4s after
+        // domcontentloaded, growing from 34 to 43 links and roughly 4x the
+        // rendered text. Without this wait, link/form extraction and the
+        // axe-core accessibility scan below all run against that mostly-
+        // empty shell — not a false positive but a false *negative*: real
+        // issues on real content go completely unreported. Bounded and
+        // non-fatal (falls through with whatever's rendered so far) so a
+        // page whose network never truly idles (persistent analytics/RUM
+        // beacons, websockets) doesn't get marked as a failed navigation —
+        // it just doesn't get the extra wait.
+        await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {});
+
         const links = await page
           .$$eval("a[href]", (anchors) =>
             anchors.map((a) => {
