@@ -4,6 +4,8 @@ import { applyErrorBoundaryFix } from "./addErrorBoundary.js";
 import { applyEnvExampleFix } from "./addEnvExample.js";
 import { applySentryScaffoldFix } from "./addSentryScaffold.js";
 import { applyCiPipelineFix } from "./addCiPipelineScaffold.js";
+import { applyProcessCrashHandlerFix } from "./addProcessCrashHandler.js";
+import { applyNotFoundPageFix } from "./addNotFoundPage.js";
 
 export interface FixResult {
   checkId: string;
@@ -39,8 +41,9 @@ export interface ApplyFixesOptions {
 
 /**
  * Only ever called against a local --repo target — there's no write target
- * for a URL-only scan. Attempts the ~5 truly safe green fixes based on
- * which checkIds are present in the findings; everything else (CORS
+ * for a URL-only scan. Attempts the small set of truly safe green fixes
+ * based on which checkIds (or, for generic-error-page, which specific
+ * finding id) are present in the findings; everything else (CORS
  * tightening, CVE bumps, RLS policy content, timeout duration) has no fix
  * function at all and stays yellow/red by design.
  */
@@ -63,6 +66,15 @@ export async function applyFixes(findings: Finding[], opts: ApplyFixesOptions): 
   }
   if (checkIds.has("reliability.missing-ci-pipeline")) {
     results.push(await applyCiPipelineFix(opts));
+  }
+  if (checkIds.has("reliability.missing-process-crash-handler")) {
+    results.push(await applyProcessCrashHandlerFix(opts));
+  }
+  // Only the ":next" finding variant is fixable — see the matching comment
+  // in computeFixesForPR.ts for why this checks the actual finding id
+  // rather than just checkId presence like every case above it.
+  if (findings.some((f) => f.id === "functional.generic-error-page:next")) {
+    results.push(await applyNotFoundPageFix(opts));
   }
 
   return results;

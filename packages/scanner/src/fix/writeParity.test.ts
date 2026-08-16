@@ -72,11 +72,25 @@ describe("applyFixes (real disk) vs. computeFixesForPR (in-memory) write parity"
     dir = undefined;
   });
 
-  it("produce byte-identical content for all 5 fixable checks", async () => {
+  it("produce byte-identical content for all fixable checks", async () => {
     dir = await mkdtemp(join(tmpdir(), "readiness-fix-parity-"));
     await mkdir(join(dir, "app"), { recursive: true });
     await writeFile(join(dir, "next.config.js"), "module.exports = {};\n", "utf-8");
     await writeFile(join(dir, "package.json"), JSON.stringify({ name: "app" }), "utf-8");
+    await writeFile(join(dir, "server.js"), "const app = require('express')();\napp.listen(3000);", "utf-8");
+
+    const nextVariantFinding: Finding = {
+      id: "functional.generic-error-page:next",
+      checkId: "functional.generic-error-page",
+      domain: "functional",
+      title: "x",
+      detail: "x",
+      severity: 3,
+      confidence: 0.6,
+      applicability: 1,
+      remediationTier: "green",
+      remediation: { summary: "x", fixAvailable: true },
+    };
 
     const findings = [
       finding("security.missing-headers"),
@@ -84,6 +98,8 @@ describe("applyFixes (real disk) vs. computeFixesForPR (in-memory) write parity"
       finding("security.exposed-secrets", "environment variable (e.g. API_KEY)"),
       finding("observability.no-error-monitoring"),
       finding("reliability.missing-ci-pipeline"),
+      finding("reliability.missing-process-crash-handler"),
+      nextVariantFinding,
     ];
 
     // Snapshot the pre-fix repo state before either path mutates disk.

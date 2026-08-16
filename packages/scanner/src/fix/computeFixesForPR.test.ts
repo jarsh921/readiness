@@ -284,4 +284,80 @@ describe("computeFixesForPR", () => {
       expect(changedFiles).toHaveLength(0);
     });
   });
+
+  describe("process crash handler", () => {
+    it("appends the handler to the entry file found via package.json's main field", async () => {
+      const repo = fakeRepo({
+        "package.json": JSON.stringify({ main: "src/entry.js" }),
+        "src/entry.js": "const app = require('express')();\napp.listen(3000);",
+      });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("reliability.missing-process-crash-handler")], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: ["src/entry.js"] });
+      expect(changedFiles[0].newContent).toContain("uncaughtException");
+      expect(changedFiles[0].newContent).toContain("unhandledRejection");
+    });
+
+    it("falls back to a common candidate filename when main is missing", async () => {
+      const repo = fakeRepo({ "package.json": "{}", "server.js": "const app = require('express')();" });
+      const { changedFiles } = await computeFixesForPR([finding("reliability.missing-process-crash-handler")], repo);
+
+      expect(changedFiles[0].path).toBe("server.js");
+    });
+
+    it("skips with a clear reason when no entry file can be found", async () => {
+      const repo = fakeRepo({ "package.json": "{}" });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("reliability.missing-process-crash-handler")], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: false, skipped: true });
+      expect(fixResults[0].reason).toContain("couldn't determine the server's entry file");
+      expect(changedFiles).toHaveLength(0);
+    });
+  });
+
+  describe("not-found page (generic-error-page, Next.js variant only)", () => {
+    const nextVariantFinding: Finding = {
+      id: "functional.generic-error-page:next",
+      checkId: "functional.generic-error-page",
+      domain: "functional",
+      title: "No custom 404 page (app/not-found.tsx)",
+      detail: "x",
+      severity: 3,
+      confidence: 0.6,
+      applicability: 1,
+      remediationTier: "green",
+      remediation: { summary: "x", fixAvailable: true },
+    };
+
+    it("scaffolds src/app/not-found.tsx when a src/app dir is present", async () => {
+      const repo = fakeRepo({ "src/app/page.tsx": "x" });
+      const { fixResults, changedFiles } = await computeFixesForPR([nextVariantFinding], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: true, skipped: false, files: ["src/app/not-found.tsx"] });
+      expect(changedFiles[0].path).toBe("src/app/not-found.tsx");
+    });
+
+    it("falls back to app/not-found.tsx with no src/app dir", async () => {
+      const repo = fakeRepo({ "app/page.tsx": "x" });
+      const { changedFiles } = await computeFixesForPR([nextVariantFinding], repo);
+
+      expect(changedFiles[0].path).toBe("app/not-found.tsx");
+    });
+
+    it("skips when not-found.tsx already exists", async () => {
+      const repo = fakeRepo({ "app/not-found.tsx": "already here" });
+      const { fixResults, changedFiles } = await computeFixesForPR([nextVariantFinding], repo);
+
+      expect(fixResults[0]).toMatchObject({ applied: false, skipped: true, reason: "app/not-found.tsx already exists" });
+      expect(changedFiles).toHaveLength(0);
+    });
+
+    it("does not attempt a fix for the plain (non-Next.js) generic-error-page finding variant", async () => {
+      const repo = fakeRepo({ "app/page.tsx": "x" });
+      const { fixResults, changedFiles } = await computeFixesForPR([finding("functional.generic-error-page")], repo);
+
+      expect(fixResults).toHaveLength(0);
+      expect(changedFiles).toHaveLength(0);
+    });
+  });
 });

@@ -13,6 +13,9 @@ import {
 } from "./addSentryScaffold.js";
 import { computeCiWorkflowFile } from "./addCiPipelineScaffold.js";
 import { CI_CONFIG_GLOBS } from "../checks/reliability/ciPipeline.js";
+import { computeCrashHandlerInsertion } from "./addProcessCrashHandler.js";
+import { findServerEntryFileViaRepo } from "../util/findServerEntryFile.js";
+import { NOT_FOUND_PAGE_TEMPLATE } from "./addNotFoundPage.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
@@ -56,6 +59,16 @@ export async function computeFixesForPR(findings: Finding[], repo: RepoHandle): 
   }
   if (checkIds.has("reliability.missing-ci-pipeline")) {
     fixResults.push(await computeCiPipelineFix(repo, changedFiles));
+  }
+  if (checkIds.has("reliability.missing-process-crash-handler")) {
+    fixResults.push(await computeProcessCrashHandlerFix(repo, changedFiles));
+  }
+  // Only the ":next" finding variant is fixable (the plain ":404" variant
+  // covers every other framework, which has no fixed scaffold convention to
+  // target) — checked against the actual finding id present, not just
+  // checkId presence, unlike every dispatch above this one.
+  if (findings.some((f) => f.id === "functional.generic-error-page:next")) {
+    fixResults.push(await computeNotFoundPageFix(repo, changedFiles));
   }
 
   return { fixResults, changedFiles };
@@ -273,6 +286,41 @@ async function computeCiPipelineFix(repo: RepoHandle, changedFiles: FixedFile[])
 
   changedFiles.push({ path: workflow.path, newContent: workflow.content });
   return { checkId, files: [workflow.path], applied: true, skipped: false };
+}
+
+async function computeProcessCrashHandlerFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const checkId = "reliability.missing-process-crash-handler";
+
+  const target = await findServerEntryFileViaRepo(repo);
+  if (!target) {
+    return {
+      checkId,
+      files: [],
+      applied: false,
+      skipped: true,
+      reason: 'couldn\'t determine the server\'s entry file (checked package.json\'s "main" and common filenames) — add the handler manually to wherever your server starts',
+    };
+  }
+
+  const existingContent = (await currentContent(repo, changedFiles, target))!;
+  const { newContent } = computeCrashHandlerInsertion(existingContent);
+  setChangedFile(changedFiles, target, newContent);
+
+  return { checkId, files: [target], applied: true, skipped: false };
+}
+
+async function computeNotFoundPageFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const checkId = "functional.generic-error-page";
+
+  const hasSrcApp = (await repo.glob(["src/app/**"])).length > 0;
+  const target = hasSrcApp ? "src/app/not-found.tsx" : "app/not-found.tsx";
+
+  if ((await currentContent(repo, changedFiles, target)) !== undefined) {
+    return { checkId, files: [target], applied: false, skipped: true, reason: `${target} already exists` };
+  }
+
+  changedFiles.push({ path: target, newContent: NOT_FOUND_PAGE_TEMPLATE });
+  return { checkId, files: [target], applied: true, skipped: false };
 }
 
 function readNpmScriptsFromRaw(packageJsonRaw: string): Record<string, string> {

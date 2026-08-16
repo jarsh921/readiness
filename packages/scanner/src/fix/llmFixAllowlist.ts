@@ -1,21 +1,30 @@
 /**
  * checkIds eligible for LLM-generated fixes (packages/scanner/src/fix/generateLlmFix.ts).
  * Most checks here have a concrete `locator.file` pointing at real repo
- * source, directly groundable for a code edit. Four
+ * source, directly groundable for a code edit. Six
  * (LLM_FIXABLE_WITHOUT_FILE_LOCATOR, below) don't — see its own comment.
  * Deliberately excluded, not just omitted:
  *
- * - security.missing-rls: needs schema/business-logic knowledge (which
- *   tables, what the authorization model should be) that the scanner never
- *   has — a guessed policy is worse than no policy. Unlike CORS below, this
- *   isn't "ask one question and unblock" — a real answer here is a full
- *   authorization model across potentially many tables, too much to safely
- *   extract from a PR-comment reply and turn into security-critical policy
- *   code. Stays manual.
+ * - security.missing-rls, reliability.in-memory-session-store: both need
+ *   real infrastructure/business knowledge the scanner never has (which
+ *   tables and authorization model; which Redis/Postgres/etc. the app
+ *   actually has available) — a guessed answer risks being worse than no
+ *   fix. Unlike CORS below, this isn't "ask one question and unblock" —
+ *   stays manual.
+ * - functional.missing-compression: not application code in the general
+ *   case — usually a CDN/server config setting outside the repo entirely.
+ *   Nothing here to safely template or hand to an LLM.
  * - security.missing-headers, reliability.missing-error-boundary,
  *   security.exposed-secrets, observability.no-error-monitoring,
- *   reliability.missing-ci-pipeline: already covered by deterministic fixes
- *   (computeFixesForPR.ts) — free today, no LLM call needed.
+ *   reliability.missing-ci-pipeline, reliability.missing-process-crash-handler:
+ *   already covered by deterministic fixes (computeFixesForPR.ts) — free
+ *   today, no LLM call needed.
+ * - functional.generic-error-page: PARTIALLY covered by a deterministic
+ *   fix — only the Next.js-specific finding variant (id ending ":next")
+ *   gets one; every other framework has no fixed scaffold convention to
+ *   target and stays manual (yellow) rather than being handed to an LLM,
+ *   since "add a 404 page matching your design" needs visual/brand
+ *   judgment a code-only fix can't safely make.
  * - functional.missing-test-coverage: NOT excluded, but deliberately not
  *   in this allowlist either — it has no locator.file at all (repo-wide,
  *   not tied to one file) so generateLlmFix.ts's rewrite-one-file contract
@@ -40,6 +49,8 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
   "functional.form-no-validation",
   "accessibility.axe-violations",
   "security.cors-misconfig",
+  "security.insecure-cookies",
+  "functional.console-errors",
 ]);
 
 /**
@@ -60,10 +71,17 @@ export const LLM_FIXABLE_CHECK_IDS: ReadonlySet<string> = new Set([
  * source). FIX_SYSTEM_PROMPT's "never fabricate a plausible-sounding value"
  * instruction (llmFixClient.ts) exists specifically so this doesn't invent a
  * domain name instead of asking.
+ *
+ * security.insecure-cookies and functional.console-errors are the same
+ * shape as broken-links/form-no-validation — no ambiguous business decision
+ * to ask about, just "find where this is set/thrown and fix it," which the
+ * model's read_file/list_files exploration is well suited for.
  */
 export const LLM_FIXABLE_WITHOUT_FILE_LOCATOR: ReadonlySet<string> = new Set([
   "functional.broken-links",
   "functional.form-no-validation",
   "accessibility.axe-violations",
   "security.cors-misconfig",
+  "security.insecure-cookies",
+  "functional.console-errors",
 ]);

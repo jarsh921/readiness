@@ -42,12 +42,22 @@ describe("missingProcessCrashHandlerCheck", () => {
     expect(findings).toEqual([]);
   });
 
-  it("flags express with no handler anywhere in the repo", async () => {
+  it("flags express with no handler anywhere in the repo, as a fixable (green) finding pointing at the detected entry file", async () => {
     const findings = await missingProcessCrashHandlerCheck.run(
       baseInput(fakeRepo({ dependencies: { express: "^4.19.0" } }, { "server.js": "const app = express(); app.listen(3000);" })),
     );
     expect(findings).toHaveLength(1);
     expect(findings[0].title).toBe("No global uncaughtException/unhandledRejection handler");
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].locator?.file).toBe("server.js");
+    expect(findings[0].id).toBe("reliability.missing-process-crash-handler:server.js");
+  });
+
+  it("falls back to package.json as the locator when no entry file can be found", async () => {
+    const findings = await missingProcessCrashHandlerCheck.run(baseInput(fakeRepo({ dependencies: { express: "^4.19.0" } }, {})));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("package.json");
   });
 
   it("finds nothing when a handler is present", async () => {

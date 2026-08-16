@@ -36,6 +36,35 @@ export const genericErrorPageCheck: Check = {
     const looksGeneric = body.length < MIN_CUSTOM_PAGE_LENGTH || GENERIC_MARKERS.some((marker) => lowerBody.includes(marker));
     if (!looksGeneric) return [];
 
+    // detectedFramework can come from a live-only signal (no repo needed —
+    // see intake/passiveSignals.ts's __NEXT_DATA__ fallback), but the actual
+    // fix (scaffolding app/not-found.tsx) still needs a --repo target to
+    // write to, same as every other green-tier finding here.
+    const isNext = input.ctx.passiveSignals.detectedFramework === "next";
+    const probeUrl = new URL(PROBE_PATH, input.live.baseUrl).toString();
+
+    if (isNext) {
+      return [
+        {
+          id: "functional.generic-error-page:next",
+          checkId: "functional.generic-error-page",
+          domain: "functional",
+          title: "No custom 404 page (app/not-found.tsx)",
+          detail: `Requesting a nonexistent path (${PROBE_PATH}) returned a blank or generic 404 page rather than a branded one. This looks like a Next.js App Router project with no app/not-found.tsx. Not a functional bug, but a rough edge visitors hit whenever they follow a stale or broken link.`,
+          severity: 3,
+          confidence: 0.6,
+          applicability: 1,
+          remediationTier: "green",
+          remediation: {
+            summary: "Adds a custom app/not-found.tsx page.",
+            fixAvailable: true,
+            guidance: "Run with --fix --repo <path> to scaffold a standard app/not-found.tsx.",
+          },
+          locator: { url: probeUrl },
+        },
+      ];
+    }
+
     return [
       {
         id: "functional.generic-error-page:404",
@@ -52,7 +81,7 @@ export const genericErrorPageCheck: Check = {
           fixAvailable: false,
           guidance: "Most frameworks have a dedicated convention for this (e.g. Next.js's app/not-found.tsx) — a short page with a link back home is enough.",
         },
-        locator: { url: new URL(PROBE_PATH, input.live.baseUrl).toString() },
+        locator: { url: probeUrl },
       },
     ];
   },

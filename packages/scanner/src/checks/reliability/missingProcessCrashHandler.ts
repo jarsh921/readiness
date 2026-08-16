@@ -1,5 +1,6 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
 import { stripCStyleComments } from "../../util/stripComments.js";
+import { findServerEntryFileViaRepo } from "../../util/findServerEntryFile.js";
 
 // Scoped to traditional long-running Node servers, not serverless/edge
 // functions — a Vercel/Next.js API route already isolates one request's
@@ -48,9 +49,15 @@ export const missingProcessCrashHandlerCheck: Check = {
       if (HANDLER_MARKER.test(stripCStyleComments(raw))) return [];
     }
 
+    // Best-effort for the locator shown to the user — the fix itself
+    // (addProcessCrashHandler.ts) does its own independent lookup and
+    // degrades to a clear "couldn't find it" skip if this comes back empty,
+    // same as every other green-tier check whose fix can't always apply.
+    const entryFile = await findServerEntryFileViaRepo(input.repo);
+
     return [
       {
-        id: "reliability.missing-process-crash-handler:package.json",
+        id: `reliability.missing-process-crash-handler:${entryFile ?? "package.json"}`,
         checkId: "reliability.missing-process-crash-handler",
         domain: "reliability",
         title: "No global uncaughtException/unhandledRejection handler",
@@ -58,13 +65,13 @@ export const missingProcessCrashHandlerCheck: Check = {
         severity: 6,
         confidence: 0.5,
         applicability: 1,
-        remediationTier: "yellow",
+        remediationTier: "green",
         remediation: {
           summary: "Add a top-level process.on('uncaughtException'/'unhandledRejection') handler that logs and exits cleanly.",
-          fixAvailable: false,
-          guidance: "At minimum, log the error (ideally to your error-monitoring tool) and exit the process so your process manager (PM2, systemd, a container orchestrator) can restart it cleanly — don't try to keep running after an uncaught exception, the process is in an unknown state.",
+          fixAvailable: true,
+          guidance: "Run with --fix --repo <path> to append a process.on('uncaughtException'/'unhandledRejection') handler to your server's entry file. At minimum, it should log the error (ideally to your error-monitoring tool) and exit the process so your process manager (PM2, systemd, a container orchestrator) can restart it cleanly — don't try to keep running after an uncaught exception, the process is in an unknown state.",
         },
-        locator: { file: "package.json" },
+        locator: { file: entryFile ?? "package.json" },
       },
     ];
   },
