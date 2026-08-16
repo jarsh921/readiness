@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { isMatch } from "micromatch";
 import type { RepoHandle } from "@readiness/core";
+import type { FetchedPage } from "../live/fetchPage.js";
 import { detectPassiveSignals } from "./passiveSignals.js";
+
+function fakePage(body: string): FetchedPage {
+  return { status: 200, headers: new Headers(), body };
+}
 
 function fakeRepo(
   files: Record<string, string>,
@@ -79,6 +84,32 @@ describe("detectPassiveSignals", () => {
     const repo = fakeRepo({}, {}, new Set(), new Set(["sentry"]));
     const signals = await detectPassiveSignals({ repo });
     expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("detects Sentry from a live page's CDN loader script when there's no repo at all", async () => {
+    const signals = await detectPassiveSignals({
+      live: { fetchPage: async () => fakePage('<script src="https://js.sentry-cdn.com/abc123.min.js" crossorigin="anonymous"></script>') },
+    });
+    expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("detects Sentry from a live page's Sentry.init(...) call", async () => {
+    const signals = await detectPassiveSignals({
+      live: { fetchPage: async () => fakePage('Sentry.init({dsn: "https://abc@o123.ingest.us.sentry.io/456"})') },
+    });
+    expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("does not flag a site that merely mentions the word/brand 'Sentry' with no real SDK signature — regression for a real false positive found live against sentrysafe.com", async () => {
+    const signals = await detectPassiveSignals({
+      live: {
+        fetchPage: async () =>
+          fakePage(
+            "<title>SentrySafe | Fire Safes & Security Safes</title><p>Sentry has been protecting families since 1930. Shop SentrySafe fire safes.</p>",
+          ),
+      },
+    });
+    expect(signals.hasSentryDep).toBe(false);
   });
 
   it("reports false, not undefined-as-truthy, when nothing anywhere uses these deps", async () => {

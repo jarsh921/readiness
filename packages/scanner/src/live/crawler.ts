@@ -173,19 +173,33 @@ export async function crawlSite(
         // Diagnostic only — TEMPORARY, see the matching comment above.
         console.log(`[crawlSite] networkidle wait for ${url} took ${Date.now() - waitStart}ms`);
 
-        const links = await page
-          .$$eval("a[href]", (anchors) =>
-            anchors.map((a) => {
-              const el = a as HTMLAnchorElement;
-              return {
-                href: el.href,
-                ariaHidden: el.getAttribute("aria-hidden") === "true",
-                rel: el.getAttribute("rel") ?? "",
-                hiddenByStyle: /display:\s*none|visibility:\s*hidden/i.test(el.getAttribute("style") ?? ""),
-              };
-            }),
-          )
-          .catch(() => [] as RawAnchor[]);
+        // $$eval has no built-in timeout of its own (unlike page.goto/
+        // waitForLoadState) — wrapped in withTimeout, same as axe below, so
+        // a page whose JS context is busy/unresponsive can't silently eat
+        // the rest of the crawl's budget with no cap at all.
+        const linksStart = Date.now();
+        const linksTimeout = Math.min(5_000, deadline - Date.now());
+        const links =
+          linksTimeout > 0
+            ? await withTimeout(
+                page
+                  .$$eval("a[href]", (anchors) =>
+                    anchors.map((a) => {
+                      const el = a as HTMLAnchorElement;
+                      return {
+                        href: el.href,
+                        ariaHidden: el.getAttribute("aria-hidden") === "true",
+                        rel: el.getAttribute("rel") ?? "",
+                        hiddenByStyle: /display:\s*none|visibility:\s*hidden/i.test(el.getAttribute("style") ?? ""),
+                      };
+                    }),
+                  )
+                  .catch(() => [] as RawAnchor[]),
+                linksTimeout,
+              ).catch(() => [] as RawAnchor[])
+            : [];
+        // Diagnostic only — TEMPORARY, see the matching comment above.
+        console.log(`[crawlSite] links $$eval for ${url} took ${Date.now() - linksStart}ms (budget was ${linksTimeout}ms)`);
 
         for (const raw of links) {
           if (isHoneypotLink(raw)) continue;
@@ -207,21 +221,31 @@ export async function crawlSite(
           }
         }
 
-        const pageForms = await page
-          .$$eval("form", (formEls) =>
-            formEls.map((form) => {
-              const fields = Array.from(form.querySelectorAll("input, textarea, select")).map((el) => ({
-                type: (el as HTMLInputElement).type ?? el.tagName.toLowerCase(),
-                hasRequired: el.hasAttribute("required"),
-                hasPattern: el.hasAttribute("pattern"),
-              }));
-              return {
-                hasNoValidate: form.hasAttribute("novalidate"),
-                fields,
-              };
-            }),
-          )
-          .catch(() => [] as Array<{ hasNoValidate: boolean; fields: CrawlResult["forms"][number]["fields"] }>);
+        const formsStart = Date.now();
+        const formsTimeout = Math.min(5_000, deadline - Date.now());
+        const pageForms =
+          formsTimeout > 0
+            ? await withTimeout(
+                page
+                  .$$eval("form", (formEls) =>
+                    formEls.map((form) => {
+                      const fields = Array.from(form.querySelectorAll("input, textarea, select")).map((el) => ({
+                        type: (el as HTMLInputElement).type ?? el.tagName.toLowerCase(),
+                        hasRequired: el.hasAttribute("required"),
+                        hasPattern: el.hasAttribute("pattern"),
+                      }));
+                      return {
+                        hasNoValidate: form.hasAttribute("novalidate"),
+                        fields,
+                      };
+                    }),
+                  )
+                  .catch(() => [] as Array<{ hasNoValidate: boolean; fields: CrawlResult["forms"][number]["fields"] }>),
+                formsTimeout,
+              ).catch(() => [] as Array<{ hasNoValidate: boolean; fields: CrawlResult["forms"][number]["fields"] }>)
+            : [];
+        // Diagnostic only — TEMPORARY, see the matching comment above.
+        console.log(`[crawlSite] forms $$eval for ${url} took ${Date.now() - formsStart}ms (budget was ${formsTimeout}ms)`);
 
         pageForms.forEach((form, index) => {
           forms.push({

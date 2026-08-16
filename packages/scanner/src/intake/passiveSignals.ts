@@ -3,6 +3,20 @@ import type { FetchedPage } from "../live/fetchPage.js";
 import { detectEcosystems } from "../repo/detectEcosystems.js";
 import { allDependencyNames } from "../repo/allDependencyNames.js";
 
+// Requires an actual SDK-loading signature, not just the bare word "sentry"
+// — sentry-cdn.com (the browser loader script's CDN domain), an
+// ingest.<region>.sentry.io DSN endpoint, a literal Sentry.init(...) call,
+// or the @sentry/ npm scope (Sentry's own SDKs embed their package name as
+// client_sdk metadata in every event, so it's present in any real bundle
+// regardless of build tool). A bare substring match incorrectly treats any
+// site merely mentioning the word/brand "Sentry" as having error monitoring
+// configured. Confirmed live against sentrysafe.com (a safe/lockbox
+// manufacturer, nothing to do with error monitoring) — 42 case-insensitive
+// matches for "sentry" on its homepage from brand name alone, zero real SDK
+// signatures — which would have wrongly suppressed the no-error-monitoring
+// finding under the old bare-substring check.
+const SENTRY_SDK_SIGNATURE = /sentry-cdn\.com|ingest\.(?:[a-z]{2}\.)?sentry\.io|Sentry\.init\s*\(|@sentry\//i;
+
 export interface PassiveSignalInput {
   repo?: RepoHandle;
   live?: { fetchPage(path: string): Promise<FetchedPage> };
@@ -34,7 +48,7 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
         signals.detectedFramework = "next";
       }
       if (signals.hasSentryDep === undefined) {
-        signals.hasSentryDep = /sentry/i.test(home.body);
+        signals.hasSentryDep = SENTRY_SDK_SIGNATURE.test(home.body);
       }
     } catch {
       // live target unreachable during intake; live checks will surface this separately
