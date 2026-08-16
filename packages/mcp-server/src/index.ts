@@ -4,7 +4,7 @@ import { scanReadiness, scanReadinessInputSchema } from "./tools/scanReadiness.j
 import { applyFixes, applyFixesInputSchema } from "./tools/applyFixes.js";
 import { agentTestFlows, agentTestFlowsInputSchema } from "./tools/agentTestFlows.js";
 
-const server = new McpServer({ name: "readiness", version: "0.1.0" });
+const server = new McpServer({ name: "slopstopper", version: "0.1.0" });
 
 server.registerTool(
   "scan_readiness",
@@ -45,7 +45,7 @@ async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   // stderr only — writing to stdout on a stdio server corrupts the JSON-RPC stream.
-  console.error("readiness MCP server running on stdio");
+  console.error("slopstopper MCP server running on stdio");
 }
 
 main().catch((error) => {

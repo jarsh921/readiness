@@ -1,14 +1,18 @@
-# @readiness/mcp-server
+# slopstopper-mcp
 
-Wraps the same scan engine the CLI and web dashboard use (`@readiness/scanner`, `@readiness/scoring`, `@readiness/agent`) as an MCP (Model Context Protocol) server, so an MCP-compatible AI tool — Claude Desktop, Cursor, etc. — can scan a repo for production-readiness gaps directly, without a separate CLI install.
+Wraps the same scan engine the CLI and web dashboard use (`@readiness/scanner`, `@readiness/scoring`, `@readiness/agent`) as an MCP (Model Context Protocol) server, so an MCP-compatible AI tool — Claude Desktop, Cursor, etc. — can scan a repo for production-readiness gaps directly, without a separate install.
 
-Local only, stdio transport — same trust model as the CLI: it scans repos you (or the AI tool acting on your behalf) point it at, on your machine.
+Local only, stdio transport — same trust model as the CLI: it scans repos you (or the AI tool acting on your behalf) point it at, on your machine. Published as a single self-contained bundle (esbuild) with no dependency on any unpublished internal package.
 
-## Build
+## Browser setup (one-time)
+
+Live-URL scanning (`scan_readiness` with a `url`) and `agent_test_flows` both drive a real headless browser via Playwright. `npm`/`npx` alone don't download the browser binary — install it once:
 
 ```bash
-npm run build
+npx playwright install chromium
 ```
+
+A repo-only scan (`scan_readiness` with just `repoPath`) doesn't need this.
 
 ## Tools
 
@@ -25,9 +29,9 @@ Add to `claude_desktop_config.json` (macOS/Linux: `~/Library/Application Support
 ```json
 {
   "mcpServers": {
-    "readiness": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/packages/mcp-server/dist/index.js"],
+    "slopstopper": {
+      "command": "npx",
+      "args": ["-y", "slopstopper-mcp"],
       "env": {
         "ANTHROPIC_API_KEY": "sk-ant-..."
       }
@@ -37,3 +41,13 @@ Add to `claude_desktop_config.json` (macOS/Linux: `~/Library/Application Support
 ```
 
 The `env.ANTHROPIC_API_KEY` entry is only needed if you want `agent_test_flows` available — omit it and that tool will return a clear error instead of running. Restart Claude Desktop after editing the config.
+
+Cursor and other MCP-compatible tools use the same `command`/`args`/`env` shape in their own config file.
+
+## Building from source (contributing to this repo, not needed to just use the tool)
+
+```bash
+npm run build
+```
+
+Bundles `src/index.ts` into a single `dist/index.js` via esbuild — `@readiness/*` (core, scanner, scoring, agent) are inlined; `playwright`, `playwright-core`, `@sparticuz/chromium`, and `@modelcontextprotocol/server` stay external (native/binary or genuinely-shared-SDK dependencies that can't or shouldn't be bundled).

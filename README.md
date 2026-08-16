@@ -34,11 +34,7 @@ npm run dev -w apps/web
 
 Open `http://localhost:3000`. Local only — no auth, no hosting, same trust model as the CLI (it scans repos you point it at, on your machine).
 
-**MCP server** (for Claude Desktop, Cursor, or any MCP-compatible AI tool — see [`packages/mcp-server/README.md`](packages/mcp-server/README.md) for the config snippet):
-
-```bash
-npm run build -w packages/mcp-server
-```
+**MCP server** (for Claude Desktop, Cursor, or any MCP-compatible AI tool): published as [`slopstopper-mcp`](https://www.npmjs.com/package/slopstopper-mcp) on npm — see [`packages/mcp-server/README.md`](packages/mcp-server/README.md) for the `npx`-based config snippet. No local build needed to use it; `npm run build -w packages/mcp-server` is only for developing this repo itself.
 
 Exposes `scan_readiness` (read-only), `apply_fixes` (writes files when `dryRun: false`), and `agent_test_flows` (real browser actions + API spend, gated behind `ANTHROPIC_API_KEY`) as three separate tools, so a host shows each one's risk profile distinctly rather than burying it behind a flag.
 
