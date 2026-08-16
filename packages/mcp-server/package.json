@@ -1,6 +1,6 @@
 {
   "name": "slopstopper-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server exposing SlopStopper's production-readiness scanner (security, reliability, observability, functional, accessibility gaps) as tools for Claude Desktop, Cursor, or any MCP-compatible AI tool.",
   "keywords": [
     "mcp",
