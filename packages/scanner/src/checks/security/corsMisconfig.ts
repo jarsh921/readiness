@@ -27,21 +27,13 @@ export const corsMisconfigCheck: Check = {
 
     const findings: Finding[] = [];
 
-    // Diagnostic only — TEMPORARY, part of the same slow-site timing
-    // investigation as crawler.ts's instrumentation.
-    console.log(`[corsMisconfig] probing ${paths.size} path(s): ${[...paths].join(", ")}`);
-    const checkStart = Date.now();
-
     for (const path of paths) {
       let response: Awaited<ReturnType<typeof input.live.fetchPage>>;
-      const fetchStart = Date.now();
       try {
         response = await input.live.fetchPage(path, { headers: { Origin: PROBE_ORIGIN } });
       } catch {
-        console.log(`[corsMisconfig] fetchPage(${path}) FAILED after ${Date.now() - fetchStart}ms`);
         continue;
       }
-      console.log(`[corsMisconfig] fetchPage(${path}) took ${Date.now() - fetchStart}ms`);
       if (response.status >= 400) continue;
 
       const allowOrigin = response.headers.get("access-control-allow-origin");
@@ -89,9 +81,6 @@ export const corsMisconfigCheck: Check = {
         });
       }
     }
-
-    // Diagnostic only — TEMPORARY, see the matching comment above.
-    console.log(`[corsMisconfig] total probing time ${Date.now() - checkStart}ms`);
 
     return findings;
   },
