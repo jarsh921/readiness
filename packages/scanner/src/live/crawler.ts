@@ -116,12 +116,32 @@ export async function crawlSite(
       if (visited.has(url)) continue;
       visited.add(url);
 
+      // Found live (osmedicalequipcare.com, production): the deadline was
+      // only ever checked BETWEEN pages, while every sub-operation below
+      // (nav, networkidle wait, axe) always used its full fixed timeout
+      // regardless of how much budget was actually left — so a page that
+      // started just before the deadline could still run its full ~28s
+      // worst case, and the next one after it too. Measured result: a 25s
+      // budget produced a 46.7s crawl loop visiting only 3 pages. Capping
+      // each sub-operation's own timeout to whatever's actually left (never
+      // the full fixed constant once budget is running low) bounds the
+      // overshoot to real network/rendering jitter instead of up to two
+      // entire untouched fixed-timeout budgets stacked back to back.
+      // Playwright treats timeout:0 as "no timeout" (wait forever), not
+      // "don't wait" — treat an already-exhausted budget as an immediate
+      // failure rather than passing 0 through (same gotcha as the
+      // networkidle wait below).
+      const navTimeout = Math.min(15_000, deadline - Date.now());
       let status: number;
-      try {
-        const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15_000 });
-        status = response?.status() ?? 0;
-      } catch {
-        status = 0; // navigation failure (timeout, connection refused, etc.)
+      if (navTimeout <= 0) {
+        status = 0;
+      } else {
+        try {
+          const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });
+          status = response?.status() ?? 0;
+        } catch {
+          status = 0; // navigation failure (timeout, connection refused, etc.)
+        }
       }
       pages.push({ url, status });
 
@@ -206,31 +226,36 @@ export async function crawlSite(
           });
         });
 
-        try {
-          await page.addScriptTag({ content: axeSource });
-          const results = await withTimeout(
-            page.evaluate(() =>
-              (window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: AxeViolation[] }> } }).axe.run(
-                document,
-                { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } },
+        // Same budget-capping reasoning as navTimeout above — never spend
+        // the full fixed AXE_TIMEOUT_MS once the overall deadline is close.
+        const axeTimeout = Math.min(AXE_TIMEOUT_MS, deadline - Date.now());
+        if (axeTimeout > 0) {
+          try {
+            await page.addScriptTag({ content: axeSource });
+            const results = await withTimeout(
+              page.evaluate(() =>
+                (window as unknown as { axe: { run: (ctx: Document, opts: unknown) => Promise<{ violations: AxeViolation[] }> } }).axe.run(
+                  document,
+                  { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } },
+                ),
               ),
-            ),
-            AXE_TIMEOUT_MS,
-          );
-          for (const violation of results.violations) {
-            accessibilityViolations.push({
-              pageUrl: url,
-              ruleId: violation.id,
-              impact: violation.impact ?? "minor",
-              help: violation.help,
-              helpUrl: violation.helpUrl,
-              nodeCount: violation.nodes.length,
-            });
+              axeTimeout,
+            );
+            for (const violation of results.violations) {
+              accessibilityViolations.push({
+                pageUrl: url,
+                ruleId: violation.id,
+                impact: violation.impact ?? "minor",
+                help: violation.help,
+                helpUrl: violation.helpUrl,
+                nodeCount: violation.nodes.length,
+              });
+            }
+          } catch {
+            // axe injection/execution failure (or timeout) on this page —
+            // skip silently, matching the existing $$eval .catch(() => [])
+            // resilience pattern already used for links/forms in this loop.
           }
-        } catch {
-          // axe injection/execution failure (or timeout) on this page — skip
-          // silently, matching the existing $$eval .catch(() => []) resilience
-          // pattern already used for links/forms in this same loop.
         }
       }
     }
