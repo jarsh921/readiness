@@ -8,6 +8,8 @@ import { missingRlsCheck } from "./security/missingRls.js";
 import { missingRateLimitCheck } from "./security/missingRateLimit.js";
 import { missingCsrfProtectionCheck } from "./security/missingCsrfProtection.js";
 import { emailDnsSecurityCheck } from "./security/emailDnsSecurity.js";
+import { dnssecCheck } from "./security/dnssec.js";
+import { tlsCertExpiryCheck } from "./security/tlsCertExpiry.js";
 import { errorBoundaryCheck } from "./reliability/errorBoundary.js";
 import { externalCallTimeoutsCheck } from "./reliability/externalCallTimeouts.js";
 import { missingExceptionHandlerJavaCheck } from "./reliability/missingExceptionHandlerJava.js";
@@ -31,6 +33,8 @@ export const CHECK_REGISTRY: Check[] = [
   missingRateLimitCheck,
   missingCsrfProtectionCheck,
   emailDnsSecurityCheck,
+  dnssecCheck,
+  tlsCertExpiryCheck,
   errorBoundaryCheck,
   externalCallTimeoutsCheck,
   missingExceptionHandlerJavaCheck,

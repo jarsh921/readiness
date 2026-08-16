@@ -1,5 +1,6 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
 import { lookupDomainSecurityRecords } from "../../dns/emailSecurityRecords.js";
+import { deriveApexDomain } from "../../dns/apexDomain.js";
 
 export const emailDnsSecurityCheck: Check = {
   id: "security.missing-email-dns-records",
@@ -12,7 +13,7 @@ export const emailDnsSecurityCheck: Check = {
 
     let hostname: string;
     try {
-      hostname = deriveEmailDomain(input.live.baseUrl);
+      hostname = deriveApexDomain(input.live.baseUrl);
     } catch {
       return [];
     }
@@ -80,18 +81,3 @@ export const emailDnsSecurityCheck: Check = {
     return findings;
   },
 };
-
-/**
- * SPF/DMARC/CAA are conventionally configured at the organizational/apex
- * domain, not a "www" subdomain a site happens to be served from — checking
- * www.example.com directly would almost always come back empty regardless
- * of whether example.com itself is properly configured. Strips a single
- * leading "www." label, the overwhelmingly common case; anything deeper
- * (e.g. a genuinely separate subdomain with its own mail setup) is left
- * as-is rather than attempting full public-suffix-list-aware apex
- * resolution, which is more machinery than this heuristic needs.
- */
-function deriveEmailDomain(url: string): string {
-  const hostname = new URL(url).hostname;
-  return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
-}
