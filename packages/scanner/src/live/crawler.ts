@@ -102,7 +102,14 @@ export async function crawlSite(
   // Diagnostic only — TEMPORARY, remove once the hosted /api/scan slow-site
   // timing question (crawl budget vs. serverless overhead) is answered. See
   // apps/hosted/app/api/scan/route.ts for the matching route-level timing.
-  console.log(`[crawlSite] chromium.launch() took ${Date.now() - launchStart}ms`);
+  // MUST be console.error, never console.log: this module is shared by
+  // packages/mcp-server, which talks JSON-RPC over stdio — a stray
+  // console.log anywhere in this call chain corrupts that protocol stream.
+  // Confirmed live: a scan_readiness call with a `url` (the only path that
+  // reaches crawlSite) broke the MCP server exactly this way before this
+  // fix — the existing e2e test never caught it because it only exercises
+  // repoPath, never url. console.error is safe: MCP only forbids stdout.
+  console.error(`[crawlSite] chromium.launch() took ${Date.now() - launchStart}ms`);
   try {
     const page = await browser.newPage();
 
@@ -171,7 +178,7 @@ export async function crawlSite(
         }
       }
       // Diagnostic only — TEMPORARY, see the matching comment above.
-      console.log(`[crawlSite] nav ${url} took ${Date.now() - navStart}ms (budget was ${navTimeout}ms), status=${status}`);
+      console.error(`[crawlSite] nav ${url} took ${Date.now() - navStart}ms (budget was ${navTimeout}ms), status=${status}`);
       pages.push({ url, status });
 
       if (status >= 200 && status < 400) {
@@ -197,7 +204,7 @@ export async function crawlSite(
           await page.waitForLoadState("networkidle", { timeout: Math.min(3_000, remainingBudgetMs) }).catch(() => {});
         }
         // Diagnostic only — TEMPORARY, see the matching comment above.
-        console.log(`[crawlSite] networkidle wait for ${url} took ${Date.now() - waitStart}ms`);
+        console.error(`[crawlSite] networkidle wait for ${url} took ${Date.now() - waitStart}ms`);
 
         // $$eval has no built-in timeout of its own (unlike page.goto/
         // waitForLoadState) — wrapped in withTimeout, same as axe below, so
@@ -225,7 +232,7 @@ export async function crawlSite(
               ).catch(() => [] as RawAnchor[])
             : [];
         // Diagnostic only — TEMPORARY, see the matching comment above.
-        console.log(`[crawlSite] links $$eval for ${url} took ${Date.now() - linksStart}ms (budget was ${linksTimeout}ms)`);
+        console.error(`[crawlSite] links $$eval for ${url} took ${Date.now() - linksStart}ms (budget was ${linksTimeout}ms)`);
 
         for (const raw of links) {
           if (isHoneypotLink(raw)) continue;
@@ -271,7 +278,7 @@ export async function crawlSite(
               ).catch(() => [] as Array<{ hasNoValidate: boolean; fields: CrawlResult["forms"][number]["fields"] }>)
             : [];
         // Diagnostic only — TEMPORARY, see the matching comment above.
-        console.log(`[crawlSite] forms $$eval for ${url} took ${Date.now() - formsStart}ms (budget was ${formsTimeout}ms)`);
+        console.error(`[crawlSite] forms $$eval for ${url} took ${Date.now() - formsStart}ms (budget was ${formsTimeout}ms)`);
 
         pageForms.forEach((form, index) => {
           forms.push({
@@ -299,7 +306,7 @@ export async function crawlSite(
               axeTimeout,
             );
             // Diagnostic only — TEMPORARY, see the matching comment above.
-            console.log(`[crawlSite] axe for ${url} took ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
+            console.error(`[crawlSite] axe for ${url} took ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
             for (const violation of results.violations) {
               accessibilityViolations.push({
                 pageUrl: url,
@@ -312,7 +319,7 @@ export async function crawlSite(
             }
           } catch {
             // Diagnostic only — TEMPORARY, see the matching comment above.
-            console.log(`[crawlSite] axe for ${url} FAILED/TIMED OUT after ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
+            console.error(`[crawlSite] axe for ${url} FAILED/TIMED OUT after ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
             // axe injection/execution failure (or timeout) on this page —
             // skip silently, matching the existing $$eval .catch(() => [])
             // resilience pattern already used for links/forms in this loop.
@@ -322,7 +329,7 @@ export async function crawlSite(
     }
 
     // Diagnostic only — TEMPORARY, see the matching comment above.
-    console.log(`[crawlSite] crawl loop took ${Date.now() - loopStart}ms, visited ${pages.length} page(s)`);
+    console.error(`[crawlSite] crawl loop took ${Date.now() - loopStart}ms, visited ${pages.length} page(s)`);
 
     const brokenLinks: CrawlResult["brokenLinks"] = [];
     for (const page of pages) {

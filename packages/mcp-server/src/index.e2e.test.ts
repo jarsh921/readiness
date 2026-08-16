@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -104,6 +105,30 @@ function callToolOverStdio(toolName: string, args: Record<string, unknown>, time
   });
 }
 
+/**
+ * A trivial local static server, not a real-network external site — scan_readiness
+ * with a `url` target is a legitimate localhost scan (see crawlSite.ts's own
+ * docstring: the SSRF guard is the hosted app's job, not this shared function's),
+ * so this avoids both external-network flakiness in CI and depending on any
+ * site this repo doesn't control staying up/unchanged.
+ */
+function startStaticServer(html: string): Promise<{ url: string; close: () => Promise<void> }> {
+  return new Promise((resolve) => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(html);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        close: () => new Promise((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
 describe("readiness MCP server (e2e, real subprocess over stdio)", () => {
   it("scan_readiness returns a well-formed report and never corrupts stdout", async () => {
     const result = await callToolOverStdio("scan_readiness", { repoPath: SAMPLE_APP });
@@ -112,6 +137,19 @@ describe("readiness MCP server (e2e, real subprocess over stdio)", () => {
     expect(result.toolResultText).toContain("Readiness score:");
     expect(result.toolResultText).toContain("Findings:");
     expect(result.lines.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("scan_readiness with a url target never corrupts stdout — regression for crawlSite.ts's diagnostic logging using console.log instead of console.error, found live: a url-based scan broke the stdio JSON-RPC stream because it's the only path that reaches the Playwright crawl, which the repoPath-only tests above never exercise", async () => {
+    const { url, close } = await startStaticServer("<html><body><h1>Hello from a local test page</h1></body></html>");
+    try {
+      const result = await callToolOverStdio("scan_readiness", { url });
+
+      expect(result.isError).toBe(false);
+      expect(result.toolResultText).toContain("Readiness score:");
+      expect(result.lines.length).toBeGreaterThan(0);
+    } finally {
+      await close();
+    }
   }, 60_000);
 
   it("scan_readiness reports a clear error when neither repoPath nor url is given", async () => {
