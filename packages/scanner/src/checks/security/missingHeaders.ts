@@ -6,13 +6,14 @@ const RECOMMENDED_HEADERS = [
   { name: "x-frame-options", label: "X-Frame-Options" },
   { name: "x-content-type-options", label: "X-Content-Type-Options" },
   { name: "referrer-policy", label: "Referrer-Policy" },
+  { name: "permissions-policy", label: "Permissions-Policy" },
 ];
 
 export const missingHeadersCheck: Check = {
   id: "security.missing-headers",
   domain: "security",
   title: "Missing recommended security headers",
-  description: "Checks the live response for CSP, HSTS, X-Frame-Options, and related headers.",
+  description: "Checks the live response for CSP, HSTS, X-Frame-Options, Permissions-Policy, and related headers.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.live) return [];

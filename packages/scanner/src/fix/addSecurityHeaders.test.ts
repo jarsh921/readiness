@@ -23,6 +23,7 @@ describe("applySecurityHeadersFix", () => {
     const written = await readFile(join(dir, "next.config.js"), "utf-8");
     expect(written).toContain("async headers()");
     expect(written).toContain("Content-Security-Policy");
+    expect(written).toContain("Permissions-Policy");
   });
 
   it("adds a headers() block to an ESM next.config.mjs (export default)", async () => {
