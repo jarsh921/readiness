@@ -1,7 +1,8 @@
-import type { Check, CheckInput, Finding, RepoHandle } from "@readiness/core";
+import type { Check, CheckInput, Finding, LiveHandle, RepoHandle } from "@readiness/core";
 
 const PROBE_ORIGIN = "https://readiness-probe.invalid";
 const FALLBACK_PATHS = ["/", "/api", "/api/health", "/api/status"];
+const MUTATING_METHODS = ["POST", "PUT", "DELETE", "PATCH"];
 
 export const corsMisconfigCheck: Check = {
   id: "security.cors-misconfig",
@@ -62,29 +63,87 @@ export const corsMisconfigCheck: Check = {
           locator: { url: new URL(path, input.live.baseUrl).toString() },
         });
       } else if (allowOrigin === "*") {
-        findings.push({
-          id: `security.cors-misconfig-informational:${path}`,
-          checkId: "security.cors-misconfig",
-          domain: "security",
-          title: "Wildcard CORS origin (informational)",
-          detail: `${path} sets Access-Control-Allow-Origin: * without credentials. Often fine for public/read-only APIs, but confirm this endpoint isn't meant to be restricted.`,
-          severity: 4,
-          confidence: 0.6,
-          applicability: 1,
-          remediationTier: "yellow",
-          remediation: {
-            summary: "Confirm this endpoint is intended to be publicly readable by any website.",
-            fixAvailable: false,
-            guidance: "If this endpoint should only be called from your own frontend, replace the wildcard with an explicit origin allowlist.",
-          },
-          locator: { url: new URL(path, input.live.baseUrl).toString() },
-        });
+        // A bare GET probe can't tell a public read-only resource from a
+        // mutating backend endpoint that just happens to also allow GET —
+        // ask directly via a real CORS preflight (OPTIONS + an
+        // Access-Control-Request-Method header) whether the SAME wildcard
+        // policy extends to POST/PUT/DELETE/PATCH. Never triggers real
+        // server-side processing (that's the whole point of a preflight),
+        // so this is safe to send even against an unknown third-party site.
+        const allowsMutation = await probeAllowsMutatingMethod(input.live.fetchPage, path);
+
+        findings.push(
+          allowsMutation
+            ? {
+                id: `security.cors-misconfig-mutating:${path}`,
+                checkId: "security.cors-misconfig",
+                domain: "security",
+                title: "Wildcard CORS on an endpoint that accepts mutating requests",
+                detail: `${path} sets Access-Control-Allow-Origin: * without credentials, AND a CORS preflight confirms it also allows cross-origin ${MUTATING_METHODS.join("/")} requests — any website's JavaScript can trigger a state-changing request here and read the response. Not dangerous the way credentialed reflection is (no session/cookie is exposed), but worth confirming this is meant to be a public write API, not an internal one that leaked its CORS policy.`,
+                severity: 6,
+                confidence: 0.65,
+                applicability: 1,
+                remediationTier: "yellow",
+                remediation: {
+                  summary: "Confirm this endpoint is meant to accept mutating requests from any website, or scope its CORS policy to GET/HEAD only.",
+                  fixAvailable: false,
+                  guidance:
+                    "If this endpoint should only be called from your own frontend, replace the wildcard with an explicit origin allowlist — or, if it's meant to be public but read-only, restrict Access-Control-Allow-Methods to GET/HEAD.",
+                },
+                locator: { url: new URL(path, input.live.baseUrl).toString() },
+              }
+            : {
+                id: `security.cors-misconfig-informational:${path}`,
+                checkId: "security.cors-misconfig",
+                domain: "security",
+                title: "Wildcard CORS origin (informational)",
+                detail: `${path} sets Access-Control-Allow-Origin: * without credentials. A CORS preflight shows no mutating method (${MUTATING_METHODS.join("/")}) is allowed here, consistent with a public read-only resource — often fine, but confirm this endpoint isn't meant to be restricted.`,
+                severity: 4,
+                confidence: 0.6,
+                applicability: 1,
+                remediationTier: "yellow",
+                remediation: {
+                  summary: "Confirm this endpoint is intended to be publicly readable by any website.",
+                  fixAvailable: false,
+                  guidance: "If this endpoint should only be called from your own frontend, replace the wildcard with an explicit origin allowlist.",
+                },
+                locator: { url: new URL(path, input.live.baseUrl).toString() },
+              },
+        );
       }
     }
 
     return findings;
   },
 };
+
+/**
+ * Sends a real CORS preflight (OPTIONS + Access-Control-Request-Method) to
+ * ask directly whether the same wildcard policy already confirmed via GET
+ * also covers a mutating method — never triggers real server-side
+ * processing, so this is safe against an unknown third-party site the same
+ * way the GET probe above already is. Fails closed (assumes NOT mutating)
+ * on any error, missing header, or ambiguous response — a missed "also
+ * accepts mutations" upgrade is a worse outcome than a false one, and the
+ * base wildcard finding still fires either way.
+ */
+async function probeAllowsMutatingMethod(fetchPage: LiveHandle["fetchPage"], path: string): Promise<boolean> {
+  let response: Awaited<ReturnType<LiveHandle["fetchPage"]>>;
+  try {
+    response = await fetchPage(path, {
+      method: "OPTIONS",
+      headers: { Origin: PROBE_ORIGIN, "Access-Control-Request-Method": "POST" },
+    });
+  } catch {
+    return false;
+  }
+  const allowedMethods = response.headers.get("access-control-allow-methods");
+  if (!allowedMethods) return false;
+  if (allowedMethods.trim() === "*") return true;
+
+  const allowedSet = new Set(allowedMethods.split(",").map((m) => m.trim().toUpperCase()));
+  return MUTATING_METHODS.some((method) => allowedSet.has(method));
+}
 
 /** Exported for direct unit testing — pure and repo-only, no need to also stand up a fake `live` to exercise it. */
 export async function deriveNextApiRoutePaths(repo: RepoHandle): Promise<string[]> {
