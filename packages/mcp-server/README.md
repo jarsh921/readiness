@@ -1,6 +1,6 @@
 # slopstopper-mcp
 
-Wraps the same scan engine the CLI and web dashboard use (`@readiness/scanner`, `@readiness/scoring`, `@readiness/agent`) as an MCP (Model Context Protocol) server, so an MCP-compatible AI tool — Claude Desktop, Cursor, etc. — can scan a repo for production-readiness gaps directly, without a separate install.
+Wraps the same scan engine the CLI and web dashboard use as an MCP (Model Context Protocol) server, so an MCP-compatible AI tool — Claude Desktop, Cursor, etc. — can scan a repo for production-readiness gaps directly, without a separate install.
 
 Local only, stdio transport — same trust model as the CLI: it scans repos you (or the AI tool acting on your behalf) point it at, on your machine. Published as a single self-contained bundle (esbuild) with no dependency on any unpublished internal package.
 
@@ -50,4 +50,4 @@ Cursor and other MCP-compatible tools use the same `command`/`args`/`env` shape 
 npm run build
 ```
 
-Bundles `src/index.ts` into a single `dist/index.js` via esbuild — `@readiness/*` (core, scanner, scoring, agent) are inlined; `playwright`, `playwright-core`, `@sparticuz/chromium`, and `@modelcontextprotocol/server` stay external (native/binary or genuinely-shared-SDK dependencies that can't or shouldn't be bundled).
+Bundles `src/index.ts` into a single `dist/index.js` via esbuild — the internal scan-engine packages (`@readiness/core`, `scanner`, `scoring`, `agent` — this repo's own workspace packages, not separately installable) get inlined; `playwright`, `playwright-core`, `@sparticuz/chromium`, and `@modelcontextprotocol/server` stay external (native/binary or genuinely-shared-SDK dependencies that can't or shouldn't be bundled).
