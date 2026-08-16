@@ -93,7 +93,12 @@ export async function crawlSite(
   const origin = new URL(baseUrl).origin;
 
   const { launchOptions } = opts.chromiumLaunch ?? (await localLaunchOptions());
+  const launchStart = Date.now();
   const browser = await chromium.launch(launchOptions);
+  // Diagnostic only — TEMPORARY, remove once the hosted /api/scan slow-site
+  // timing question (crawl budget vs. serverless overhead) is answered. See
+  // apps/hosted/app/api/scan/route.ts for the matching route-level timing.
+  console.log(`[crawlSite] chromium.launch() took ${Date.now() - launchStart}ms`);
   try {
     const page = await browser.newPage();
 
@@ -104,6 +109,7 @@ export async function crawlSite(
     const accessibilityViolations: CrawlResult["accessibilityViolations"] = [];
 
     const queue: string[] = [normalize(baseUrl)];
+    const loopStart = Date.now();
 
     while (queue.length > 0 && pages.length < maxPages && Date.now() < deadline) {
       const url = queue.shift()!;
@@ -228,6 +234,9 @@ export async function crawlSite(
         }
       }
     }
+
+    // Diagnostic only — TEMPORARY, see the matching comment above.
+    console.log(`[crawlSite] crawl loop took ${Date.now() - loopStart}ms, visited ${pages.length} page(s)`);
 
     const brokenLinks: CrawlResult["brokenLinks"] = [];
     for (const page of pages) {

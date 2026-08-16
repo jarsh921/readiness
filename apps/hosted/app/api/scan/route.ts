@@ -75,6 +75,11 @@ function parseIntake(raw: Partial<IntakeAnswers> | undefined): IntakeAnswers {
 }
 
 export async function POST(request: NextRequest) {
+  // Diagnostic only — TEMPORARY, to find where a slow-site scan's wall time
+  // actually goes (crawl budget vs. cold Chromium extraction vs. everything
+  // else). Remove once answered. See crawler.ts for the matching in-crawl
+  // timing.
+  const requestStart = Date.now();
   const clientIp = getClientIp(request);
   if (!checkRateLimit(`scan:${clientIp}`, RATE_LIMIT).allowed) {
     logWarn("api/scan", "rate limited", { ip: clientIp });
@@ -209,6 +214,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    const chromiumLaunch = url ? (process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions()) : undefined;
+    logWarn("api/scan", "timing: chromium launch options ready", { elapsedMs: Date.now() - requestStart });
+
     const result = await runScan({
       url,
       repo,
@@ -221,16 +229,9 @@ export async function POST(request: NextRequest) {
       dryRun: true,
       format: "json",
       sort: "risk",
-      // Only needed when actually crawling a URL — skip the (async, and for
-      // the serverless branch, dynamic-import-driven) launch-options lookup
-      // entirely for a zip-only scan. Vercel sets VERCEL=1 in every deployed
-      // function automatically — this isn't a trust boundary (it never
-      // changes what the route is allowed to read/do), just which Chromium
-      // binary to point at: @sparticuz's Linux-only build in production, a
-      // normally-installed local one for `next dev` on any platform
-      // (including this Windows dev machine).
-      chromiumLaunch: url ? (process.env.VERCEL ? await serverlessLaunchOptions() : await localLaunchOptions()) : undefined,
+      chromiumLaunch,
     });
+    logWarn("api/scan", "timing: runScan complete", { elapsedMs: Date.now() - requestStart });
 
     const ranked = rankByRiskReductionPerEffort(result.findings, { sort: "risk" });
     const readinessScore = computeReadinessScore(ranked);
@@ -243,6 +244,7 @@ export async function POST(request: NextRequest) {
     const dismissedFindingIds = dismissedOwnerRepo
       ? [...(await getDismissedFindingIds(dismissedOwnerRepo.owner, dismissedOwnerRepo.repo))]
       : [];
+    logWarn("api/scan", "timing: response ready", { elapsedMs: Date.now() - requestStart });
 
     return NextResponse.json({
       readinessScore,
