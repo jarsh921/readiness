@@ -132,6 +132,7 @@ export async function crawlSite(
       // failure rather than passing 0 through (same gotcha as the
       // networkidle wait below).
       const navTimeout = Math.min(15_000, deadline - Date.now());
+      const navStart = Date.now();
       let status: number;
       if (navTimeout <= 0) {
         status = 0;
@@ -143,6 +144,8 @@ export async function crawlSite(
           status = 0; // navigation failure (timeout, connection refused, etc.)
         }
       }
+      // Diagnostic only — TEMPORARY, see the matching comment above.
+      console.log(`[crawlSite] nav ${url} took ${Date.now() - navStart}ms (budget was ${navTimeout}ms), status=${status}`);
       pages.push({ url, status });
 
       if (status >= 200 && status < 400) {
@@ -163,9 +166,12 @@ export async function crawlSite(
         // "don't wait" — skip the call entirely once budget is exhausted
         // rather than passing 0 through.
         const remainingBudgetMs = deadline - Date.now();
+        const waitStart = Date.now();
         if (remainingBudgetMs > 0) {
           await page.waitForLoadState("networkidle", { timeout: Math.min(3_000, remainingBudgetMs) }).catch(() => {});
         }
+        // Diagnostic only — TEMPORARY, see the matching comment above.
+        console.log(`[crawlSite] networkidle wait for ${url} took ${Date.now() - waitStart}ms`);
 
         const links = await page
           .$$eval("a[href]", (anchors) =>
@@ -229,6 +235,7 @@ export async function crawlSite(
         // Same budget-capping reasoning as navTimeout above — never spend
         // the full fixed AXE_TIMEOUT_MS once the overall deadline is close.
         const axeTimeout = Math.min(AXE_TIMEOUT_MS, deadline - Date.now());
+        const axeStart = Date.now();
         if (axeTimeout > 0) {
           try {
             await page.addScriptTag({ content: axeSource });
@@ -241,6 +248,8 @@ export async function crawlSite(
               ),
               axeTimeout,
             );
+            // Diagnostic only — TEMPORARY, see the matching comment above.
+            console.log(`[crawlSite] axe for ${url} took ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
             for (const violation of results.violations) {
               accessibilityViolations.push({
                 pageUrl: url,
@@ -252,6 +261,8 @@ export async function crawlSite(
               });
             }
           } catch {
+            // Diagnostic only — TEMPORARY, see the matching comment above.
+            console.log(`[crawlSite] axe for ${url} FAILED/TIMED OUT after ${Date.now() - axeStart}ms (budget was ${axeTimeout}ms)`);
             // axe injection/execution failure (or timeout) on this page —
             // skip silently, matching the existing $$eval .catch(() => [])
             // resilience pattern already used for links/forms in this loop.
