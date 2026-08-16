@@ -75,6 +75,36 @@ describe("externalCallTimeoutsCheck", () => {
     expect(findings).toHaveLength(1);
   });
 
+  it("does not flag fetch(...) whose timeout marker sits outside the fixed ±2-line window, inside a longer inline options object — regression for a real false positive found live against mov-eax-eax/dsh-token-anxiety", async () => {
+    const repo = fakeRepo({
+      "lib/client.js": [
+        "function explain() {",
+        "  var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;",
+        "  var fetTimer = ctrl ? setTimeout(function () { ctrl.abort(); }, 70000) : null;",
+        "  function clearFet() { if (fetTimer !== null) { clearTimeout(fetTimer); fetTimer = null; } }",
+        "  return fetch('/token-anxiety/explain', {",
+        "    method: 'POST',",
+        "    headers: { 'Content-Type': 'application/json' },",
+        "    body: JSON.stringify({ sessionId: sessionId, task: task }),",
+        "    signal: ctrl ? ctrl.signal : undefined,",
+        "  });",
+        "}",
+      ].join("\n"),
+    });
+    const findings = await externalCallTimeoutsCheck.run(baseInput(repo));
+    expect(findings).toEqual([]);
+  });
+
+  it("still flags fetch(url, {...}) when the inline options object genuinely has no timeout marker anywhere in it", async () => {
+    const repo = fakeRepo({
+      "lib/client.js": ["function explain() {", "  return fetch('/token-anxiety/explain', {", "    method: 'POST',", "    headers: { 'Content-Type': 'application/json' },", "  });", "}"].join(
+        "\n",
+      ),
+    });
+    const findings = await externalCallTimeoutsCheck.run(baseInput(repo));
+    expect(findings).toHaveLength(1);
+  });
+
   it("flags a bare requests.get() call for pip with no timeout kwarg", async () => {
     const repo = fakeRepo({ "service.py": "def get_users():\n    return requests.get('https://api.example.com/users')\n" });
     const findings = await externalCallTimeoutsCheck.run(baseInput(repo, ["pip"]));

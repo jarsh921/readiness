@@ -1,5 +1,6 @@
 import type { Check, CheckInput, Ecosystem, Finding } from "@readiness/core";
 import { stripCStyleComments, stripPythonComments } from "../../util/stripComments.js";
+import { findObjectLiteralAfter } from "../../fix/braceMatch.js";
 
 interface LanguagePattern {
   ecosystem: Ecosystem;
@@ -81,6 +82,40 @@ function hasTimeoutNearIdentifier(fileContent: string, identifier: string): bool
   return proximity.test(fileContent);
 }
 
+/**
+ * Handles the common `fetch(url, { ...multi-line request options... })`
+ * shape when the object literal's own timeout marker (e.g. `signal:`) falls
+ * outside the ±CONTEXT_WINDOW lines around the call site — a real, fairly
+ * long options object easily spans more lines than that fixed window.
+ * Skips a string/template first argument, then finds the true extent of a
+ * trailing object-literal second argument via brace-matching (not another
+ * fixed-line guess) and checks the WHOLE thing for a marker. Confirmed live
+ * against a real repo (mov-eax-eax/dsh-token-anxiety) whose fetch() call had
+ * a real AbortController-based timeout, but the `signal:` marker line sat 4
+ * lines past the call site — outside the ±2 window, a false positive.
+ */
+function hasTimeoutInTrailingObjectArg(content: string, afterOpenParenIndex: number, timeoutMarkers: RegExp): boolean {
+  let i = afterOpenParenIndex;
+  while (i < content.length && /\s/.test(content[i])) i++;
+
+  const quote = content[i];
+  if (quote !== "'" && quote !== '"' && quote !== "`") return false; // only the simple string/template-first-arg shape is handled
+  i++;
+  while (i < content.length && content[i] !== quote) {
+    if (content[i] === "\\") i++;
+    i++;
+  }
+  i++; // past the closing quote
+
+  while (i < content.length && /\s/.test(content[i])) i++;
+  if (content[i] !== ",") return false;
+  i++;
+
+  const span = findObjectLiteralAfter(content, i);
+  if (!span) return false;
+  return timeoutMarkers.test(content.slice(span.openIndex, span.closeIndex + 1));
+}
+
 export const externalCallTimeoutsCheck: Check = {
   id: "reliability.external-call-no-timeout",
   domain: "reliability",
@@ -110,9 +145,16 @@ export const externalCallTimeoutsCheck: Check = {
         const content = pattern.stripComments(rawContent);
 
         const lines = content.split("\n");
+        const lineOffsets: number[] = new Array(lines.length);
+        for (let li = 0, offset = 0; li < lines.length; li++) {
+          lineOffsets[li] = offset;
+          offset += lines[li].length + 1; // +1 for the "\n" split() consumed
+        }
+
         for (let i = 0; i < lines.length; i++) {
           if (findings.length >= MAX_FINDINGS) break;
-          if (!pattern.callSite.test(maskStringLiterals(lines[i]))) continue;
+          const callMatch = pattern.callSite.exec(maskStringLiterals(lines[i]));
+          if (!callMatch) continue;
 
           const windowStart = Math.max(0, i - CONTEXT_WINDOW);
           const windowEnd = Math.min(lines.length, i + CONTEXT_WINDOW + 1);
@@ -121,6 +163,9 @@ export const externalCallTimeoutsCheck: Check = {
 
           const identifierArg = IDENTIFIER_ARG.exec(lines[i])?.[1];
           if (identifierArg && hasTimeoutNearIdentifier(content, identifierArg)) continue;
+
+          const afterOpenParenIndex = lineOffsets[i] + callMatch.index + callMatch[0].length;
+          if (hasTimeoutInTrailingObjectArg(content, afterOpenParenIndex, pattern.timeoutMarkers)) continue;
 
           findings.push({
             id: `reliability.external-call-no-timeout:${file}:${i + 1}`,
