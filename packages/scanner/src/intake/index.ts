@@ -11,15 +11,13 @@ export interface IntakeResult {
 }
 
 /**
- * Passive-first: detect what we can from the repo/live target before asking
- * anything. Only the questions in collectIntakeAnswers require the user —
- * everything else (framework, Supabase/Firebase/Stripe/Sentry presence) is
- * inferred without a prompt.
- *
- * `providedAnswers` lets a caller that already collected the answers some
- * other way (e.g. a web form) skip both the terminal prompts AND the
- * --yes conservative defaults — used by apps/web, which can't run
- * @clack/prompts in a browser request.
+ * Passive-first: detect what we can from the repo/live target — framework,
+ * Supabase/Firebase/Stripe/Sentry presence — without ever asking anything.
+ * `collectIntakeAnswers` no longer prompts either (the interactive
+ * questionnaire was removed — see questions.ts); it always returns the same
+ * conservative defaults. `providedAnswers` still lets a caller that builds
+ * an `IntakeAnswers` some other way (e.g. a web form's fixed defaults)
+ * short-circuit straight past that call.
  */
 export async function runIntake(input: {
   repo?: RepoHandle;

@@ -1,28 +1,30 @@
-import type { Finding, IntakeAnswers } from "@readiness/core";
+import type { Finding } from "@readiness/core";
 
 /**
- * Some checks have no code/URL evidence to look at — they can only be
- * answered by the builder. "Is uptime monitoring configured?" is the one
- * example in this slice: it's an intake question, not a `Check`, so it's
- * synthesized into a Finding directly here rather than living in the
- * checks/ registry.
+ * Some things have no code/URL evidence to look at — "is uptime monitoring
+ * configured?" is the one example in this slice, so it's synthesized into a
+ * Finding directly here rather than living in the checks/ registry. This
+ * used to be gated on a self-reported intake answer, but almost nobody
+ * filled the questionnaire out, and the automated webhook-triggered rescan
+ * never asked at all (it always ran with conservative defaults) — so
+ * "always fires" was already the real behavior for recurring scans on a
+ * connected repo. Now it always fires everywhere, worded as an honest
+ * suggestion rather than a claim about what was confirmed: uptime
+ * monitoring genuinely can't be detected from outside an app, so this is
+ * dismissible (same generic dismiss mechanism as every other finding) once
+ * a real one exists.
  */
-export function deriveIntakeFindings(intake: IntakeAnswers): Finding[] {
-  const findings: Finding[] = [];
-
-  if (intake.uptimeMonitoringConfigured === false || intake.uptimeMonitoringConfigured === "unknown") {
-    const confidence = intake.source === "interactive" ? 0.95 : 0.5;
-    findings.push({
+export function deriveIntakeFindings(): Finding[] {
+  return [
+    {
       id: "observability.no-uptime-monitoring:intake",
       checkId: "observability.no-uptime-monitoring",
       domain: "observability",
       title: "No uptime monitoring configured",
       detail:
-        intake.uptimeMonitoringConfigured === "unknown"
-          ? "Uptime monitoring status wasn't confirmed (conservative default assumes it's not set up)."
-          : "You told the intake that no uptime monitor is configured. Without one, an outage can go unnoticed until a user reports it.",
+        "Uptime monitoring can't be detected from outside your app. If you already have one configured (UptimeRobot, Better Uptime, your host's built-in monitor, etc.), dismiss this finding. If not, a free monitor pointed at your production URL catches an outage before a user does.",
       severity: 6,
-      confidence,
+      confidence: 0.5,
       applicability: 1,
       remediationTier: "yellow",
       remediation: {
@@ -31,8 +33,6 @@ export function deriveIntakeFindings(intake: IntakeAnswers): Finding[] {
         guidance:
           "Add a free monitor (e.g. UptimeRobot, Better Uptime, or your hosting provider's built-in monitor) that pings your production URL every few minutes and alerts you by email/SMS on failure.",
       },
-    });
-  }
-
-  return findings;
+    },
+  ];
 }

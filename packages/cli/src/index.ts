@@ -9,7 +9,7 @@ program
   .description("Production readiness diagnostic — scan a repo and/or a live URL, get a prioritized punch list.")
   .option("--repo <path>", "local repo path to scan")
   .option("--url <url>", "deployed URL to scan (point at a production build, not `next dev`)")
-  .option("--yes", "skip interactive intake questions, use conservative defaults", false)
+  .option("--yes", "no-op — retained for compatibility; the interactive intake questionnaire was removed, scans always use conservative defaults now", false)
   .option("--fix", "apply the safe auto-fixable findings directly to the local repo (requires --repo)", false)
   .option("--dry-run", "with --fix, preview changes as diffs instead of writing files", false)
   .option(

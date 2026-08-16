@@ -75,7 +75,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
     flags: { fix: options.fix, dryRun: options.dryRun, yes: options.yes, format: options.format, sort: options.sort },
   };
 
-  const findings: Finding[] = [...deriveIntakeFindings(intake)];
+  const findings: Finding[] = [...deriveIntakeFindings()];
   const skipped: SkippedCheck[] = [];
 
   for (const check of CHECK_REGISTRY) {
