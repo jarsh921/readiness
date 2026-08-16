@@ -8,7 +8,7 @@ function fakeLive(headers: Record<string, string>): LiveHandle {
     async fetchPage() {
       return { status: 200, headers: new Headers(headers), body: "" };
     },
-    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
   };
 }
 

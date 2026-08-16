@@ -17,7 +17,7 @@ function fakeLive(baseUrl: string): LiveHandle {
     async fetchPage() {
       return { status: 200, headers: new Headers(), body: "" };
     },
-    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
   };
 }
 

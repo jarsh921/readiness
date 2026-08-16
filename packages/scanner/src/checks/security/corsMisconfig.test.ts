@@ -44,7 +44,7 @@ function fakeLiveForCors(allowMethodsHeader: string | undefined): LiveHandle {
       }
       return { status: 200, headers: headersFrom({ "access-control-allow-origin": "*" }), body: "" };
     },
-    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
   };
 }
 

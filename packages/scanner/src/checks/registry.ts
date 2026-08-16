@@ -10,16 +10,22 @@ import { missingCsrfProtectionCheck } from "./security/missingCsrfProtection.js"
 import { emailDnsSecurityCheck } from "./security/emailDnsSecurity.js";
 import { dnssecCheck } from "./security/dnssec.js";
 import { tlsCertExpiryCheck } from "./security/tlsCertExpiry.js";
+import { insecureCookiesCheck } from "./security/insecureCookies.js";
 import { errorBoundaryCheck } from "./reliability/errorBoundary.js";
 import { externalCallTimeoutsCheck } from "./reliability/externalCallTimeouts.js";
 import { missingExceptionHandlerJavaCheck } from "./reliability/missingExceptionHandlerJava.js";
 import { ciPipelineCheck } from "./reliability/ciPipeline.js";
 import { nPlusOneQueriesCheck } from "./reliability/nPlusOneQueries.js";
+import { inMemorySessionStoreCheck } from "./reliability/inMemorySessionStore.js";
+import { missingProcessCrashHandlerCheck } from "./reliability/missingProcessCrashHandler.js";
 import { errorMonitoringCheck } from "./observability/errorMonitoring.js";
 import { brokenLinksCheck } from "./functional/brokenLinks.js";
 import { formValidationCheck } from "./functional/formValidation.js";
 import { missingTestCoverageCheck } from "./functional/missingTestCoverage.js";
 import { discoveryFilesCheck } from "./functional/discoveryFiles.js";
+import { missingCompressionCheck } from "./functional/missingCompression.js";
+import { genericErrorPageCheck } from "./functional/genericErrorPage.js";
+import { consoleErrorsCheck } from "./functional/consoleErrors.js";
 import { axeViolationsCheck } from "./accessibility/axeViolations.js";
 import { coverageReportAnalysisCheck } from "./functional/coverageReportAnalysis.js";
 
@@ -35,16 +41,22 @@ export const CHECK_REGISTRY: Check[] = [
   emailDnsSecurityCheck,
   dnssecCheck,
   tlsCertExpiryCheck,
+  insecureCookiesCheck,
   errorBoundaryCheck,
   externalCallTimeoutsCheck,
   missingExceptionHandlerJavaCheck,
   ciPipelineCheck,
   nPlusOneQueriesCheck,
+  inMemorySessionStoreCheck,
+  missingProcessCrashHandlerCheck,
   errorMonitoringCheck,
   brokenLinksCheck,
   formValidationCheck,
   missingTestCoverageCheck,
   discoveryFilesCheck,
+  missingCompressionCheck,
+  genericErrorPageCheck,
+  consoleErrorsCheck,
   axeViolationsCheck,
   // Must stay last — needs priorFindings from every other check to correlate against.
   coverageReportAnalysisCheck,

@@ -6,7 +6,7 @@ function fakeLive(handler: (url: string, init?: RequestInit) => Promise<{ status
   return {
     baseUrl: "https://example.com",
     fetchPage: handler,
-    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
   };
 }
 

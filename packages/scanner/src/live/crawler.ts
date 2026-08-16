@@ -32,6 +32,10 @@ const DEFAULT_BUDGET_MS = 25_000;
 // Per-page axe-core run budget — bounds one slow/pathological page so it
 // can't blow past apps/hosted's Vercel maxDuration across a full crawl.
 const AXE_TIMEOUT_MS = 10_000;
+// Bounds a single page that spams errors in a loop (e.g. a retry storm)
+// from flooding the whole crawl's console-error collection.
+const MAX_CONSOLE_ERRORS_PER_PAGE = 5;
+const MAX_CONSOLE_ERROR_MESSAGE_LENGTH = 500;
 
 interface AxeViolation {
   id: string;
@@ -107,6 +111,27 @@ export async function crawlSite(
     const linkSources = new Map<string, Set<string>>();
     const forms: CrawlResult["forms"] = [];
     const accessibilityViolations: CrawlResult["accessibilityViolations"] = [];
+    const consoleErrors: CrawlResult["consoleErrors"] = [];
+
+    // A single page is reused across every navigation in this crawl (see
+    // page.goto below) — these listeners stay attached for its whole
+    // lifetime, and currentUrl (updated right before each goto) is how an
+    // event fired mid-page gets attributed to the right URL. Approximate by
+    // nature: an error firing in the brief window around a navigation could
+    // in principle be attributed to the page just left rather than the one
+    // just entered, but that's a rare edge case, not a systematic bias.
+    let currentUrl = "";
+    page.on("console", (msg) => {
+      if (msg.type() !== "error") return;
+      const countForPage = consoleErrors.filter((e) => e.pageUrl === currentUrl).length;
+      if (countForPage >= MAX_CONSOLE_ERRORS_PER_PAGE) return;
+      consoleErrors.push({ pageUrl: currentUrl, message: msg.text().slice(0, MAX_CONSOLE_ERROR_MESSAGE_LENGTH), source: "console" });
+    });
+    page.on("pageerror", (error) => {
+      const countForPage = consoleErrors.filter((e) => e.pageUrl === currentUrl).length;
+      if (countForPage >= MAX_CONSOLE_ERRORS_PER_PAGE) return;
+      consoleErrors.push({ pageUrl: currentUrl, message: (error.message || String(error)).slice(0, MAX_CONSOLE_ERROR_MESSAGE_LENGTH), source: "uncaught-exception" });
+    });
 
     const queue: string[] = [normalize(baseUrl)];
     const loopStart = Date.now();
@@ -131,6 +156,7 @@ export async function crawlSite(
       // "don't wait" — treat an already-exhausted budget as an immediate
       // failure rather than passing 0 through (same gotcha as the
       // networkidle wait below).
+      currentUrl = url;
       const navTimeout = Math.min(15_000, deadline - Date.now());
       const navStart = Date.now();
       let status: number;
@@ -310,7 +336,7 @@ export async function crawlSite(
       }
     }
 
-    return { pages, brokenLinks, forms, accessibilityViolations };
+    return { pages, brokenLinks, forms, accessibilityViolations, consoleErrors };
   } finally {
     await browser.close();
   }

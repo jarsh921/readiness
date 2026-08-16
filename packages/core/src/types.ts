@@ -103,6 +103,18 @@ export interface CrawlResult {
     helpUrl: string;
     nodeCount: number;
   }>;
+  /**
+   * Captured live via the browser's own console/pageerror events during the
+   * same page visits as pages/forms — "console" is an explicit
+   * console.error(...) call in page code, "uncaught-exception" is a real
+   * unhandled JS error/rejection. Capped per-page during collection so one
+   * pathological page can't dominate the list.
+   */
+  consoleErrors: Array<{
+    pageUrl: string;
+    message: string;
+    source: "console" | "uncaught-exception";
+  }>;
 }
 
 export interface ResolvedDependencyVersion {

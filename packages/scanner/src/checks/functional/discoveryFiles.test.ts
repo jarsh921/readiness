@@ -8,7 +8,7 @@ function fakeLive(present: Set<string>): LiveHandle {
     async fetchPage(path: string) {
       return present.has(path) ? { status: 200, headers: new Headers(), body: "present" } : { status: 404, headers: new Headers(), body: "" };
     },
-    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+    crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
   };
 }
 
@@ -52,7 +52,7 @@ describe("discoveryFilesCheck", () => {
       async fetchPage() {
         throw new Error("network error");
       },
-      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
     };
     const findings = await discoveryFilesCheck.run(baseInput(live));
     expect(findings).toHaveLength(3);
@@ -64,7 +64,7 @@ describe("discoveryFilesCheck", () => {
       async fetchPage() {
         return { status: 404, headers: new Headers(), body: "" };
       },
-      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
     };
     const findings = await discoveryFilesCheck.run(baseInput(live));
     expect(findings).toHaveLength(3);
@@ -80,7 +80,7 @@ describe("discoveryFilesCheck", () => {
         expect(init?.redirect).toBe("manual");
         return { status: 307, headers: new Headers({ location: "https://example.com/login" }), body: "" };
       },
-      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [] },
+      crawlResult: { pages: [], brokenLinks: [], forms: [], accessibilityViolations: [], consoleErrors: [] },
     };
     const findings = await discoveryFilesCheck.run(baseInput(live));
     expect(findings).toHaveLength(3);
