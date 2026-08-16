@@ -155,6 +155,24 @@ CREATE TABLE IF NOT EXISTS repo_live_urls (
   UNIQUE (owner, repo)
 );
 
+-- What attemptAutoFixPR (api/github/webhook/route.ts) does with a
+-- webhook-triggered scan's findings: 'pr' (default, today's existing
+-- behavior — open a fix PR, deterministic + AI fixes) or 'issue' (read-only
+-- — file a plain issue describing the findings, no code changes, no LLM
+-- spend at all). No row means 'pr', same "one current setting per repo"
+-- shape as repo_live_urls above. Only read by the automated push-triggered
+-- flow — the manual "Open PR with AI-generated fixes" dashboard button is a
+-- distinct, explicit per-click action and ignores this setting entirely.
+CREATE TABLE IF NOT EXISTS repo_fix_modes (
+  id BIGSERIAL PRIMARY KEY,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'pr' CHECK (mode IN ('pr', 'issue')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (owner, repo)
+);
+
 -- Idempotency guard for api/github/webhook/route.ts, keyed on GitHub's own
 -- `X-GitHub-Delivery` header. Confirmed live via Vercel's runtime logs: a
 -- single push produced two near-simultaneous POST /api/github/webhook

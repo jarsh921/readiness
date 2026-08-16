@@ -146,6 +146,99 @@ function LiveUrlSettings({ githubRepo, homepage }: LiveUrlSettingsProps) {
   );
 }
 
+type FixMode = "pr" | "issue";
+
+interface FixModeSettingsProps {
+  githubRepo: string;
+}
+
+type FixModeState =
+  | { status: "loading" }
+  | { status: "idle"; saved: FixMode }
+  | { status: "saving"; saved?: FixMode }
+  | { status: "error"; message: string; saved?: FixMode };
+
+/**
+ * Only affects the automated webhook-triggered flow — the manual "Open PR
+ * with AI-generated fixes" dashboard button is a distinct, explicit
+ * per-click action and ignores this setting entirely (see attemptAutoFixPR
+ * in api/github/webhook/route.ts).
+ */
+function FixModeSettings({ githubRepo }: FixModeSettingsProps) {
+  const [owner, repo] = githubRepo.split("/");
+  const [state, setState] = useState<FixModeState>({ status: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ status: "loading" });
+    fetch(`/api/github/fix-mode?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`)
+      .then((res) => res.json())
+      .then((data: { mode?: FixMode; error?: string }) => {
+        if (cancelled) return;
+        if (data.error || !data.mode) {
+          setState({ status: "error", message: data.error ?? "Couldn't load the saved setting." });
+          return;
+        }
+        setState({ status: "idle", saved: data.mode });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ status: "error", message: "Couldn't load the saved setting." });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [owner, repo]);
+
+  async function handleChange(mode: FixMode) {
+    const saved = state.status !== "loading" ? state.saved : undefined;
+    if (saved === mode) return;
+    setState({ status: "saving", saved });
+    try {
+      const res = await fetch("/api/github/fix-mode", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ owner, repo, mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setState({ status: "error", message: data.error ?? "Couldn't save that.", saved });
+        return;
+      }
+      setState({ status: "idle", saved: mode });
+    } catch {
+      setState({ status: "error", message: "Couldn't save that.", saved });
+    }
+  }
+
+  const saved = state.status !== "loading" ? state.saved : undefined;
+  const busy = state.status === "loading" || state.status === "saving";
+  const radioName = `fix-mode-${githubRepo}`;
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
+      <span className="text-ink-dim">On every push</span>
+      <p className="text-ink-faint">Choose what happens automatically after each scan of {githubRepo}.</p>
+      <div className="flex flex-col gap-2">
+        <label className="flex cursor-pointer items-start gap-2">
+          <input type="radio" name={radioName} checked={saved === "pr" || saved === undefined} disabled={busy} onChange={() => handleChange("pr")} className="mt-0.5" />
+          <span>
+            <span className="text-ink">Open a PR with fixes</span>
+            <span className="block text-ink-faint">Auto-fixable findings applied directly; AI-generated fixes for eligible findings if you&apos;re subscribed.</span>
+          </span>
+        </label>
+        <label className="flex cursor-pointer items-start gap-2">
+          <input type="radio" name={radioName} checked={saved === "issue"} disabled={busy} onChange={() => handleChange("issue")} className="mt-0.5" />
+          <span>
+            <span className="text-ink">File an issue with findings only</span>
+            <span className="block text-ink-faint">No code changes, no pull request — just a description of what was found.</span>
+          </span>
+        </label>
+      </div>
+      {state.status === "error" && <p className="text-tier-red">{state.message}</p>}
+    </div>
+  );
+}
+
 /**
  * Self-contained: fetches its own connection status on mount and renders
  * nothing at all until it knows the visitor is actually connected. Used in
@@ -211,6 +304,7 @@ export function GithubRepoSettings() {
           homepage={githubStatus.repos?.find((r) => r.fullName === selectedGithubRepo)?.homepage}
         />
       )}
+      {selectedGithubRepo && <FixModeSettings key={`fix-mode-${selectedGithubRepo}`} githubRepo={selectedGithubRepo} />}
     </div>
   );
 }

@@ -37,9 +37,11 @@ import { parseTaggedReplies } from "../../../lib/replyTags";
 import { dismissCheckboxTransition } from "../../../lib/dismissCheckbox";
 import { getDismissedFindingIds, createDismissal, removeDismissal } from "../../../lib/dismissedFindings";
 import { getLiveUrl } from "../../../lib/repoLiveUrls";
+import { getFixMode } from "../../../lib/repoFixModes";
 import { claimWebhookDelivery } from "../../../lib/webhookDeliveries";
 import { llmFixCeilingUsd, llmFixModel } from "../../../lib/llmFixConfig";
 import { computeFixPR } from "../../../lib/computeFixPR";
+import { computeFindingsIssue } from "../../../lib/computeFindingsIssue";
 import { logError, logWarn } from "../../../lib/log";
 
 export const runtime = "nodejs";
@@ -633,12 +635,29 @@ async function attemptAutoFixPR(token: string, owner: string, repoName: string, 
     // account.githubLogin = owner is the stand-in for a real
     // installation-to-account mapping (see accounts.ts) — an app can be
     // installed on a repo whose owner never signed into the web app at all,
-    // which is an expected, silent no-op here.
+    // which is an expected, silent no-op here. Applies to both modes below —
+    // an automated action on behalf of an install with no corresponding
+    // platform account is a surprise either way, PR or issue.
     const account = await getAccountByGithubLogin(owner);
     if (!account) return;
 
+    // Same tier gate for both modes — "issue" mode is an alternative to the
+    // paid auto-fix-PR flow, not a new free-tier feature; a free account
+    // still gets no automated push-triggered action at all, same as today.
     const entitlement = await getEntitlement(account.id);
-    if (entitlement.tier === "free" || entitlement.remaining.llm_fix <= 0) return;
+    if (entitlement.tier === "free") return;
+
+    const mode = await getFixMode(owner, repoName);
+
+    if (mode === "issue") {
+      const result = await computeFindingsIssue({ token, owner, repoName, findings: precomputed.findings });
+      if (result.opened) {
+        logWarn("api/github/webhook", "findings issue opened", { owner, repoName, issueUrl: result.issueUrl });
+      }
+      return;
+    }
+
+    if (entitlement.remaining.llm_fix <= 0) return;
 
     if (!process.env.ANTHROPIC_API_KEY) return;
 
@@ -657,7 +676,7 @@ async function attemptAutoFixPR(token: string, owner: string, repoName: string, 
       logWarn("api/github/webhook", "auto-fix PR not opened", { owner, repoName, reason: result.llmFixesSkippedReason });
     }
   } catch (err) {
-    // Never lets a fix-PR failure affect the push event's own response —
+    // Never lets a fix-PR/issue failure affect the push event's own response —
     // the free scan + check run above has already succeeded by this point.
     logWarn("api/github/webhook", "auto-fix PR attempt failed", err);
   }

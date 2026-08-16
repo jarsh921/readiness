@@ -71,8 +71,14 @@ vi.mock("../../../lib/accounts.js", async (importOriginal) => {
 const computeFixPRMock = vi.fn();
 vi.mock("../../../lib/computeFixPR.js", () => ({ computeFixPR: computeFixPRMock }));
 
+const computeFindingsIssueMock = vi.fn();
+vi.mock("../../../lib/computeFindingsIssue.js", () => ({ computeFindingsIssue: computeFindingsIssueMock }));
+
 const getLiveUrlMock = vi.fn();
 vi.mock("../../../lib/repoLiveUrls.js", () => ({ getLiveUrl: getLiveUrlMock }));
+
+const getFixModeMock = vi.fn();
+vi.mock("../../../lib/repoFixModes.js", () => ({ getFixMode: getFixModeMock }));
 
 const claimWebhookDeliveryMock = vi.fn();
 vi.mock("../../../lib/webhookDeliveries.js", () => ({ claimWebhookDelivery: claimWebhookDeliveryMock }));
@@ -235,6 +241,8 @@ describe("POST /api/github/webhook", () => {
     undismissPendingQuestionMock.mockReset().mockResolvedValue(undefined);
     checkRateLimitMock.mockReset().mockReturnValue({ allowed: true });
     computeFixPRMock.mockReset().mockResolvedValue({ opened: false, reused: false, filesChanged: [], llmFixesIncluded: false });
+    computeFindingsIssueMock.mockReset().mockResolvedValue({ opened: false, reused: false });
+    getFixModeMock.mockReset().mockResolvedValue("pr");
     getDismissedFindingIdsMock.mockReset().mockResolvedValue(new Set());
     createDismissalMock.mockReset().mockResolvedValue(undefined);
     removeDismissalMock.mockReset().mockResolvedValue(undefined);
@@ -694,6 +702,88 @@ describe("POST /api/github/webhook", () => {
       // rejection instead of letting it become an unhandled rejection.
       await expect(flushAfterCallbacks()).resolves.toBeUndefined();
       expect(computeFixPRMock).toHaveBeenCalled();
+    });
+  });
+
+  describe("automatic findings issue on push (repo set to issue mode)", () => {
+    function pushRequest() {
+      return webhookRequest("push", { ref: "refs/heads/main", after: "new-sha", repository: REPO, installation: { id: 1 } });
+    }
+
+    beforeEach(() => {
+      runScanMock.mockResolvedValue({ findings: [], skipped: [], intake: {}, passiveSignals: {}, uncoveredProjects: [] });
+      getFixModeMock.mockResolvedValue("issue");
+    });
+
+    it("calls computeFindingsIssue instead of computeFixPR when the repo is set to issue mode", async () => {
+      computeFindingsIssueMock.mockResolvedValue({ opened: true, reused: false, issueUrl: "https://github.com/acme/widgets/issues/4" });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(pushRequest() as any);
+      await flushAfterCallbacks();
+
+      expect(getFixModeMock).toHaveBeenCalledWith("acme", "widgets");
+      expect(computeFindingsIssueMock).toHaveBeenCalledWith({ token: "ghs_test", owner: "acme", repoName: "widgets", findings: [] });
+      expect(computeFixPRMock).not.toHaveBeenCalled();
+    });
+
+    it("never checks ANTHROPIC_API_KEY or the llm-fix rate limit for issue mode — those are PR-path-only concerns", async () => {
+      checkRateLimitMock.mockReturnValue({ allowed: false });
+      const originalKey = process.env.ANTHROPIC_API_KEY;
+      delete process.env.ANTHROPIC_API_KEY;
+
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await POST(pushRequest() as any);
+        await flushAfterCallbacks();
+      } finally {
+        process.env.ANTHROPIC_API_KEY = originalKey;
+      }
+
+      expect(computeFindingsIssueMock).toHaveBeenCalled();
+      expect(checkRateLimitMock).not.toHaveBeenCalled();
+    });
+
+    it("still skips when no account is signed up for the repo owner", async () => {
+      getAccountByGithubLoginMock.mockResolvedValue(undefined);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(pushRequest() as any);
+      await flushAfterCallbacks();
+
+      expect(computeFindingsIssueMock).not.toHaveBeenCalled();
+    });
+
+    it("still skips free-tier accounts — issue mode is an alternative to the paid PR flow, not a new free-tier feature", async () => {
+      getEntitlementMock.mockResolvedValue({ tier: "free", limits: { llm_fix: 0, agent_test: 0 }, used: { llm_fix: 0, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 0 }, spentUsd: { llm_fix: 0, agent_test: 0 } });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(pushRequest() as any);
+      await flushAfterCallbacks();
+
+      expect(computeFindingsIssueMock).not.toHaveBeenCalled();
+    });
+
+    it("does not require any remaining llm_fix quota — issue mode has no LLM spend", async () => {
+      getEntitlementMock.mockResolvedValue({ tier: "pro", limits: { llm_fix: 15, agent_test: 15 }, used: { llm_fix: 15, agent_test: 0 }, remaining: { llm_fix: 0, agent_test: 15 }, spentUsd: { llm_fix: 9, agent_test: 0 } });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await POST(pushRequest() as any);
+      await flushAfterCallbacks();
+
+      expect(computeFindingsIssueMock).toHaveBeenCalled();
+    });
+
+    it("returns a successful check-run response even when computeFindingsIssue fails", async () => {
+      computeFindingsIssueMock.mockRejectedValue(new Error("boom"));
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const response = await POST(pushRequest() as any);
+      const data = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(data.ok).toBe(true);
+      await expect(flushAfterCallbacks()).resolves.toBeUndefined();
     });
   });
 

@@ -81,7 +81,7 @@ const AI_ONLY_FIXABLE_CHECK_IDS = new Set([...LLM_FIXABLE_CHECK_IDS, "functional
  * ever runs for already-paid accounts), so this only ever shows up on a
  * free-tier account's own manually-opened PR.
  */
-interface FullFindingsSection {
+export interface FullFindingsSection {
   lines: string[];
   readinessScore: number;
   findingCount: number;
@@ -100,7 +100,7 @@ const REMEDIATION_LABEL: Record<Finding["remediationTier"], string> = {
   red: "needs a decision",
 };
 
-function buildFullFindingsSection(
+export function buildFullFindingsSection(
   findings: Finding[],
   owner: string,
   repoName: string,
@@ -185,12 +185,12 @@ function fixPrTitle(deterministicCount: number, aiCount: number): string {
 const UPDATED_RESULTS_MARKER = "🔄 Updated scan results";
 const SUMMARY_LINE = /Full scan results — (\d+)% readiness, (\d+) finding/;
 
-interface ScanSummary {
+export interface ScanSummary {
   readinessScore: number;
   findingCount: number;
 }
 
-function parseScanSummary(text: string): ScanSummary | undefined {
+export function parseScanSummary(text: string): ScanSummary | undefined {
   const match = SUMMARY_LINE.exec(text);
   if (!match) return undefined;
   return { readinessScore: Number(match[1]), findingCount: Number(match[2]) };
