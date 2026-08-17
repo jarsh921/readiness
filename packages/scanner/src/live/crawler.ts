@@ -76,6 +76,27 @@ export function isHoneypotLink(link: RawAnchor): boolean {
 }
 
 /**
+ * A same-origin link can still redirect off-origin — an OAuth "Connect
+ * GitHub" button is exactly this: same-origin href, but the server 307s to
+ * github.com's own login page. Playwright's page.goto() follows that
+ * transparently, so console-error capture (see crawlSite below) needs this
+ * check before attributing an event to the site being scanned, or a third
+ * party's own console errors get misattributed. Confirmed live: dogfooding
+ * this scanner against theslopstopper.com itself surfaced GitHub's own CSP
+ * violation (from github.com/login/oauth/..., reached via
+ * /api/github/connect's redirect) as if it were our bug. Returns false
+ * (not same-origin) for an unparseable URL rather than throwing — an event
+ * firing at an unusual moment shouldn't crash the whole crawl.
+ */
+export function isSameOrigin(currentPageUrl: string, scanOrigin: string): boolean {
+  try {
+    return new URL(currentPageUrl).origin === scanOrigin;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Same-origin crawl, run ONCE per scan and shared across every check that
  * needs it (brokenLinks, formValidation). Never submits forms — only
  * passive DOM inspection, since submitting a form on a live third-party app
@@ -130,11 +151,13 @@ export async function crawlSite(
     let currentUrl = "";
     page.on("console", (msg) => {
       if (msg.type() !== "error") return;
+      if (!isSameOrigin(page.url(), origin)) return;
       const countForPage = consoleErrors.filter((e) => e.pageUrl === currentUrl).length;
       if (countForPage >= MAX_CONSOLE_ERRORS_PER_PAGE) return;
       consoleErrors.push({ pageUrl: currentUrl, message: msg.text().slice(0, MAX_CONSOLE_ERROR_MESSAGE_LENGTH), source: "console" });
     });
     page.on("pageerror", (error) => {
+      if (!isSameOrigin(page.url(), origin)) return;
       const countForPage = consoleErrors.filter((e) => e.pageUrl === currentUrl).length;
       if (countForPage >= MAX_CONSOLE_ERRORS_PER_PAGE) return;
       consoleErrors.push({ pageUrl: currentUrl, message: (error.message || String(error)).slice(0, MAX_CONSOLE_ERROR_MESSAGE_LENGTH), source: "uncaught-exception" });
