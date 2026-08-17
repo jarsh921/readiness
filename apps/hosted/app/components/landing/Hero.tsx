@@ -1,8 +1,13 @@
 import { GithubRepoSettings } from "../GithubRepoSettings";
 import { GithubConnectCta } from "./GithubConnectCta";
 import { ShowcasePr } from "./ShowcasePr";
+import type { PublicShowcasePr } from "../../lib/showcasePr";
 
-export function Hero() {
+interface HeroProps {
+  initialShowcasePr: PublicShowcasePr | null;
+}
+
+export function Hero({ initialShowcasePr }: HeroProps) {
   return (
     <section className="flex flex-col gap-10 py-16 sm:py-20">
       <div className="flex flex-col gap-4">
@@ -20,7 +25,7 @@ export function Hero() {
         </div>
       </div>
 
-      <ShowcasePr />
+      <ShowcasePr initialData={initialShowcasePr} />
     </section>
   );
 }

@@ -1,6 +1,3 @@
-"use client";
-
-import { useEffect, useState } from "react";
 import { ScoreBadge } from "../ScoreBadge";
 import { PunchList } from "../PunchList";
 import { EXAMPLE_FINDINGS, EXAMPLE_SCORE } from "../../lib/exampleScan";
@@ -361,36 +358,32 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
   );
 }
 
+interface ShowcasePrProps {
+  /**
+   * Fetched server-side (see app/page.tsx) and passed straight through —
+   * no client fetch here at all. Previously this component fetched
+   * /api/showcase-pr itself on mount, which meant every page load rendered
+   * ExampleFallback first and swapped to the real PR only once that
+   * resolved — a visible flash of the old static content on anything
+   * slower than a warm CDN cache hit. null means the server-side fetch
+   * genuinely found nothing to show (not "still loading" — there's no such
+   * state anymore), same as the old fetch-failed case.
+   */
+  initialData: ShowcasePrData | null;
+}
+
 /**
  * Shows a real fix PR (see lib/showcasePr.ts) instead of a static mock —
  * styled to look like an actual GitHub PR comment (colors/fonts/spacing
  * read directly off a real GitHub page — see GithubPrCard's constants),
  * not reinterpreted in the site's own theme, since the point is showing
- * visitors something that reads as "this is really GitHub." Fetched
- * client-side since page.tsx (and everything it renders) is already a
- * Client Component tree — same pattern this page already uses for
- * /api/github/repos etc. Falls back to the exact same static example this
- * replaced whenever the real PR isn't available yet or couldn't be
- * fetched/parsed — a landing page that quietly falls back is always better
- * than one with a broken hero section.
+ * visitors something that reads as "this is really GitHub." Falls back to
+ * the exact same static example this replaced whenever the real PR isn't
+ * available or couldn't be fetched/parsed — a landing page that quietly
+ * falls back is always better than one with a broken hero section.
  */
-export function ShowcasePr() {
-  const [pr, setPr] = useState<ShowcasePrData | null | undefined>(undefined);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/showcase-pr")
-      .then((res) => res.json())
-      .then((data: ShowcasePrData | null) => {
-        if (!cancelled) setPr(data);
-      })
-      .catch(() => {
-        if (!cancelled) setPr(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+export function ShowcasePr({ initialData }: ShowcasePrProps) {
+  const pr = initialData;
 
   if (!pr) return <ExampleFallback />;
 
