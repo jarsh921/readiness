@@ -22,7 +22,7 @@ export function deriveIntakeFindings(): Finding[] {
       domain: "observability",
       title: "No uptime monitoring configured",
       detail:
-        "Uptime monitoring can't be detected from outside your app. If you already have one configured (UptimeRobot, Better Uptime, your host's built-in monitor, etc.), dismiss this finding. If not, a free monitor pointed at your production URL catches an outage before a user does.",
+        "Uptime monitoring can't be detected from outside your app. If you already have one configured (UptimeRobot, Pulsetic, Better Uptime, your host's built-in monitor, etc.), dismiss this finding. If not, a free monitor pointed at your production URL catches an outage before a user does.",
       severity: 6,
       confidence: 0.5,
       applicability: 1,
@@ -31,7 +31,7 @@ export function deriveIntakeFindings(): Finding[] {
         summary: "Set up a free uptime monitor pointed at your production URL.",
         fixAvailable: false,
         guidance:
-          "Add a free monitor (e.g. UptimeRobot, Better Uptime, or your hosting provider's built-in monitor) that pings your production URL every few minutes and alerts you by email/SMS on failure.",
+          "Add a free monitor (e.g. UptimeRobot, Pulsetic, Better Uptime, or your hosting provider's built-in monitor) that pings your production URL every few minutes and alerts you by email/SMS on failure.",
       },
     },
   ];
