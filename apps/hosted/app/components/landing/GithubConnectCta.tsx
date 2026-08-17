@@ -1,25 +1,12 @@
-"use client";
+import type { GithubConnectionStatus } from "../../lib/githubConnectionStatus";
 
-import { useEffect, useState } from "react";
+interface GithubConnectCtaProps {
+  /** Fetched server-side (see app/page.tsx) — no client fetch here at all, unlike the previous version, which meant this always rendered nothing until its own useEffect fetch resolved. */
+  initialStatus: GithubConnectionStatus;
+}
 
-/**
- * Self-contained, same pattern as GithubRepoSettings: fetches its own
- * connection status on mount and renders nothing until it knows, to avoid
- * ever flashing the "connect" CTA at a visitor who's already connected.
- */
-export function GithubConnectCta() {
-  const [connected, setConnected] = useState<boolean | undefined>();
-
-  useEffect(() => {
-    fetch("/api/github/repos")
-      .then((res) => res.json())
-      .then((data: { connected: boolean }) => setConnected(data.connected))
-      .catch(() => setConnected(false));
-  }, []);
-
-  if (connected === undefined) return null;
-
-  if (connected) {
+export function GithubConnectCta({ initialStatus }: GithubConnectCtaProps) {
+  if (initialStatus.connected) {
     return <p className="text-sm font-medium text-tier-green">Your GitHub is already connected.</p>;
   }
 

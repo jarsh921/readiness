@@ -1,21 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-interface GithubRepoInfo {
-  fullName: string;
-  private: boolean;
-  /** GitHub repo "Website" field, if set — used to prefill the live-URL field below, since it's often already accurate for Vercel-style deploys. */
-  homepage?: string;
-}
-
-interface GithubStatus {
-  connected: boolean;
-  repos?: GithubRepoInfo[];
-  /** The connected installation's id — lets the client deep-link to GitHub's own "Configure" page (the only place a repo can be added to or removed from the app's access). */
-  installationId?: number;
-  error?: string;
-}
+import type { GithubConnectionStatus } from "../lib/githubConnectionStatus";
 
 interface LiveUrlSettingsProps {
   githubRepo: string;
@@ -248,23 +234,43 @@ function FixModeSettings({ githubRepo }: FixModeSettingsProps) {
  * both stay in sync with exactly one implementation rather than two copies
  * of the same repo-picker/live-URL logic.
  */
-export function GithubRepoSettings() {
-  const [githubStatus, setGithubStatus] = useState<GithubStatus | undefined>();
-  const [selectedGithubRepo, setSelectedGithubRepo] = useState<string | undefined>();
+interface GithubRepoSettingsProps {
+  /**
+   * Passed by the homepage (fetched server-side, see app/page.tsx) so this
+   * skips its own fetch entirely — no client round-trip, no loading state.
+   * Omitted on the account page, which still fetches its own on mount
+   * exactly as before.
+   */
+  initialStatus?: GithubConnectionStatus;
+}
+
+export function GithubRepoSettings({ initialStatus }: GithubRepoSettingsProps = {}) {
+  const [githubStatus, setGithubStatus] = useState<GithubConnectionStatus | undefined>(initialStatus);
+  const [selectedGithubRepo, setSelectedGithubRepo] = useState<string | undefined>(() =>
+    initialStatus?.connected && initialStatus.repos && initialStatus.repos.length > 0 ? initialStatus.repos[0].fullName : undefined,
+  );
 
   useEffect(() => {
+    if (initialStatus) return; // already have server-provided data (homepage) — nothing to fetch
     fetch("/api/github/repos")
       .then((res) => res.json())
-      .then((data: GithubStatus) => {
+      .then((data: GithubConnectionStatus) => {
         setGithubStatus(data);
         if (data.connected && data.repos && data.repos.length > 0) {
           setSelectedGithubRepo((prev) => prev ?? data.repos![0].fullName);
         }
       })
       .catch(() => setGithubStatus({ connected: false }));
-  }, []);
+  }, [initialStatus]);
 
-  if (!githubStatus || !githubStatus.connected) return null;
+  // Genuinely still checking — only reachable on the account page, which has
+  // no server-provided initialStatus. An honest loading state instead of
+  // rendering nothing, which read as "did this even load."
+  if (githubStatus === undefined) {
+    return <p className="text-xs text-ink-faint">Checking your GitHub connection…</p>;
+  }
+
+  if (!githubStatus.connected) return null;
 
   return (
     <div className="flex flex-col gap-1.5 text-sm">

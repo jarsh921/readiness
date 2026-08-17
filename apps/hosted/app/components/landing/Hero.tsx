@@ -2,12 +2,14 @@ import { GithubRepoSettings } from "../GithubRepoSettings";
 import { GithubConnectCta } from "./GithubConnectCta";
 import { ShowcasePr } from "./ShowcasePr";
 import type { PublicShowcasePr } from "../../lib/showcasePr";
+import type { GithubConnectionStatus } from "../../lib/githubConnectionStatus";
 
 interface HeroProps {
   initialShowcasePr: PublicShowcasePr | null;
+  initialGithubStatus: GithubConnectionStatus;
 }
 
-export function Hero({ initialShowcasePr }: HeroProps) {
+export function Hero({ initialShowcasePr, initialGithubStatus }: HeroProps) {
   return (
     <section className="flex flex-col gap-10 py-16 sm:py-20">
       <div className="flex flex-col gap-4">
@@ -20,8 +22,8 @@ export function Hero({ initialShowcasePr }: HeroProps) {
           automatically opened with fixes.
         </p>
         <div className="flex flex-col items-start gap-2 pt-1">
-          <GithubConnectCta />
-          <GithubRepoSettings />
+          <GithubConnectCta initialStatus={initialGithubStatus} />
+          <GithubRepoSettings initialStatus={initialGithubStatus} />
         </div>
       </div>
 

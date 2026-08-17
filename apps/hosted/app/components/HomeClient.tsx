@@ -12,6 +12,7 @@ import { Hero } from "./landing/Hero";
 import { Pricing } from "./landing/Pricing";
 import { SiteFooter } from "./landing/SiteFooter";
 import type { PublicShowcasePr } from "../lib/showcasePr";
+import type { GithubConnectionStatus } from "../lib/githubConnectionStatus";
 import { loadHistory, saveHistoryEntry, updateHistoryEntryResponse, clearHistory, type HistoryEntry, type ScanResponse } from "../lib/history";
 import { severityTier, effectiveSeverity } from "../lib/severity";
 import { buildFeedbackMailto } from "../lib/feedback";
@@ -34,9 +35,11 @@ interface HomeClientProps {
    * fallback) is there on first paint, no flash, no loading state needed.
    */
   initialShowcasePr: PublicShowcasePr | null;
+  /** Same reasoning, same page.tsx source — see components/landing/GithubConnectCta.tsx and components/GithubRepoSettings.tsx. */
+  initialGithubStatus: GithubConnectionStatus;
 }
 
-export function HomeClient({ initialShowcasePr }: HomeClientProps) {
+export function HomeClient({ initialShowcasePr, initialGithubStatus }: HomeClientProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScanResponse | undefined>();
@@ -237,7 +240,7 @@ export function HomeClient({ initialShowcasePr }: HomeClientProps) {
           </p>
         )}
 
-        <Hero initialShowcasePr={initialShowcasePr} />
+        <Hero initialShowcasePr={initialShowcasePr} initialGithubStatus={initialGithubStatus} />
         <Pricing />
       </div>
 
