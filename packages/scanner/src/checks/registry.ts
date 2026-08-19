@@ -11,6 +11,7 @@ import { emailDnsSecurityCheck } from "./security/emailDnsSecurity.js";
 import { dnssecCheck } from "./security/dnssec.js";
 import { tlsCertExpiryCheck } from "./security/tlsCertExpiry.js";
 import { insecureCookiesCheck } from "./security/insecureCookies.js";
+import { androidManifestMisconfigCheck } from "./security/androidManifestMisconfig.js";
 import { errorBoundaryCheck } from "./reliability/errorBoundary.js";
 import { externalCallTimeoutsCheck } from "./reliability/externalCallTimeouts.js";
 import { missingExceptionHandlerJavaCheck } from "./reliability/missingExceptionHandlerJava.js";
@@ -42,6 +43,7 @@ export const CHECK_REGISTRY: Check[] = [
   dnssecCheck,
   tlsCertExpiryCheck,
   insecureCookiesCheck,
+  androidManifestMisconfigCheck,
   errorBoundaryCheck,
   externalCallTimeoutsCheck,
   missingExceptionHandlerJavaCheck,
