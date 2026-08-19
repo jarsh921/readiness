@@ -12,6 +12,16 @@ describe("scanForSecrets — pre-existing patterns (regression)", () => {
     expect(matches.some((m) => m.type === "stripe_live_publishable_key")).toBe(false);
   });
 
+  it("does not flag a Supabase PUBLISHABLE key — Supabase's own docs say it's safe for client-side/mobile code, RLS is the real security boundary — regression found live in a real Android app's Kotlin source", () => {
+    const matches = scanForSecrets(`const val KEY = "sb_publishable_6DcNK-3AnsDadX2F2HoMDg_VwpbCHI0"`);
+    expect(matches).toEqual([]);
+  });
+
+  it("still flags a Supabase SECRET key — only the publishable prefix is excluded", () => {
+    const matches = scanForSecrets(`const val KEY = "sb_secret_aB3xQ9mK2pL7vN4wR8tY1uI6oP5sD0fG"`);
+    expect(matches.length).toBeGreaterThan(0);
+  });
+
   it("matches an AWS access key id", () => {
     const matches = scanForSecrets(`AKIA${"A".repeat(16)}`);
     expect(matches.some((m) => m.type === "aws_access_key_id")).toBe(true);

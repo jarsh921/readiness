@@ -12,6 +12,7 @@ import { dnssecCheck } from "./security/dnssec.js";
 import { tlsCertExpiryCheck } from "./security/tlsCertExpiry.js";
 import { insecureCookiesCheck } from "./security/insecureCookies.js";
 import { androidManifestMisconfigCheck } from "./security/androidManifestMisconfig.js";
+import { androidHardcodedSecretsCheck } from "./security/androidHardcodedSecrets.js";
 import { errorBoundaryCheck } from "./reliability/errorBoundary.js";
 import { externalCallTimeoutsCheck } from "./reliability/externalCallTimeouts.js";
 import { missingExceptionHandlerJavaCheck } from "./reliability/missingExceptionHandlerJava.js";
@@ -44,6 +45,7 @@ export const CHECK_REGISTRY: Check[] = [
   tlsCertExpiryCheck,
   insecureCookiesCheck,
   androidManifestMisconfigCheck,
+  androidHardcodedSecretsCheck,
   errorBoundaryCheck,
   externalCallTimeoutsCheck,
   missingExceptionHandlerJavaCheck,

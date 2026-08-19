@@ -111,7 +111,17 @@ const ALLOWLIST_CONTEXT =
 // real Next.js site (streamvista.xyz) false-positiving on
 // "/api/sports/badges/<lz-string-compressed-query>" — a GET route with a
 // compressed/serialized query segment baked into the path, not a secret.
-const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ|VP8|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz|\/)/;
+// Supabase's modern API key system (2024+) splits what used to be one JWT
+// "anon key" into two explicitly-named, differently-prefixed keys:
+// sb_publishable_... is documented by Supabase itself as safe to embed in
+// client-side/mobile code (its security boundary is Row-Level-Security
+// policies on the database side, not secrecy of this key) — the direct
+// analog of Stripe's pk_live_, excluded above for the same reason.
+// sb_secret_... is the real secret and is deliberately NOT included here,
+// so it still trips the generic fallback. Confirmed live: found hardcoded
+// in a real Android app's Kotlin source (ataraxiagoddess/BudgetBrewer)
+// where it was correctly being used exactly as Supabase's docs describe.
+const VALUE_PREFIX_ALLOWLIST = /^(dpl_|prj_|team_|CfDJ|VP8|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz|sb_publishable_|\/)/;
 
 const GENERIC_MIN_LENGTH = 32;
 const GENERIC_MIN_ENTROPY = 4.0;
