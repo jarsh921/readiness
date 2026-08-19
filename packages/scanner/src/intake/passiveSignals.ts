@@ -38,7 +38,8 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
       [...input.repo.pythonRequirements.keys()].some((name) => name === "sentry-sdk") ||
       [...input.repo.mavenAllCoordinates].some((coord) => coord.toLowerCase().includes("sentry")) ||
       [...input.repo.nugetAllCoordinates].some((name) => name.toLowerCase().includes("sentry")) ||
-      [...input.repo.cargoAllCoordinates].some((name) => name.toLowerCase().includes("sentry"));
+      [...input.repo.cargoAllCoordinates].some((name) => name.toLowerCase().includes("sentry")) ||
+      [...input.repo.gradleAllCoordinates].some((coord) => coord.toLowerCase().includes("sentry"));
   }
 
   if (!signals.detectedFramework && input.live) {

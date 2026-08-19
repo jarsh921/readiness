@@ -50,6 +50,16 @@ describe("detectEcosystems", () => {
     expect(eco).toContain("cargo");
   });
 
+  it("detects gradle from a build.gradle.kts at any depth (fixtures/sample-gradle)", async () => {
+    const eco = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-gradle")));
+    expect(eco).toContain("gradle");
+  });
+
+  it("detects gradle from a Groovy build.gradle, not just the Kotlin DSL variant", async () => {
+    const eco = await detectEcosystems(fakeReader(["build.gradle"]));
+    expect(eco).toContain("gradle");
+  });
+
   it("DI parity: fake in-memory reader over the same npm fixture shape matches the local reader", async () => {
     const local = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-app")));
     const fake = await detectEcosystems(fakeReader(["package.json"]));
@@ -77,6 +87,12 @@ describe("detectEcosystems", () => {
     // either — same reasoning as dotnet, just for crates instead of projects.
     const nestedCargo = await detectEcosystems(fakeReader(["crates/my-lib/Cargo.toml"]));
     expect(nestedCargo).toContain("cargo");
+
+    // Gradle multi-module projects are the norm, not the exception — a
+    // module's build.gradle.kts commonly has no counterpart at the true
+    // repo root either.
+    const nestedGradle = await detectEcosystems(fakeReader(["app/build.gradle.kts"]));
+    expect(nestedGradle).toContain("gradle");
   });
 
   it("returns no ecosystems for an empty repo", async () => {

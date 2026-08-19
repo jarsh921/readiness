@@ -19,6 +19,12 @@ const ANY_TEST_GLOBS: Record<Exclude<Ecosystem, "cargo">, string[]> = {
   // split the way Maven does it) — a naming check, not a framework-specific
   // one, same "presence by convention" posture as the other three.
   dotnet: ["**/*Tests.cs", "**/*Test.cs"],
+  // JUnit/Kotest's src/test/{java,kotlin} split, same convention Maven's
+  // src/test/java follows — Android's src/androidTest split (on-device
+  // instrumented tests) is a distinct, non-substitutable test type from
+  // src/test's local/unit tests, so it's included as an alternative, not a
+  // replacement.
+  gradle: ["**/src/test/{java,kotlin}/**/*.{java,kt}", "**/src/androidTest/{java,kotlin}/**/*.{java,kt}"],
 };
 
 // Integration tests (tests/*.rs, each compiled as its own crate) ARE
@@ -40,6 +46,7 @@ const NO_TESTS_GUIDANCE: Record<Ecosystem, string> = {
   maven: "Add tests under src/test/java using JUnit — spring-boot-starter-test (if already a dependency) already bundles JUnit, Mockito, and MockMvc for this.",
   dotnet: "Add a *.Tests project (dotnet new xunit) with *Tests.cs files using xUnit, NUnit, or MSTest; start with the highest-risk business logic, not 100% coverage.",
   cargo: "Add a #[cfg(test)] mod tests block alongside the code it covers, or a tests/*.rs integration test for the crate's public API; start with the highest-risk business logic, not 100% coverage.",
+  gradle: "Add JUnit/Kotest test classes under src/test/java or src/test/kotlin; start with the highest-risk business logic, not 100% coverage.",
 };
 
 export const missingTestCoverageCheck: Check = {

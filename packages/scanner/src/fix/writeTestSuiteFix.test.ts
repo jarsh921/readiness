@@ -40,7 +40,11 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     nugetAllCoordinates: new Set(),
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
-    cargoAllCoordinates: new Set(),    ...overrides,
+    cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates: new Set(),
+    ...overrides,
   };
 }
 

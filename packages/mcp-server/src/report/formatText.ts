@@ -37,7 +37,7 @@ export function formatScanReport(
   if (selfUncovered) {
     lines.push(
       `WARNING: this looks like a ${selfUncovered.ecosystem} project — no checks exist for that ecosystem yet ` +
-        `(supported: Node.js/JS, Python, Java/Maven, .NET). The score below reflects almost no real coverage, not a clean bill of health.`,
+        `(supported: Node.js/JS, Python, Java/Maven, Java/Gradle, .NET, Rust). The score below reflects almost no real coverage, not a clean bill of health.`,
       "",
     );
   }

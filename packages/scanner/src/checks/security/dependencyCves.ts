@@ -14,7 +14,7 @@ export const dependencyCvesCheck: Check = {
   domain: "security",
   title: "dependencies with known vulnerabilities",
   description:
-    "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, or Cargo.lock/Cargo.toml).",
+    "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, Cargo.lock/Cargo.toml, or Gradle build.gradle(.kts)/version catalog).",
   requires: ["repo"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
@@ -84,6 +84,19 @@ export const dependencyCvesCheck: Check = {
         })),
       );
       findings.push(...cargoCoverageNote(repo));
+    }
+
+    if (repo.gradleDependencies.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.gradleDependencies, "Maven", {
+          confidence: repo.gradleHasLockfile ? 0.9 : 0.6,
+          locatorFile: "build.gradle.kts",
+          lowConfidenceNote: repo.gradleHasLockfile
+            ? undefined
+            : "No gradle.lockfile found — resolved from inline versions and gradle/libs.versions.toml catalog references, not a real dependency-resolution run, so confidence is lower.",
+        })),
+      );
+      findings.push(...gradleCoverageNote(repo));
     }
 
     return findings;
@@ -215,6 +228,30 @@ function cargoCoverageNote(repo: RepoHandle): Finding[] {
         fixAvailable: false,
       },
       locator: { file: "Cargo.toml" },
+    },
+  ];
+}
+
+function gradleCoverageNote(repo: RepoHandle): Finding[] {
+  const coverage = repo.gradleResolutionCoverage;
+  if (!coverage || coverage.total === 0 || coverage.resolved >= coverage.total) return [];
+
+  return [
+    {
+      id: "security.dependency-cves:gradle-coverage-note",
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: "Gradle dependency scan has partial coverage",
+      detail: `Resolved ${coverage.resolved} of ${coverage.total} directly-declared Gradle dependencies to a literal version. A version set via Kotlin/Groovy string interpolation, an \`ext {}\` property, or a version-catalog reference this scan couldn't resolve isn't visible without running Gradle itself, so those weren't checked against OSV.`,
+      severity: 2,
+      confidence: 1,
+      applicability: 1,
+      remediationTier: "yellow",
+      remediation: {
+        summary: "For full coverage, run a dedicated dependency-vulnerability scanner (e.g. the OWASP Dependency-Check Gradle plugin, or `gradle dependencies --write-locks` to commit a gradle.lockfile) in CI.",
+        fixAvailable: false,
+      },
+      locator: { file: "build.gradle.kts" },
     },
   ];
 }

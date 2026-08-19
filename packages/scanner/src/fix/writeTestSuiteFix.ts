@@ -462,20 +462,24 @@ async function ensureTestFramework(repo: RepoHandle, ecosystem: Ecosystem): Prom
     return { applicable: true, files: [{ path: "pom.xml", newContent: insert.newContent }] };
   }
 
-  // dotnet, cargo: detection-only for now (see nugetManifest.ts/
-  // cargoManifest.ts/detectEcosystems.ts) — this branch deliberately
-  // declines rather than guess. Actually writing a test here would need
-  // `dotnet restore`/`dotnet test` or `cargo test` to run at fix time
-  // (runTestSuite.ts), and Vercel's Node.js function runtime was already
-  // confirmed live to lack `pip`/python entirely for this same feature —
-  // both are very likely the same story, unverified here, not worth
-  // risking a confusing mid-fix failure on to find out.
+  // dotnet, cargo, gradle: detection-only for now (see nugetManifest.ts/
+  // cargoManifest.ts/gradleManifest.ts/detectEcosystems.ts) — this branch
+  // deliberately declines rather than guess. Actually writing a test here
+  // would need `dotnet restore`/`dotnet test`, `cargo test`, or
+  // `gradle test` to run at fix time (runTestSuite.ts), and Vercel's
+  // Node.js function runtime was already confirmed live to lack
+  // `pip`/python entirely for this same feature — all three are very
+  // likely the same story, unverified here, not worth risking a confusing
+  // mid-fix failure on to find out.
+  if (ecosystem === "cargo") {
+    return { applicable: false, reason: "automatic test-writing isn't implemented for Rust yet — add a #[cfg(test)] module or a tests/ integration test manually", files: [] };
+  }
+  if (ecosystem === "gradle") {
+    return { applicable: false, reason: "automatic test-writing isn't implemented for Gradle yet — add a JUnit/Kotest test class under src/test/java or src/test/kotlin manually", files: [] };
+  }
   return {
     applicable: false,
-    reason:
-      ecosystem === "cargo"
-        ? "automatic test-writing isn't implemented for Rust yet — add a #[cfg(test)] module or a tests/ integration test manually"
-        : "automatic test-writing isn't implemented for .NET yet — add an xUnit/NUnit/MSTest test project manually",
+    reason: "automatic test-writing isn't implemented for .NET yet — add an xUnit/NUnit/MSTest test project manually",
     files: [],
   };
 }

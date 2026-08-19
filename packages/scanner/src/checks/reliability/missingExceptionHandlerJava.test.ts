@@ -2,14 +2,14 @@ import { describe, it, expect } from "vitest";
 import type { CheckInput, RepoHandle } from "@readiness/core";
 import { missingExceptionHandlerJavaCheck } from "./missingExceptionHandlerJava.js";
 
-function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string>): RepoHandle {
+function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string>, gradleAllCoordinates: Set<string> = new Set()): RepoHandle {
   return {
     rootDir: "/repo",
     async readFile(path: string) {
       return files[path];
     },
     async glob() {
-      return Object.keys(files).filter((f) => f.endsWith(".java"));
+      return Object.keys(files).filter((f) => f.endsWith(".java") || f.endsWith(".kt"));
     },
     packageJson: {},
     resolvedDependencyVersions: new Map(),
@@ -21,6 +21,9 @@ function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
     cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates,
   };
 }
 
@@ -75,5 +78,16 @@ describe("missingExceptionHandlerJavaCheck", () => {
     const findings = await missingExceptionHandlerJavaCheck.run(baseInput(repo));
     expect(findings).toHaveLength(1);
     expect(findings[0].locator).toBeUndefined();
+  });
+
+  it("detects Spring via gradleAllCoordinates and scans .kt files for a Kotlin+Gradle+Spring project", async () => {
+    const repo = fakeRepo(
+      { "SomeController.kt": "@RestController\nclass SomeController" },
+      new Set(),
+      new Set(["org.springframework.boot:spring-boot-starter-web"]),
+    );
+    const findings = await missingExceptionHandlerJavaCheck.run(baseInput(repo));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator).toEqual({ file: "SomeController.kt" });
   });
 });

@@ -32,7 +32,7 @@ const SESSION_AUTH_PY = /request\.session|session\[/i;
 // a .csrf(...) call site is paired with "disable" nearby — covers
 // .csrf().disable(), .csrf(csrf -> csrf.disable()), and
 // .csrf(AbstractHttpConfigurer::disable) without enumerating every DSL form.
-const JAVA_GLOBS = ["**/*.java", "!**/target/**"];
+const JAVA_GLOBS = ["**/*.java", "**/*.kt", "!**/target/**", "!**/build/**"];
 const CSRF_CONFIG_JAVA = /\.csrf\s*\(/;
 const DISABLE_JAVA = /disable/i;
 const CSRF_DISABLE_CONTEXT_WINDOW = 2;
@@ -44,7 +44,7 @@ export const missingCsrfProtectionCheck: Check = {
   description:
     "Heuristic: only flags a mutating route that reads a session cookie for auth (rather than a bearer token) AND has no CSRF marker anywhere in the file or a root middleware.ts. Deliberately narrow — JSON-only/bearer-token APIs are largely CSRF-immune and are not flagged.",
   requires: ["repo"],
-  applicableEcosystems: ["npm", "pip", "maven"],
+  applicableEcosystems: ["npm", "pip", "maven", "gradle"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
     const repo = input.repo;
@@ -92,7 +92,7 @@ export const missingCsrfProtectionCheck: Check = {
       }
     }
 
-    if (ecosystems.includes("maven")) {
+    if (ecosystems.includes("maven") || ecosystems.includes("gradle")) {
       findings.push(...(await findMavenCsrfDisabledFindings(repo)));
     }
 
@@ -112,9 +112,11 @@ async function findMavenCsrfDisabledFindings(repo: RepoHandle): Promise<Finding[
   // as a contiguous substring, so that alone would miss the most common way
   // Spring Security gets added. Direct spring-security-* artifacts (added
   // without the starter) are covered by the same "spring-security" check.
-  const hasSpringSecurity = [...repo.mavenAllCoordinates].some(
-    (c) => c.includes("spring-security") || c.includes("starter-security") || c.startsWith("org.springframework.security"),
-  );
+  // Checks both Maven and Gradle coordinate sets — this same detection
+  // (and everything below it) is reused for both ecosystems' Java/Kotlin
+  // Spring Security projects.
+  const isSpringSecurityCoord = (c: string) => c.includes("spring-security") || c.includes("starter-security") || c.startsWith("org.springframework.security");
+  const hasSpringSecurity = [...repo.mavenAllCoordinates].some(isSpringSecurityCoord) || [...repo.gradleAllCoordinates].some(isSpringSecurityCoord);
   if (!hasSpringSecurity) return [];
 
   const findings: Finding[] = [];

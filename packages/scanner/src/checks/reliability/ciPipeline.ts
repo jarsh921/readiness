@@ -12,7 +12,7 @@ export const CI_CONFIG_GLOBS = [
 // Loose keyword check, not a real workflow parse — deliberately permissive
 // (covers vitest/jest/pytest/mvn test/npm test) since the goal is only to
 // avoid a false "no tests" claim against an unusually-named test step.
-const TEST_KEYWORD = /\btest\b|vitest|jest|pytest|mvn\s+test|dotnet\s+test|cargo\s+test/i;
+const TEST_KEYWORD = /\btest\b|vitest|jest|pytest|mvn\s+test|dotnet\s+test|cargo\s+test|gradlew?\s+test/i;
 
 export const ciPipelineCheck: Check = {
   id: "reliability.missing-ci-pipeline",

@@ -30,6 +30,9 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
     cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates: new Set(),
     ...overrides,
   };
 }
@@ -189,5 +192,71 @@ describe("dependencyCvesCheck", () => {
     });
 
     expect(findings.some((f) => f.id === "security.dependency-cves:cargo-coverage-note")).toBe(false);
+  });
+
+  it("queries Maven (Gradle uses the same Maven-coordinate registry) for a gradle.lockfile-resolved dependency at confidence 0.9", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "androidx.core:core-ktx", version: "1.13.1", vulnerabilities: [{ id: "GHSA-fake-example", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        gradleDependencies: new Map([["androidx.core:core-ktx", "1.13.1"]]),
+        gradleHasLockfile: true,
+      }),
+    });
+
+    expect(queryOsvForDependenciesMock).toHaveBeenCalledWith(expect.anything(), "Maven");
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("security.dependency-cves:Maven:androidx.core:core-ktx@1.13.1");
+    expect(findings[0].confidence).toBe(0.9);
+  });
+
+  it("lowers confidence and adds a note when no gradle.lockfile was found (catalog/inline-resolved only)", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "androidx.core:core-ktx", version: "1.13.1", vulnerabilities: [{ id: "GHSA-fake-example", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        gradleDependencies: new Map([["androidx.core:core-ktx", "1.13.1"]]),
+        gradleHasLockfile: false,
+      }),
+    });
+
+    expect(findings[0].confidence).toBe(0.6);
+    expect(findings[0].detail).toContain("No gradle.lockfile found");
+  });
+
+  it("emits a Gradle-coverage-note finding when fewer directly-declared deps resolved than were seen", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        gradleDependencies: new Map([["androidx.core:core-ktx", "1.13.1"]]),
+        gradleResolutionCoverage: { resolved: 1, total: 3 },
+      }),
+    });
+
+    const note = findings.find((f) => f.id === "security.dependency-cves:gradle-coverage-note");
+    expect(note).toBeDefined();
+    expect(note?.detail).toContain("Resolved 1 of 3");
+  });
+
+  it("does not emit a gradle-coverage-note when every directly-declared dependency resolved", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        gradleDependencies: new Map([["androidx.core:core-ktx", "1.13.1"]]),
+        gradleResolutionCoverage: { resolved: 1, total: 1 },
+      }),
+    });
+
+    expect(findings.some((f) => f.id === "security.dependency-cves:gradle-coverage-note")).toBe(false);
   });
 });

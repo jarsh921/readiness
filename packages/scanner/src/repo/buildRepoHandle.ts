@@ -4,6 +4,7 @@ import { parsePythonRequirements } from "./pythonManifest.js";
 import { parseMavenDependencies } from "./mavenManifest.js";
 import { parseNugetDependencies } from "./nugetManifest.js";
 import { parseCargoDependencies } from "./cargoManifest.js";
+import { parseGradleDependencies } from "./gradleManifest.js";
 
 /** The one place that assembles a full RepoHandle from any RepoReader — local fs, zip upload, or (future) GitHub. */
 export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: string): Promise<RepoHandle> {
@@ -32,6 +33,12 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     coverage: cargoResolutionCoverage,
     allCoordinates: cargoAllCoordinates,
   } = await parseCargoDependencies(reader);
+  const {
+    dependencies: gradleDependencies,
+    hasLockfile: gradleHasLockfile,
+    coverage: gradleResolutionCoverage,
+    allCoordinates: gradleAllCoordinates,
+  } = await parseGradleDependencies(reader);
 
   return {
     ...reader,
@@ -49,6 +56,10 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     cargoHasLockfile,
     cargoResolutionCoverage,
     cargoAllCoordinates,
+    gradleDependencies,
+    gradleHasLockfile,
+    gradleResolutionCoverage,
+    gradleAllCoordinates,
   };
 }
 

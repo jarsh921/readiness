@@ -13,16 +13,18 @@ export const missingExceptionHandlerJavaCheck: Check = {
   domain: "reliability",
   title: "no Spring global exception handler found",
   description:
-    "Spring-specific: checks for @ControllerAdvice/@RestControllerAdvice. Self-gates on an org.springframework dependency being present — a plain Maven library with no web layer won't be flagged.",
+    "Spring-specific: checks for @ControllerAdvice/@RestControllerAdvice. Self-gates on an org.springframework dependency being present — a plain Maven/Gradle library with no web layer won't be flagged.",
   requires: ["repo"],
-  applicableEcosystems: ["maven"],
+  applicableEcosystems: ["maven", "gradle"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
 
-    const isSpring = [...input.repo.mavenAllCoordinates].some((coord) => coord.startsWith("org.springframework"));
+    const isSpring =
+      [...input.repo.mavenAllCoordinates].some((coord) => coord.startsWith("org.springframework")) ||
+      [...input.repo.gradleAllCoordinates].some((coord) => coord.startsWith("org.springframework"));
     if (!isSpring) return [];
 
-    const javaFiles = await input.repo.glob(["**/*.java"]);
+    const javaFiles = await input.repo.glob(["**/*.java", "**/*.kt"]);
     let firstControllerFile: string | undefined;
 
     for (const file of javaFiles) {

@@ -16,7 +16,7 @@ const PY_LOOP_MARKER = /\bfor\s+\w+\s+in\s+|\bwhile\s*:/;
 
 // Spring Data JPA derived-query convention (findById/findByX/findAll/findOne)
 // plus EntityManager.find(...).
-const JAVA_GLOBS = ["**/*.java", "!**/target/**"];
+const JAVA_GLOBS = ["**/*.java", "**/*.kt", "!**/target/**", "!**/build/**"];
 const JAVA_CALL_SITE = /\.find(ById|By\w+|All|One)?\s*\(|entityManager\.find\s*\(/;
 const JAVA_LOOP_MARKER = /\bfor\s*\(|\bwhile\s*\(|\.forEach\s*\(|\.stream\s*\(\)\.\w+\(/;
 
@@ -33,7 +33,7 @@ export const nPlusOneQueriesCheck: Check = {
   description:
     "Heuristic grep for a database/ORM call site sitting inside a loop construct, plus a connection-pooling check for Prisma (npm) and SQLAlchemy (pip) on serverless-shaped deploys. Regex-only — verify manually. No Java pooling equivalent: Spring Boot auto-configures HikariCP with sane pooling defaults out of the box, unlike Prisma/SQLAlchemy, so 'missing pooling' isn't a common real failure mode there.",
   requires: ["repo"],
-  applicableEcosystems: ["npm", "pip", "maven"],
+  applicableEcosystems: ["npm", "pip", "maven", "gradle"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
     const repo = input.repo;
@@ -49,7 +49,7 @@ export const nPlusOneQueriesCheck: Check = {
       findings.push(...(await findNPlusOne(repo, PY_GLOBS, stripPythonComments, PY_CALL_SITE, PY_LOOP_MARKER, findings.length)));
       findings.push(...(await findMissingSqlAlchemyPooling(repo)));
     }
-    if (ecosystems.includes("maven")) {
+    if (ecosystems.includes("maven") || ecosystems.includes("gradle")) {
       findings.push(...(await findNPlusOne(repo, JAVA_GLOBS, stripCStyleComments, JAVA_CALL_SITE, JAVA_LOOP_MARKER, findings.length)));
     }
 

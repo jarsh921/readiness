@@ -53,6 +53,9 @@ function repoOverDir(dir: string): RepoHandle {
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
     cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates: new Set(),
   };
 }
 

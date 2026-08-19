@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { CheckInput, RepoHandle } from "@readiness/core";
 import { missingCsrfProtectionCheck } from "./missingCsrfProtection.js";
 
-function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string> = new Set()): RepoHandle {
+function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string> = new Set(), gradleAllCoordinates: Set<string> = new Set()): RepoHandle {
   return {
     rootDir: "/repo",
     async readFile(path: string) {
@@ -28,10 +28,13 @@ function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
     cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates,
   };
 }
 
-function baseInput(repo: RepoHandle, ecosystems: Array<"npm" | "pip" | "maven"> = ["npm"]): CheckInput {
+function baseInput(repo: RepoHandle, ecosystems: Array<"npm" | "pip" | "maven" | "gradle"> = ["npm"]): CheckInput {
   return {
     ctx: {
       target: { hasRepo: true },
@@ -145,5 +148,14 @@ describe("missingCsrfProtectionCheck — Java/Spring (explicit-disable, inverted
     const content = "http.csrf(csrf -> csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()));\n";
     const findings = await missingCsrfProtectionCheck.run(baseInput(fakeRepo({ "SecurityConfig.java": content }, SPRING_SECURITY), ["maven"]));
     expect(findings).toEqual([]);
+  });
+
+  it("detects spring-security via gradleAllCoordinates and scans a Kotlin SecurityConfig.kt", async () => {
+    const content = "http.csrf().disable()\n";
+    const findings = await missingCsrfProtectionCheck.run(
+      baseInput(fakeRepo({ "SecurityConfig.kt": content }, new Set(), SPRING_SECURITY), ["gradle"]),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.file).toBe("SecurityConfig.kt");
   });
 });

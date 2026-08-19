@@ -20,16 +20,18 @@ const NON_NPM_ECOSYSTEMS: EcosystemSignature[] = [
   { label: "PHP", files: ["composer.json"] },
 ];
 
-// Labels that now have real checks (npm/pip/maven/dotnet/cargo) — a sibling
-// with one of these is "not included in THIS run," not "unsupported." Keep
-// this in sync with the ecosystems dependencyCves/errorMonitoring/etc.
-// actually handle. .NET and Rust coverage is both partial (dependency CVEs,
-// error-monitoring, missing-tests, CI presence — not yet CSRF/rate-limit/
-// N+1/timeout pattern checks, since there's no ASP.NET- or Axum/Actix-
-// specific pattern check for either to gate), same as every other ecosystem
-// here already has some gaps; this set is about "worth scanning at all,"
-// not "100% covered."
-const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)", ".NET", "Rust"]);
+// Labels that now have real checks (npm/pip/maven/dotnet/cargo/gradle) — a
+// sibling with one of these is "not included in THIS run," not
+// "unsupported." Keep this in sync with the ecosystems
+// dependencyCves/errorMonitoring/etc. actually handle. .NET, Rust, and
+// Gradle coverage is all partial (dependency CVEs, error-monitoring,
+// missing-tests, CI presence — Gradle additionally gets the Spring-specific
+// exception-handler/CSRF/rate-limit/N+1 pattern checks when a Spring
+// dependency is present, same as Maven; no automated Sentry/CI scaffold
+// yet, unlike npm/pip/maven), same as every other ecosystem here already
+// has some gaps; this set is about "worth scanning at all," not "100%
+// covered."
+const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)", ".NET", "Rust", "Java (Gradle)"]);
 
 const IGNORED_DIR_NAMES = new Set([
   "node_modules",

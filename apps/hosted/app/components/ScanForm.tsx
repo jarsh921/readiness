@@ -34,6 +34,9 @@ const SUPPORTED_ECOSYSTEMS = [
   { label: "JavaScript / TypeScript", detail: "npm" },
   { label: "Python", detail: "pip" },
   { label: "Java", detail: "Maven" },
+  { label: "Java / Kotlin", detail: "Gradle" },
+  { label: ".NET", detail: "NuGet" },
+  { label: "Rust", detail: "Cargo" },
 ];
 
 // The scan-context questionnaire was removed (almost nobody filled it out,

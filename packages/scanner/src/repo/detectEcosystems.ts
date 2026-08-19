@@ -26,7 +26,7 @@ import type { Ecosystem, RepoReader } from "@readiness/core";
 export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
-  const [npmMatch, pipMatch, pyprojectMatch, mavenMatch, dotnetMatch, cargoMatch] = await Promise.all([
+  const [npmMatch, pipMatch, pyprojectMatch, mavenMatch, dotnetMatch, cargoMatch, gradleMatch] = await Promise.all([
     reader.glob(["package.json"]),
     reader.glob(["**/requirements*.txt"]),
     // A pyproject.toml-only project (PEP 621, Poetry, uv — no
@@ -37,6 +37,7 @@ export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]>
     reader.glob(["**/pom.xml"]),
     reader.glob(["**/*.csproj"]),
     reader.glob(["**/Cargo.toml"]),
+    reader.glob(["**/build.gradle.kts", "**/build.gradle"]),
   ]);
 
   if (npmMatch.length > 0) ecosystems.push("npm");
@@ -44,6 +45,7 @@ export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]>
   if (mavenMatch.length > 0) ecosystems.push("maven");
   if (dotnetMatch.length > 0) ecosystems.push("dotnet");
   if (cargoMatch.length > 0) ecosystems.push("cargo");
+  if (gradleMatch.length > 0) ecosystems.push("gradle");
 
   return ecosystems;
 }

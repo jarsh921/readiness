@@ -32,7 +32,7 @@ const PY_GLOBS = ["**/*.py", "!**/test_*.py", "!**/*_test.py", "!**/benchmark/**
 const MUTATING_ROUTE_PY = /@(?:app|router|routes)\.(post|put|delete|patch)\s*\(|methods\s*=\s*\[[^\]]*["'](?:POST|PUT|DELETE|PATCH)["']/i;
 const RATE_LIMIT_MARKER_PY = /slowapi|flask[-_]limiter|django[-_]ratelimit|rate_limit|ratelimit|Limiter/i;
 
-const JAVA_GLOBS = ["**/*.java", "!**/target/**"];
+const JAVA_GLOBS = ["**/*.java", "**/*.kt", "!**/target/**", "!**/build/**"];
 // Self-gating — these annotations only exist in Spring code, no separate
 // "is this Spring" check needed the way missingExceptionHandlerJava.ts does.
 const MUTATING_MAPPING_JAVA = /@(?:Post|Put|Delete|Patch)Mapping\s*\(|@RequestMapping\s*\([^)]*RequestMethod\.(POST|PUT|DELETE|PATCH)/;
@@ -45,7 +45,7 @@ export const missingRateLimitCheck: Check = {
   description:
     "Heuristic grep for mutating API route handlers (Next.js App/Pages Router) with no rate-limiting library or identifier found anywhere in the file. Can't see infrastructure/CDN-level rate limiting (e.g. a provider's own edge rate limit) — verify manually.",
   requires: ["repo"],
-  applicableEcosystems: ["npm", "pip", "maven"],
+  applicableEcosystems: ["npm", "pip", "maven", "gradle"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
     const repo = input.repo;
@@ -81,7 +81,7 @@ export const missingRateLimitCheck: Check = {
       findings.push(...(await findRateLimitFindings(repo, PY_GLOBS, stripPythonComments, MUTATING_ROUTE_PY, RATE_LIMIT_MARKER_PY)));
     }
 
-    if (ecosystems.includes("maven")) {
+    if (ecosystems.includes("maven") || ecosystems.includes("gradle")) {
       findings.push(...(await findRateLimitFindings(repo, JAVA_GLOBS, stripCStyleComments, MUTATING_MAPPING_JAVA, RATE_LIMIT_MARKER_JAVA)));
     }
 

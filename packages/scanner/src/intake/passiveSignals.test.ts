@@ -33,6 +33,9 @@ function fakeRepo(
     cargoDependencies: new Map(),
     cargoHasLockfile: false,
     cargoAllCoordinates,
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates: new Set(),
   };
 }
 

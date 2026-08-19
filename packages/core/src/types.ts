@@ -2,7 +2,7 @@ export type Severity = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
-export type Ecosystem = "npm" | "pip" | "maven" | "dotnet" | "cargo";
+export type Ecosystem = "npm" | "pip" | "maven" | "dotnet" | "cargo" | "gradle";
 
 export interface Finding {
   /** stable per-instance id: `${checkId}:${locatorHash}` */
@@ -174,6 +174,14 @@ export interface RepoHandle {
   cargoResolutionCoverage?: { resolved: number; total: number };
   /** ALL crate names seen (Cargo.toml [dependencies]/[dev-dependencies]/[build-dependencies] plus Cargo.lock), resolved or not — for presence checks */
   cargoAllCoordinates: Set<string>;
+  /** parsed from build.gradle(.kts) — resolved either from an inline "group:artifact:version" literal or a gradle/libs.versions.toml catalog reference; "group:artifact" -> version */
+  gradleDependencies: Map<string, string>;
+  /** true when at least one gradle.lockfile was found — Gradle's dependency locking is opt-in and uncommon, so this is false far more often than cargoHasLockfile */
+  gradleHasLockfile: boolean;
+  /** for Gradle: how many declared dependencies had a resolvable version (inline literal or catalog-resolved) vs. total seen */
+  gradleResolutionCoverage?: { resolved: number; total: number };
+  /** ALL "group:artifact" coordinates seen across every build.gradle(.kts) in the repo, resolved or not — for presence checks (e.g. Spring Boot detection) */
+  gradleAllCoordinates: Set<string>;
 }
 
 /** Minimal contract every repo parser (Python/Maven/ecosystem detection) needs — local-fs, zip-backed, and (future) GitHub-backed readers all implement just this. */
