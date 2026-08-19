@@ -27,6 +27,20 @@ const SEVERITY_BORDER_CLASS: Record<ReturnType<typeof severityTier>, string> = {
   green: "border-tier-green",
 };
 
+// Compact label for the collapsed row — the full URL is too long to sit
+// next to the title, but the path alone ("/pricing") is usually enough to
+// tell at a glance whether this finding is even about a page you care
+// about, without expanding the row. Falls back to the raw string for
+// anything that isn't a valid absolute URL.
+function locatorPath(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search;
+  } catch {
+    return url;
+  }
+}
+
 const DOMAIN_LABEL: Record<Domain, string> = {
   security: "Security",
   reliability: "Reliability",
@@ -174,6 +188,24 @@ function FindingRow({
           <div className="flex flex-wrap items-center gap-2">
             <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_BADGE_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
             {dismissed && <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 text-xs text-ink-faint">Dismissed</span>}
+            {/* Visible without expanding the row — someone scanning the
+                list for false positives needs to see which page a finding
+                came from before deciding whether it's worth opening.
+                stopPropagation keeps the click from also toggling the
+                parent <details> open/closed. */}
+            {f.locator?.url && (
+              <a
+                href={f.locator.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                title={f.locator.url}
+                className="max-w-[10rem] truncate rounded border border-border px-1.5 py-0.5 font-mono text-xs text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline sm:max-w-[16rem]"
+              >
+                {locatorPath(f.locator.url)}
+                {f.locator.urls && f.locator.urls.length > 1 ? ` +${f.locator.urls.length - 1} more` : ""}
+              </a>
+            )}
           </div>
           {/* title= gives desktop mouse users a free native hover preview
               when sm:truncate cuts this off — but the expanded panel
@@ -196,12 +228,46 @@ function FindingRow({
               on touch, where hover previews don't exist. */}
           <p className="font-medium text-ink">{f.title}</p>
           <p className="mt-1 text-ink-dim">{f.detail}</p>
-          {(f.locator?.file || f.locator?.url) && (
+          {f.locator?.file && (
             <p className="mt-2 font-mono text-xs text-ink-faint">
               at {f.locator.file}
               {f.locator.line ? `:${f.locator.line}` : ""}
-              {f.locator.url}
             </p>
+          )}
+          {f.locator?.urls && f.locator.urls.length > 1 ? (
+            <div className="mt-2">
+              <p className="font-mono text-xs text-ink-faint">Seen on {f.locator.urls.length} pages:</p>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {f.locator.urls.map((url) => (
+                  <li key={url}>
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-mono text-xs text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
+                    >
+                      {url}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            f.locator?.url && (
+              <p className="mt-2 font-mono text-xs text-ink-faint">
+                at{" "}
+                <a
+                  href={f.locator.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="underline-offset-2 hover:text-ink-dim hover:underline"
+                >
+                  {f.locator.url}
+                </a>
+              </p>
+            )
           )}
           <p className="mt-3">
             <span className="text-ink-dim">fix: </span>

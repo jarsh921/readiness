@@ -5,8 +5,7 @@ const MAX_FINDINGS = 10;
 interface GroupedConsoleError {
   message: string;
   source: "console" | "uncaught-exception";
-  firstPageUrl: string;
-  pageCount: number;
+  pageUrls: string[];
 }
 
 export const consoleErrorsCheck: Check = {
@@ -27,7 +26,7 @@ export const consoleErrorsCheck: Check = {
       // console.error (which is often an app deliberately reporting a
       // handled failure) — surface those first.
       if (a.source !== b.source) return a.source === "uncaught-exception" ? -1 : 1;
-      return b.pageCount - a.pageCount;
+      return b.pageUrls.length - a.pageUrls.length;
     });
 
     const findings: Finding[] = grouped.slice(0, MAX_FINDINGS).map(toFinding);
@@ -47,24 +46,25 @@ function groupByMessage(errors: CrawlResult["consoleErrors"]): GroupedConsoleErr
     const key = `${e.source}:${e.message}`;
     const existing = byMessage.get(key);
     if (existing) {
-      existing.pageCount += 1;
+      if (!existing.pageUrls.includes(e.pageUrl)) existing.pageUrls.push(e.pageUrl);
       continue;
     }
-    byMessage.set(key, { message: e.message, source: e.source, firstPageUrl: e.pageUrl, pageCount: 1 });
+    byMessage.set(key, { message: e.message, source: e.source, pageUrls: [e.pageUrl] });
   }
 
   return [...byMessage.values()];
 }
 
 function toFinding(g: GroupedConsoleError): Finding {
-  const pageNote = g.pageCount > 1 ? ` (seen on ${g.pageCount} pages)` : "";
+  const pageCount = g.pageUrls.length;
+  const pageNote = pageCount > 1 ? ` (seen on ${pageCount} pages)` : "";
   const isUncaught = g.source === "uncaught-exception";
   return {
     id: `functional.console-errors:${g.source}:${g.message}`,
     checkId: "functional.console-errors",
     domain: "functional",
     title: isUncaught ? "Uncaught JavaScript exception on page load" : "Console error on page load",
-    detail: `${isUncaught ? "An uncaught exception" : "A console.error() call"} was captured while loading ${g.firstPageUrl}${pageNote}: ${g.message}`,
+    detail: `${isUncaught ? "An uncaught exception" : "A console.error() call"} was captured while loading ${g.pageUrls[0]}${pageNote}: ${g.message}`,
     severity: isUncaught ? 6 : 4,
     confidence: 0.6,
     applicability: 1,
@@ -74,7 +74,7 @@ function toFinding(g: GroupedConsoleError): Finding {
       fixAvailable: false,
       guidance: "Open this page in a browser with devtools open to reproduce. Occasionally this is noise from a third-party/embedded script rather than the app's own code — check the error's source before spending time on it.",
     },
-    locator: { url: g.firstPageUrl },
+    locator: { url: g.pageUrls[0], urls: pageCount > 1 ? g.pageUrls : undefined },
   };
 }
 

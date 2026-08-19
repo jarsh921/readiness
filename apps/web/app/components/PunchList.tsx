@@ -12,6 +12,20 @@ const TIER_CLASS: Record<ScoredFinding["remediationTier"], string> = {
   red: "border-tier-red text-tier-red bg-tier-red-dim",
 };
 
+// Compact label for the collapsed row — the full URL is too long to sit
+// next to the title, but the path alone ("/pricing") is usually enough to
+// tell at a glance whether this finding is even about a page you care
+// about, without expanding the row. Falls back to the raw string for
+// anything that isn't a valid absolute URL.
+function locatorPath(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search;
+  } catch {
+    return url;
+  }
+}
+
 const DOMAIN_LABEL: Record<ScoredFinding["domain"], string> = {
   security: "Security",
   reliability: "Reliability",
@@ -39,6 +53,21 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
               <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${TIER_CLASS[f.remediationTier]}`}>{TIER_LABEL[f.remediationTier]}</span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-xs text-ink-dim">{DOMAIN_LABEL[f.domain]}</span>
               <span className="flex-1 truncate text-sm text-ink">{f.title}</span>
+              {/* Visible without expanding the row — stopPropagation keeps
+                  the click from also toggling the parent <details>. */}
+              {f.locator?.url && (
+                <a
+                  href={f.locator.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={f.locator.url}
+                  className="hidden max-w-[10rem] shrink-0 truncate rounded border border-border px-1.5 py-0.5 font-mono text-xs text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline sm:inline-block"
+                >
+                  {locatorPath(f.locator.url)}
+                  {f.locator.urls && f.locator.urls.length > 1 ? ` +${f.locator.urls.length - 1} more` : ""}
+                </a>
+              )}
               <span className="hidden shrink-0 font-mono text-xs text-ink-faint sm:inline">
                 sev {f.severity} · conf {f.confidence.toFixed(2)} · risk/effort {f.riskReductionPerEffort.toFixed(2)}
               </span>
@@ -48,12 +77,46 @@ export function PunchList({ findings }: { findings: ScoredFinding[] }) {
             </summary>
             <div className="border-t border-border px-4 py-3 text-sm">
               <p className="text-ink-dim">{f.detail}</p>
-              {(f.locator?.file || f.locator?.url) && (
+              {f.locator?.file && (
                 <p className="mt-2 font-mono text-xs text-ink-faint">
                   at {f.locator.file}
                   {f.locator.line ? `:${f.locator.line}` : ""}
-                  {f.locator.url}
                 </p>
+              )}
+              {f.locator?.urls && f.locator.urls.length > 1 ? (
+                <div className="mt-2">
+                  <p className="font-mono text-xs text-ink-faint">Seen on {f.locator.urls.length} pages:</p>
+                  <ul className="mt-1 flex flex-col gap-0.5">
+                    {f.locator.urls.map((url) => (
+                      <li key={url}>
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="font-mono text-xs text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
+                        >
+                          {url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                f.locator?.url && (
+                  <p className="mt-2 font-mono text-xs text-ink-faint">
+                    at{" "}
+                    <a
+                      href={f.locator.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="underline-offset-2 hover:text-ink-dim hover:underline"
+                    >
+                      {f.locator.url}
+                    </a>
+                  </p>
+                )
               )}
               <p className="mt-3">
                 <span className="text-ink-dim">fix: </span>

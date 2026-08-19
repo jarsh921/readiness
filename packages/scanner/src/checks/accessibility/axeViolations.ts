@@ -27,8 +27,7 @@ interface GroupedViolation {
   impact: CrawlResult["accessibilityViolations"][number]["impact"];
   help: string;
   helpUrl: string;
-  firstPageUrl: string;
-  pageCount: number;
+  pageUrls: string[];
   totalNodeCount: number;
 }
 
@@ -68,7 +67,7 @@ function groupByRule(violations: CrawlResult["accessibilityViolations"]): Groupe
   for (const v of violations) {
     const existing = byRule.get(v.ruleId);
     if (existing) {
-      existing.pageCount += 1;
+      if (!existing.pageUrls.includes(v.pageUrl)) existing.pageUrls.push(v.pageUrl);
       existing.totalNodeCount += v.nodeCount;
       continue;
     }
@@ -77,8 +76,7 @@ function groupByRule(violations: CrawlResult["accessibilityViolations"]): Groupe
       impact: v.impact,
       help: v.help,
       helpUrl: v.helpUrl,
-      firstPageUrl: v.pageUrl,
-      pageCount: 1,
+      pageUrls: [v.pageUrl],
       totalNodeCount: v.nodeCount,
     });
   }
@@ -87,7 +85,8 @@ function groupByRule(violations: CrawlResult["accessibilityViolations"]): Groupe
 }
 
 function toFinding(g: GroupedViolation): Finding {
-  const pageNote = g.pageCount > 1 ? ` across ${g.pageCount} pages` : "";
+  const pageCount = g.pageUrls.length;
+  const pageNote = pageCount > 1 ? ` across ${pageCount} pages` : "";
   return {
     id: `accessibility.axe-violations:${g.ruleId}`,
     checkId: "accessibility.axe-violations",
@@ -104,7 +103,7 @@ function toFinding(g: GroupedViolation): Finding {
       fixAvailable: false,
       guidance: g.helpUrl,
     },
-    locator: { url: g.firstPageUrl },
+    locator: { url: g.pageUrls[0], urls: pageCount > 1 ? g.pageUrls : undefined },
   };
 }
 

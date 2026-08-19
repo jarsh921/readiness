@@ -75,6 +75,25 @@ describe("axeViolationsCheck", () => {
     expect(findings[0].detail).toContain("4 element(s) across 2 pages");
   });
 
+  it("lists every distinct page that triggered the same rule in locator.urls", async () => {
+    const violations: CrawlResult["accessibilityViolations"] = [
+      { pageUrl: "http://example.com/", ruleId: "label", impact: "critical", help: "Form elements must have labels", helpUrl: "https://x/label", nodeCount: 1 },
+      { pageUrl: "http://example.com/contact", ruleId: "label", impact: "critical", help: "Form elements must have labels", helpUrl: "https://x/label", nodeCount: 3 },
+      { pageUrl: "http://example.com/", ruleId: "label", impact: "critical", help: "Form elements must have labels", helpUrl: "https://x/label", nodeCount: 1 },
+    ];
+    const findings = await axeViolationsCheck.run(baseInput(fakeLive(violations)));
+    expect(findings[0].locator?.url).toBe("http://example.com/");
+    expect(findings[0].locator?.urls).toEqual(["http://example.com/", "http://example.com/contact"]);
+  });
+
+  it("leaves locator.urls unset when a rule was only seen on one page", async () => {
+    const violations: CrawlResult["accessibilityViolations"] = [
+      { pageUrl: "http://example.com/", ruleId: "image-alt", impact: "critical", help: "Images must have alt text", helpUrl: "https://x/image-alt", nodeCount: 1 },
+    ];
+    const findings = await axeViolationsCheck.run(baseInput(fakeLive(violations)));
+    expect(findings[0].locator?.urls).toBeUndefined();
+  });
+
   it("caps individual findings at 15 and rolls the rest into one summary finding", async () => {
     const violations: CrawlResult["accessibilityViolations"] = [];
     for (let i = 0; i < 18; i++) {

@@ -32,6 +32,15 @@ export interface Finding {
     file?: string;
     line?: number;
     url?: string;
+    /**
+     * Every distinct page this same finding instance was actually seen on,
+     * when a check groups occurrences across multiple pages into one
+     * finding (e.g. functional.console-errors, accessibility.axe-violations)
+     * — `url` above stays the first page for backward-compat single-url
+     * display; this is the full deduped list, only set when there's more
+     * than one. Lets the UI show every triggering page, not just a sample.
+     */
+    urls?: string[];
     selector?: string;
   };
   /**

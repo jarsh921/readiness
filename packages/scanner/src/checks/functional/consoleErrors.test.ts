@@ -53,6 +53,24 @@ describe("consoleErrorsCheck", () => {
     expect(findings[0].detail).toContain("seen on 2 pages");
   });
 
+  it("lists every distinct page that triggered the same message in locator.urls", async () => {
+    const errors: CrawlResult["consoleErrors"] = [
+      { pageUrl: "http://example.com/", message: "Cannot read properties of undefined", source: "uncaught-exception" },
+      { pageUrl: "http://example.com/about", message: "Cannot read properties of undefined", source: "uncaught-exception" },
+      { pageUrl: "http://example.com/", message: "Cannot read properties of undefined", source: "uncaught-exception" },
+    ];
+    const findings = await consoleErrorsCheck.run(baseInput(fakeLive(errors)));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].locator?.url).toBe("http://example.com/");
+    expect(findings[0].locator?.urls).toEqual(["http://example.com/", "http://example.com/about"]);
+  });
+
+  it("leaves locator.urls unset when a message was only seen on one page", async () => {
+    const errors: CrawlResult["consoleErrors"] = [{ pageUrl: "http://example.com/", message: "boom", source: "uncaught-exception" }];
+    const findings = await consoleErrorsCheck.run(baseInput(fakeLive(errors)));
+    expect(findings[0].locator?.urls).toBeUndefined();
+  });
+
   it("sorts uncaught exceptions ahead of console errors regardless of page count", async () => {
     const errors: CrawlResult["consoleErrors"] = [
       { pageUrl: "http://example.com/a", message: "console noise", source: "console" },
