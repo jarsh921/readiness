@@ -12,12 +12,12 @@ function fakeLive(headers: Record<string, string>): LiveHandle {
   };
 }
 
-function baseInput(live: LiveHandle): CheckInput {
+function baseInput(live: LiveHandle, detectedFramework?: "next" | "unknown"): CheckInput {
   return {
     ctx: {
       target: { hasRepo: false },
       intake: { usage: "unknown", monthOneScale: "unknown", sensitiveData: "unknown", uptimeMonitoringConfigured: "unknown", source: "default-conservative" },
-      passiveSignals: { detectedEcosystems: [] },
+      passiveSignals: { detectedEcosystems: [], detectedFramework },
       flags: { fix: false, dryRun: false, yes: true, format: "table", sort: "risk" },
     },
     live,
@@ -39,17 +39,39 @@ describe("missingHeadersCheck", () => {
     expect(findings).toEqual([]);
   });
 
-  it("flags a missing Permissions-Policy header on its own", async () => {
+  it("flags a missing Permissions-Policy header on its own, at a low severity — not the same as missing everything", async () => {
     const { "permissions-policy": _omit, ...rest } = ALL_HEADERS;
     const findings = await missingHeadersCheck.run(baseInput(fakeLive(rest)));
     expect(findings).toHaveLength(1);
     expect(findings[0].detail).toContain("Permissions-Policy");
+    expect(findings[0].severity).toBe(3);
   });
 
-  it("lists every missing header together when several are absent", async () => {
+  it("lists every missing header together when several are absent, at the worst (CSP-driven) severity", async () => {
     const findings = await missingHeadersCheck.run(baseInput(fakeLive({})));
     expect(findings).toHaveLength(1);
     expect(findings[0].detail).toContain("Content-Security-Policy");
     expect(findings[0].detail).toContain("Permissions-Policy");
+    expect(findings[0].severity).toBe(8);
+  });
+
+  it("scales severity to the worst missing header, not the count — missing only X-Frame-Options outranks missing only Permissions-Policy", async () => {
+    const { "x-frame-options": _omit, ...rest } = ALL_HEADERS;
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive(rest)));
+    expect(findings[0].severity).toBe(7);
+  });
+
+  it("claims a real auto-fix (green) only when Next.js is detected", async () => {
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({}), "next"));
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].remediation.guidance).toContain("next.config.js");
+  });
+
+  it("does not claim an auto-fix for a non-Next.js stack — regression for a real complaint: a Vite + React SPA on nginx was told to run --fix to edit a next.config.js that would never exist for that stack", async () => {
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({})));
+    expect(findings[0].remediationTier).toBe("yellow");
+    expect(findings[0].remediation.fixAvailable).toBe(false);
+    expect(findings[0].remediation.guidance).not.toContain("next.config.js");
   });
 });
