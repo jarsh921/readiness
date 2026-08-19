@@ -22,7 +22,7 @@ function parseCookieFlags(rawSetCookie: string): CookieFlags {
 export const insecureCookiesCheck: Check = {
   id: "security.insecure-cookies",
   domain: "security",
-  title: "Cookie missing security flags",
+  title: "cookie missing security flags",
   description: "Checks Set-Cookie headers on the live response for the Secure, HttpOnly, and SameSite attributes.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -50,7 +50,7 @@ export const insecureCookiesCheck: Check = {
         id: `security.insecure-cookies:${cookie.name}`,
         checkId: "security.insecure-cookies",
         domain: "security",
-        title: `Cookie "${cookie.name}" missing ${missing.join("/")}`,
+        title: `cookie "${cookie.name}" missing ${missing.join("/")}`,
         detail: `The cookie "${cookie.name}" is set without: ${missing.join(", ")}. Missing Secure lets it be sent over plain HTTP; missing HttpOnly lets JavaScript (including injected/XSS'd scripts) read it; missing SameSite widens what cross-site requests can carry it.`,
         severity,
         confidence: 0.7,

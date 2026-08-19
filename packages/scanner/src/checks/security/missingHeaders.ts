@@ -32,7 +32,7 @@ const GENERIC_GUIDANCE = `Set these directly wherever your app is served from. F
 export const missingHeadersCheck: Check = {
   id: "security.missing-headers",
   domain: "security",
-  title: "Missing recommended security headers",
+  title: "missing recommended security headers",
   description: "Checks the live response for CSP, HSTS, X-Frame-Options, Permissions-Policy, and related headers.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -85,7 +85,7 @@ export const missingHeadersCheck: Check = {
         id: "security.missing-headers:/",
         checkId: "security.missing-headers",
         domain: "security",
-        title: "Missing recommended security headers",
+        title: "missing recommended security headers",
         detail: `The response is missing: ${missing.map((h) => h.label).join(", ")}.`,
         severity,
         confidence: 0.9,

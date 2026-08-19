@@ -31,7 +31,7 @@ async function findFirebaseInitFile(repo: RepoHandle): Promise<string | undefine
 export const missingRlsCheck: Check = {
   id: "security.missing-rls",
   domain: "security",
-  title: "Possible missing row-level security / access rules",
+  title: "possible missing row-level security / access rules",
   description:
     "Heuristic only: flags when a Supabase/Firebase client is used but no local policy/rules files were found. Verify manually — this cannot see policies configured directly in a provider dashboard.",
   requires: ["repo"],

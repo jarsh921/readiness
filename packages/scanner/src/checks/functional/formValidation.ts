@@ -5,7 +5,7 @@ const VALIDATION_SENSITIVE_TYPES = new Set(["email", "tel", "url", "number"]);
 export const formValidationCheck: Check = {
   id: "functional.form-no-validation",
   domain: "functional",
-  title: "Form without client-side validation",
+  title: "form without client-side validation",
   description:
     "Passive DOM inspection only — forms are never submitted (submitting a form on someone's live app risks real side effects like signups, emails, or charges).",
   requires: ["live"],
@@ -33,7 +33,7 @@ export const formValidationCheck: Check = {
         id: `functional.form-no-validation:${form.pageUrl}:${form.selector}`,
         checkId: "functional.form-no-validation",
         domain: "functional",
-        title: "Form without client-side validation",
+        title: "form without client-side validation",
         detail: `Form on ${form.pageUrl} (${form.selector}): ${reasons.join("; ")}.`,
         severity: 4,
         confidence: 0.6,

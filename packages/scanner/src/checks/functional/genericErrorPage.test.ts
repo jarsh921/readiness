@@ -41,7 +41,7 @@ describe("genericErrorPageCheck", () => {
   it("flags a blank/tiny 404 response as a manual (yellow) finding when the framework isn't Next.js", async () => {
     const findings = await genericErrorPageCheck.run(baseInput(fakeLive(404, "Not Found")));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("No custom 404 page");
+    expect(findings[0].title).toBe("no custom 404 page");
     expect(findings[0].remediationTier).toBe("yellow");
     expect(findings[0].remediation.fixAvailable).toBe(false);
   });
@@ -49,7 +49,7 @@ describe("genericErrorPageCheck", () => {
   it("flags a blank/tiny 404 response as a fixable (green) finding for a Next.js project", async () => {
     const findings = await genericErrorPageCheck.run(baseInput(fakeLive(404, "Not Found"), "next"));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("No custom 404 page (app/not-found.tsx)");
+    expect(findings[0].title).toBe("no custom 404 page (app/not-found.tsx)");
     expect(findings[0].remediationTier).toBe("green");
     expect(findings[0].remediation.fixAvailable).toBe(true);
     expect(findings[0].id).toBe("functional.generic-error-page:next");

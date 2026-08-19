@@ -35,7 +35,7 @@ const DISCOVERY_FILES: DiscoveryFile[] = [
 export const discoveryFilesCheck: Check = {
   id: "functional.missing-discovery-files",
   domain: "functional",
-  title: "Missing well-known discovery files",
+  title: "missing well-known discovery files",
   description: "Checks for robots.txt, sitemap.xml, and llms.txt at the site root — presence only, not content quality.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -64,7 +64,7 @@ export const discoveryFilesCheck: Check = {
         id: `functional.missing-discovery-files:${file.path}`,
         checkId: "functional.missing-discovery-files",
         domain: "functional",
-        title: `Missing ${file.label}`,
+        title: `missing ${file.label}`,
         detail: file.detail,
         severity: file.severity,
         confidence: 0.85,

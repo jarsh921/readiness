@@ -42,7 +42,7 @@ describe("missingCompressionCheck", () => {
   it("flags a large response served with no Content-Encoding at all", async () => {
     const findings = await missingCompressionCheck.run(baseInput(fakeLive(LARGE_BODY)));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("Response compression not enabled");
+    expect(findings[0].title).toBe("response compression not enabled");
   });
 
   it("does not flag a small response, where compression overhead may not be worth it", async () => {

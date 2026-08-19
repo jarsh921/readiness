@@ -17,7 +17,7 @@ const TEST_KEYWORD = /\btest\b|vitest|jest|pytest|mvn\s+test|dotnet\s+test|cargo
 export const ciPipelineCheck: Check = {
   id: "reliability.missing-ci-pipeline",
   domain: "reliability",
-  title: "No CI pipeline detected",
+  title: "no CI pipeline detected",
   description:
     "Checks for a CI config file (GitHub Actions, GitLab CI, CircleCI, Azure Pipelines, Jenkins) and, if found, a loose keyword check for whether it appears to run tests.",
   requires: ["repo"],
@@ -46,7 +46,7 @@ function noCiFinding(): Finding {
     id: "reliability.missing-ci-pipeline:none",
     checkId: "reliability.missing-ci-pipeline",
     domain: "reliability",
-    title: "No CI pipeline detected",
+    title: "no CI pipeline detected",
     detail:
       "No CI configuration (.github/workflows, .gitlab-ci.yml, .circleci/config.yml, azure-pipelines.yml, or a Jenkinsfile) was found in this repo. Without one, broken code has no automated gate before reaching production.",
     severity: 6,

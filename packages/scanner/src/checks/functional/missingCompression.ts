@@ -5,7 +5,7 @@ const COMPRESSED_ENCODINGS = ["gzip", "br", "deflate", "zstd"];
 export const missingCompressionCheck: Check = {
   id: "functional.missing-compression",
   domain: "functional",
-  title: "Response compression not enabled",
+  title: "response compression not enabled",
   description: "Checks whether the homepage response is served with gzip/brotli compression.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -26,7 +26,7 @@ export const missingCompressionCheck: Check = {
         id: "functional.missing-compression:/",
         checkId: "functional.missing-compression",
         domain: "functional",
-        title: "Response compression not enabled",
+        title: "response compression not enabled",
         detail: `The homepage response (${home.body.length} bytes) was served without gzip/brotli compression (no matching Content-Encoding header). Most hosts/CDNs enable this by default — its absence usually means it was explicitly turned off somewhere in front of the app.`,
         severity: 3,
         confidence: 0.6,

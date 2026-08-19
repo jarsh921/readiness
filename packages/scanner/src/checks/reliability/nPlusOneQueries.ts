@@ -29,7 +29,7 @@ const SQLALCHEMY_POOLING_MARKER = /pool_size|pool_pre_ping|NullPool|poolclass|pg
 export const nPlusOneQueriesCheck: Check = {
   id: "reliability.n-plus-one-query",
   domain: "reliability",
-  title: "Possible N+1 database query pattern",
+  title: "possible N+1 database query pattern",
   description:
     "Heuristic grep for a database/ORM call site sitting inside a loop construct, plus a connection-pooling check for Prisma (npm) and SQLAlchemy (pip) on serverless-shaped deploys. Regex-only — verify manually. No Java pooling equivalent: Spring Boot auto-configures HikariCP with sane pooling defaults out of the box, unlike Prisma/SQLAlchemy, so 'missing pooling' isn't a common real failure mode there.",
   requires: ["repo"],
@@ -86,7 +86,7 @@ async function findNPlusOne(
         id: `reliability.n-plus-one-query:${file}:${i + 1}`,
         checkId: "reliability.n-plus-one-query",
         domain: "reliability",
-        title: "Possible N+1 database query",
+        title: "possible N+1 database query",
         detail: `${file}:${i + 1} calls a database/ORM method inside what looks like a loop. If this runs once per item in a collection, it can turn one page load into dozens or hundreds of individual queries.`,
         severity: 6,
         confidence: 0.4,

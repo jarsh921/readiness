@@ -27,7 +27,7 @@ function getDependencyNames(packageJson: Record<string, unknown>): Set<string> {
 export const missingProcessCrashHandlerCheck: Check = {
   id: "reliability.missing-process-crash-handler",
   domain: "reliability",
-  title: "No global uncaughtException/unhandledRejection handler",
+  title: "no global uncaughtException/unhandledRejection handler",
   description: "For a traditional long-running Node server (Express/Fastify/Koa/Hapi), checks for a process.on('uncaughtException'/'unhandledRejection') handler — without one, a single unhandled error crashes the entire process, not just the request that triggered it.",
   requires: ["repo"],
   applicableEcosystems: ["npm"],
@@ -60,7 +60,7 @@ export const missingProcessCrashHandlerCheck: Check = {
         id: `reliability.missing-process-crash-handler:${entryFile ?? "package.json"}`,
         checkId: "reliability.missing-process-crash-handler",
         domain: "reliability",
-        title: "No global uncaughtException/unhandledRejection handler",
+        title: "no global uncaughtException/unhandledRejection handler",
         detail: "This looks like a traditional Node server (Express/Fastify/Koa/Hapi), but no process.on('uncaughtException') or process.on('unhandledRejection') handler was found anywhere in the repo. Without one, a single unhandled error anywhere in the app crashes the entire process — every in-flight request, not just the one that triggered it.",
         severity: 6,
         confidence: 0.5,

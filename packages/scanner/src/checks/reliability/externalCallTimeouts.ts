@@ -119,7 +119,7 @@ function hasTimeoutInTrailingObjectArg(content: string, afterOpenParenIndex: num
 export const externalCallTimeoutsCheck: Check = {
   id: "reliability.external-call-no-timeout",
   domain: "reliability",
-  title: "External call without a visible timeout/retry",
+  title: "external call without a visible timeout/retry",
   description:
     "Heuristic grep for fetch()/axios()/requests./httpx. call sites with no nearby timeout marker — verify manually, a shared HTTP client wrapper elsewhere would make this a false positive.",
   requires: ["repo"],
@@ -171,7 +171,7 @@ export const externalCallTimeoutsCheck: Check = {
             id: `reliability.external-call-no-timeout:${file}:${i + 1}`,
             checkId: "reliability.external-call-no-timeout",
             domain: "reliability",
-            title: "External call with no visible timeout",
+            title: "external call with no visible timeout",
             detail: `${file}:${i + 1} calls out to an external service with no timeout marker nearby. If that service hangs, this request can hang indefinitely.`,
             severity: 6,
             confidence: 0.45,

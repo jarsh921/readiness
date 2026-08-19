@@ -20,7 +20,7 @@ export function deriveIntakeFindings(): Finding[] {
       id: "observability.no-uptime-monitoring:intake",
       checkId: "observability.no-uptime-monitoring",
       domain: "observability",
-      title: "No uptime monitoring configured",
+      title: "no uptime monitoring configured",
       detail:
         "Uptime monitoring can't be detected from outside your app. If you already have one configured (UptimeRobot, Pulsetic, Better Uptime, your host's built-in monitor, etc.), dismiss this finding. If not, a free monitor pointed at your production URL catches an outage before a user does.",
       severity: 6,

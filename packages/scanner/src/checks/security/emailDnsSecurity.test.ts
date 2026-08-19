@@ -48,7 +48,7 @@ describe("emailDnsSecurityCheck", () => {
     const findings = await emailDnsSecurityCheck.run(baseInput(fakeLive("https://example.com")));
 
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("No DMARC record found");
+    expect(findings[0].title).toBe("no DMARC record found");
     expect(findings[0].severity).toBe(6);
   });
 
@@ -59,9 +59,9 @@ describe("emailDnsSecurityCheck", () => {
 
     expect(findings).toHaveLength(3);
     const byTitle = Object.fromEntries(findings.map((f) => [f.title, f]));
-    expect(byTitle["No SPF record found"].severity).toBe(5);
-    expect(byTitle["No DMARC record found"].severity).toBe(6);
-    expect(byTitle["No CAA record found"].severity).toBe(3);
+    expect(byTitle["no SPF record found"].severity).toBe(5);
+    expect(byTitle["no DMARC record found"].severity).toBe(6);
+    expect(byTitle["no CAA record found"].severity).toBe(3);
   });
 
   it("strips a leading www. before looking up records, so the apex domain is checked instead of the www subdomain", async () => {

@@ -37,8 +37,8 @@ describe("consoleErrorsCheck", () => {
     ];
     const findings = await consoleErrorsCheck.run(baseInput(fakeLive(errors)));
     expect(findings).toHaveLength(2);
-    const uncaught = findings.find((f) => f.title === "Uncaught JavaScript exception on page load");
-    const consoleErr = findings.find((f) => f.title === "Console error on page load");
+    const uncaught = findings.find((f) => f.title === "uncaught JavaScript exception on page load");
+    const consoleErr = findings.find((f) => f.title === "console error on page load");
     expect(uncaught?.severity).toBe(6);
     expect(consoleErr?.severity).toBe(4);
   });

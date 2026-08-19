@@ -18,7 +18,7 @@ interface Candidate {
 export const coverageReportAnalysisCheck: Check = {
   id: "functional.coverage-report-analysis",
   domain: "functional",
-  title: "Untested files with a correlating risk signal",
+  title: "untested files with a correlating risk signal",
   description:
     "Ingests a coverage report the user already generated (npm/Istanbul, coverage.py, or JaCoCo) — never runs tests itself — and cross-references zero/low-coverage files against this scan's other findings and a path/content sensitivity heuristic. Only emits a finding when there's a compound signal beyond the raw percentage a user could already see by glancing at the report; returns [] whenever no report is found or nothing correlates.",
   requires: ["repo"],
@@ -167,7 +167,7 @@ function buildFinding(c: Candidate): ScoredFinding | undefined {
 }
 
 function titleFor(tier: string, c: Candidate): string {
-  const pctLabel = c.coveredPct < ZERO_COVERAGE_THRESHOLD ? "Untested" : "Barely-tested";
+  const pctLabel = c.coveredPct < ZERO_COVERAGE_THRESHOLD ? "untested" : "barely-tested";
   switch (tier) {
     case "compound-risk":
     case "compound-risk-partial":
@@ -221,7 +221,7 @@ function transparencyFinding(unmatchedEntries: number, totalEntries: number): Fi
     id: "functional.coverage-report-analysis:unmatched-entries",
     checkId: "functional.coverage-report-analysis",
     domain: "functional",
-    title: "Some coverage-report entries couldn't be matched to a file in this scan",
+    title: "some coverage-report entries couldn't be matched to a file in this scan",
     detail: `${unmatchedEntries} of ${totalEntries} coverage-report file entries couldn't be matched to a file this scan actually saw — often because the report was generated on a different machine with different absolute paths, or the file was excluded from this scan. Those entries weren't cross-referenced.`,
     severity: 2,
     confidence: 1,

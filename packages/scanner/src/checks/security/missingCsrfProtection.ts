@@ -40,7 +40,7 @@ const CSRF_DISABLE_CONTEXT_WINDOW = 2;
 export const missingCsrfProtectionCheck: Check = {
   id: "security.missing-csrf-protection",
   domain: "security",
-  title: "Session-cookie-authenticated route with no visible CSRF protection",
+  title: "session-cookie-authenticated route with no visible CSRF protection",
   description:
     "Heuristic: only flags a mutating route that reads a session cookie for auth (rather than a bearer token) AND has no CSRF marker anywhere in the file or a root middleware.ts. Deliberately narrow — JSON-only/bearer-token APIs are largely CSRF-immune and are not flagged.",
   requires: ["repo"],
@@ -141,7 +141,7 @@ function csrfFinding(file: string): Finding {
     id: `security.missing-csrf-protection:${file}`,
     checkId: "security.missing-csrf-protection",
     domain: "security",
-    title: "Session-cookie-authenticated route with no visible CSRF protection",
+    title: "session-cookie-authenticated route with no visible CSRF protection",
     detail: `${file} authenticates via a session cookie but has no CSRF marker anywhere in the file or a root middleware.ts. If this endpoint only accepts JSON via an explicit Authorization header rather than an auto-attached session cookie, this is likely a false positive — CSRF specifically targets cookie-authenticated requests.`,
     severity: 6,
     confidence: 0.4,

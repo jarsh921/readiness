@@ -47,7 +47,7 @@ describe("missingProcessCrashHandlerCheck", () => {
       baseInput(fakeRepo({ dependencies: { express: "^4.19.0" } }, { "server.js": "const app = express(); app.listen(3000);" })),
     );
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("No global uncaughtException/unhandledRejection handler");
+    expect(findings[0].title).toBe("no global uncaughtException/unhandledRejection handler");
     expect(findings[0].remediationTier).toBe("green");
     expect(findings[0].remediation.fixAvailable).toBe(true);
     expect(findings[0].locator?.file).toBe("server.js");

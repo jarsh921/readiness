@@ -7,7 +7,7 @@ const MUTATING_METHODS = ["POST", "PUT", "DELETE", "PATCH"];
 export const corsMisconfigCheck: Check = {
   id: "security.cors-misconfig",
   domain: "security",
-  title: "Dangerous CORS configuration",
+  title: "dangerous CORS configuration",
   description:
     "Flags endpoints that reflect an arbitrary Origin AND allow credentials — a bare wildcard alone is often legitimate and is not flagged.",
   requires: ["live"],
@@ -78,7 +78,7 @@ export const corsMisconfigCheck: Check = {
                 id: `security.cors-misconfig-mutating:${path}`,
                 checkId: "security.cors-misconfig",
                 domain: "security",
-                title: "Wildcard CORS on an endpoint that accepts mutating requests",
+                title: "wildcard CORS on an endpoint that accepts mutating requests",
                 detail: `${path} sets Access-Control-Allow-Origin: * without credentials, AND a CORS preflight confirms it also allows cross-origin ${MUTATING_METHODS.join("/")} requests — any website's JavaScript can trigger a state-changing request here and read the response. Not dangerous the way credentialed reflection is (no session/cookie is exposed), but worth confirming this is meant to be a public write API, not an internal one that leaked its CORS policy.`,
                 severity: 6,
                 confidence: 0.65,
@@ -96,7 +96,7 @@ export const corsMisconfigCheck: Check = {
                 id: `security.cors-misconfig-informational:${path}`,
                 checkId: "security.cors-misconfig",
                 domain: "security",
-                title: "Wildcard CORS origin (informational)",
+                title: "wildcard CORS origin (informational)",
                 detail: `${path} sets Access-Control-Allow-Origin: * without credentials. A CORS preflight shows no mutating method (${MUTATING_METHODS.join("/")}) is allowed here, consistent with a public read-only resource — often fine, but confirm this endpoint isn't meant to be restricted.`,
                 severity: 4,
                 confidence: 0.6,

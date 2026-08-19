@@ -63,7 +63,7 @@ function toFinding(g: GroupedConsoleError): Finding {
     id: `functional.console-errors:${g.source}:${g.message}`,
     checkId: "functional.console-errors",
     domain: "functional",
-    title: isUncaught ? "Uncaught JavaScript exception on page load" : "Console error on page load",
+    title: isUncaught ? "uncaught JavaScript exception on page load" : "console error on page load",
     detail: `${isUncaught ? "An uncaught exception" : "A console.error() call"} was captured while loading ${g.pageUrls[0]}${pageNote}: ${g.message}`,
     severity: isUncaught ? 6 : 4,
     confidence: 0.6,

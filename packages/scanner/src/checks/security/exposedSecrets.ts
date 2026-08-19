@@ -7,7 +7,7 @@ const SCRIPT_SRC = /<script[^>]+src=["']([^"']+)["']/gi;
 export const exposedSecretsCheck: Check = {
   id: "security.exposed-secrets",
   domain: "security",
-  title: "Exposed secret in shipped frontend code",
+  title: "exposed secret in shipped frontend code",
   description:
     "Scans the live page and same-origin JS bundles for hardcoded API keys/secrets. Served pages should be from a production build (`next build && next start`), not dev mode.",
   requires: ["live"],
@@ -43,7 +43,7 @@ export const exposedSecretsCheck: Check = {
         id: `security.exposed-secrets:${dedupeKey}`,
         checkId: "security.exposed-secrets",
         domain: "security",
-        title: `Possible exposed secret (${match.type})`,
+        title: `possible exposed secret (${match.type})`,
         detail: `Found a value shaped like a ${match.type.replace(/_/g, " ")} in shipped frontend code: ${match.redacted}. Anything shipped to the browser is visible to every visitor.`,
         severity: 10,
         confidence: match.confidence,

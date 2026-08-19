@@ -33,7 +33,7 @@ describe("discoveryFilesCheck", () => {
   it("flags only robots.txt when it's the only one missing", async () => {
     const findings = await discoveryFilesCheck.run(baseInput(fakeLive(new Set(["/sitemap.xml", "/llms.txt"]))));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe("Missing robots.txt");
+    expect(findings[0].title).toBe("missing robots.txt");
     expect(findings[0].severity).toBe(4);
   });
 
@@ -41,9 +41,9 @@ describe("discoveryFilesCheck", () => {
     const findings = await discoveryFilesCheck.run(baseInput(fakeLive(new Set())));
     expect(findings).toHaveLength(3);
     const byLabel = Object.fromEntries(findings.map((f) => [f.title, f]));
-    expect(byLabel["Missing robots.txt"].severity).toBe(4);
-    expect(byLabel["Missing sitemap.xml"].severity).toBe(3);
-    expect(byLabel["Missing llms.txt"].severity).toBe(2);
+    expect(byLabel["missing robots.txt"].severity).toBe(4);
+    expect(byLabel["missing sitemap.xml"].severity).toBe(3);
+    expect(byLabel["missing llms.txt"].severity).toBe(2);
   });
 
   it("treats a network error fetching a file the same as a missing one, without crashing the check", async () => {

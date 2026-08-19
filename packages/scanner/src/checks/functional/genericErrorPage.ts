@@ -13,7 +13,7 @@ const MIN_CUSTOM_PAGE_LENGTH = 200;
 export const genericErrorPageCheck: Check = {
   id: "functional.generic-error-page",
   domain: "functional",
-  title: "No custom 404 page",
+  title: "no custom 404 page",
   description: "Requests a deliberately nonexistent path and checks whether the response looks like a real, branded error page rather than a blank/generic framework default.",
   requires: ["live"],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -49,7 +49,7 @@ export const genericErrorPageCheck: Check = {
           id: "functional.generic-error-page:next",
           checkId: "functional.generic-error-page",
           domain: "functional",
-          title: "No custom 404 page (app/not-found.tsx)",
+          title: "no custom 404 page (app/not-found.tsx)",
           detail: `Requesting a nonexistent path (${PROBE_PATH}) returned a blank or generic 404 page rather than a branded one. This looks like a Next.js App Router project with no app/not-found.tsx. Not a functional bug, but a rough edge visitors hit whenever they follow a stale or broken link.`,
           severity: 3,
           confidence: 0.6,
@@ -70,7 +70,7 @@ export const genericErrorPageCheck: Check = {
         id: "functional.generic-error-page:404",
         checkId: "functional.generic-error-page",
         domain: "functional",
-        title: "No custom 404 page",
+        title: "no custom 404 page",
         detail: `Requesting a nonexistent path (${PROBE_PATH}) returned a blank or generic framework-default 404 page rather than a branded one. Not a functional bug, but a rough edge visitors hit whenever they follow a stale or broken link.`,
         severity: 3,
         confidence: 0.6,

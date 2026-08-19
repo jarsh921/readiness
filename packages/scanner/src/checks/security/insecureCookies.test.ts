@@ -40,14 +40,14 @@ describe("insecureCookiesCheck", () => {
   it("flags a cookie missing all three flags, at the higher severity", async () => {
     const findings = await insecureCookiesCheck.run(baseInput(fakeLive(["session=abc123; Path=/"])));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe('Cookie "session" missing Secure/HttpOnly/SameSite');
+    expect(findings[0].title).toBe('cookie "session" missing Secure/HttpOnly/SameSite');
     expect(findings[0].severity).toBe(6);
   });
 
   it("flags a cookie missing only SameSite at the lower severity", async () => {
     const findings = await insecureCookiesCheck.run(baseInput(fakeLive(["session=abc123; Path=/; Secure; HttpOnly"])));
     expect(findings).toHaveLength(1);
-    expect(findings[0].title).toBe('Cookie "session" missing SameSite');
+    expect(findings[0].title).toBe('cookie "session" missing SameSite');
     expect(findings[0].severity).toBe(4);
   });
 

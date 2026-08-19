@@ -45,7 +45,7 @@ const NO_TESTS_GUIDANCE: Record<Ecosystem, string> = {
 export const missingTestCoverageCheck: Check = {
   id: "functional.missing-test-coverage",
   domain: "functional",
-  title: "Missing automated tests",
+  title: "missing automated tests",
   description:
     "Checks for the presence of unit/integration tests (by conventional file naming) and browser/e2e automation tests (by test-framework dependency), per detected ecosystem. Static presence/absence only, never a numeric coverage score. UI detection for the e2e check is npm-only — Python/Maven UI frameworks (Django templates, Thymeleaf, etc.) aren't detected in this pass.",
   requires: ["repo"],
@@ -118,7 +118,7 @@ function noTestsFinding(ecosystem: Ecosystem): Finding {
     id: `functional.missing-test-coverage:no-tests:${ecosystem}`,
     checkId: "functional.missing-test-coverage",
     domain: "functional",
-    title: "No automated tests found",
+    title: "no automated tests found",
     detail: `No test files matching common ${ecosystem} conventions were found in this repo.`,
     severity: 8,
     confidence: 0.85,
@@ -137,7 +137,7 @@ function noE2eFinding(): Finding {
     id: "functional.missing-test-coverage:no-e2e:npm",
     checkId: "functional.missing-test-coverage",
     domain: "functional",
-    title: "No browser/e2e automation tests found",
+    title: "no browser/e2e automation tests found",
     detail:
       "No test-automation framework (Playwright, Cypress, Puppeteer, Selenium, WebdriverIO) was found as a dependency, but this looks like a UI app worth testing end-to-end.",
     severity: 4,

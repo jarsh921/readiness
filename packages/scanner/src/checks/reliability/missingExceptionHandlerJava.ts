@@ -11,7 +11,7 @@ const CONTROLLER_ANNOTATION = /@(RestController|Controller)\b/;
 export const missingExceptionHandlerJavaCheck: Check = {
   id: "reliability.missing-exception-handler-java",
   domain: "reliability",
-  title: "No Spring global exception handler found",
+  title: "no Spring global exception handler found",
   description:
     "Spring-specific: checks for @ControllerAdvice/@RestControllerAdvice. Self-gates on an org.springframework dependency being present — a plain Maven library with no web layer won't be flagged.",
   requires: ["repo"],
@@ -38,7 +38,7 @@ export const missingExceptionHandlerJavaCheck: Check = {
         id: "reliability.missing-exception-handler-java:1",
         checkId: "reliability.missing-exception-handler-java",
         domain: "reliability",
-        title: "No Spring global exception handler found",
+        title: "no Spring global exception handler found",
         detail:
           "This looks like a Spring project (org.springframework dependency present) with no @ControllerAdvice/@RestControllerAdvice class found. Unhandled exceptions in a controller fall through to Spring's default error response instead of a controlled, consistent error shape.",
         severity: 6,

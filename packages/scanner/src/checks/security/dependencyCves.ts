@@ -12,7 +12,7 @@ const SEVERITY_MAP: Record<OsvVulnerability["severity"], Severity> = {
 export const dependencyCvesCheck: Check = {
   id: "security.dependency-cves",
   domain: "security",
-  title: "Dependencies with known vulnerabilities",
+  title: "dependencies with known vulnerabilities",
   description:
     "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, or Cargo.lock/Cargo.toml).",
   requires: ["repo"],

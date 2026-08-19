@@ -3,7 +3,7 @@ import type { Check, CheckInput, Finding } from "@readiness/core";
 export const errorMonitoringCheck: Check = {
   id: "observability.no-error-monitoring",
   domain: "observability",
-  title: "No error-monitoring integration detected",
+  title: "no error-monitoring integration detected",
   description: "Checks for a Sentry (or equivalent) dependency/script — relies on the passive signals already collected during intake.",
   requires: [],
   async run(input: CheckInput): Promise<Finding[]> {
@@ -33,7 +33,7 @@ export const errorMonitoringCheck: Check = {
         id: "observability.no-error-monitoring:1",
         checkId: "observability.no-error-monitoring",
         domain: "observability",
-        title: "No error-monitoring integration detected",
+        title: "no error-monitoring integration detected",
         detail: "No Sentry (or equivalent) dependency or script tag was found. Without this, exceptions thrown in production have nowhere to be logged or alerted on.",
         severity: 6,
         confidence,

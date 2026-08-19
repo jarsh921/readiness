@@ -34,7 +34,7 @@ interface GroupedViolation {
 export const axeViolationsCheck: Check = {
   id: "accessibility.axe-violations",
   domain: "accessibility",
-  title: "Accessibility violations (axe-core)",
+  title: "accessibility violations (axe-core)",
   description:
     "Runs axe-core (the standard open-source accessibility rule engine, WCAG2A/AA rules only) against every crawled page. Never auto-fixable — axe identifies exactly which element/rule, but a human still has to write the actual fix.",
   requires: ["live"],
