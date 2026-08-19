@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { globby } from "globby";
 import type { Finding, RepoHandle } from "@readiness/core";
 import { applyFixes } from "./index.js";
 import { computeFixesForPR } from "./computeFixesForPR.js";
@@ -39,17 +40,8 @@ function repoOverDir(dir: string): RepoHandle {
       }
     },
     async glob(pattern: string | string[]) {
-      // Only "src/app/**" is ever queried by these fixes — good enough for this test.
       const patterns = Array.isArray(pattern) ? pattern : [pattern];
-      if (patterns.some((p) => p.startsWith("src/app"))) {
-        try {
-          await readFile(join(dir, "src", "app", "page.tsx"), "utf-8");
-          return ["src/app/page.tsx"];
-        } catch {
-          return [];
-        }
-      }
-      return [];
+      return globby(patterns, { cwd: dir, gitignore: false, dot: true });
     },
     packageJson: {},
     resolvedDependencyVersions: new Map(),
@@ -113,5 +105,39 @@ describe("applyFixes (real disk) vs. computeFixesForPR (in-memory) write parity"
       const onDisk = await readFile(join(dir, path), "utf-8");
       expect(onDisk).toBe(newContent);
     }
+  });
+
+  it("produce byte-identical content for the Netlify _headers fallback (no next.config.js present)", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-fix-parity-netlify-"));
+    await mkdir(join(dir, "public"), { recursive: true });
+    await writeFile(join(dir, "netlify.toml"), "[build]\n  command = \"npm run build\"\n", "utf-8");
+    await writeFile(join(dir, "public", "favicon.ico"), "", "utf-8");
+
+    const findings = [finding("security.missing-headers")];
+
+    const preFixRepo = repoOverDir(dir);
+    const { changedFiles } = await computeFixesForPR(findings, preFixRepo);
+
+    await applyFixes(findings, { repoRoot: dir, dryRun: false });
+
+    expect(changedFiles).toEqual([{ path: "public/_headers", newContent: expect.any(String) }]);
+    const onDisk = await readFile(join(dir, "public", "_headers"), "utf-8");
+    expect(onDisk).toBe(changedFiles[0].newContent);
+  });
+
+  it("produce byte-identical content for the Vercel vercel.json merge (no next.config.js or netlify.toml present)", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-fix-parity-vercel-"));
+    await writeFile(join(dir, "vercel.json"), JSON.stringify({ buildCommand: "npm run build" }), "utf-8");
+
+    const findings = [finding("security.missing-headers")];
+
+    const preFixRepo = repoOverDir(dir);
+    const { changedFiles } = await computeFixesForPR(findings, preFixRepo);
+
+    await applyFixes(findings, { repoRoot: dir, dryRun: false });
+
+    expect(changedFiles).toEqual([{ path: "vercel.json", newContent: expect.any(String) }]);
+    const onDisk = await readFile(join(dir, "vercel.json"), "utf-8");
+    expect(onDisk).toBe(changedFiles[0].newContent);
   });
 });

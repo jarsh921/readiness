@@ -1,6 +1,8 @@
 import type { Finding, RepoHandle } from "@readiness/core";
 import type { FixResult } from "./index.js";
 import { computeHeadersInsertion } from "./addSecurityHeaders.js";
+import { computeNetlifyHeadersInsertion } from "./addNetlifyHeaders.js";
+import { computeVercelHeadersInsertion } from "./addVercelHeaders.js";
 import { ERROR_BOUNDARY_TEMPLATE } from "./addErrorBoundary.js";
 import { computeEnvExampleInsertion } from "./addEnvExample.js";
 import {
@@ -74,7 +76,32 @@ export async function computeFixesForPR(findings: Finding[], repo: RepoHandle): 
   return { fixResults, changedFiles };
 }
 
+/**
+ * PR-flow counterpart to applySecurityHeadersFix's orchestrator — same
+ * Next.js → Netlify → Vercel try-order, same files.length===0-vs-not
+ * "wrong platform" vs "right platform, couldn't apply" convention, just
+ * built from RepoHandle reads and changedFiles writes instead of real fs.
+ */
 async function computeSecurityHeadersFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const nextResult = await computeNextHeadersFix(repo, changedFiles);
+  if (nextResult.files.length > 0 || !nextResult.skipped) return nextResult;
+
+  const netlifyResult = await computeNetlifyHeadersFix(repo, changedFiles);
+  if (netlifyResult.files.length > 0 || !netlifyResult.skipped) return netlifyResult;
+
+  const vercelResult = await computeVercelHeadersFix(repo, changedFiles);
+  if (vercelResult.files.length > 0 || !vercelResult.skipped) return vercelResult;
+
+  return {
+    checkId: "security.missing-headers",
+    files: [],
+    applied: false,
+    skipped: true,
+    reason: "no next.config.js/.mjs, netlify.toml, or vercel.json found — set these headers manually at wherever this app is served from",
+  };
+}
+
+async function computeNextHeadersFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
   const checkId = "security.missing-headers";
 
   const configFile = await findExistingFile(repo, NEXT_CONFIG_CANDIDATES);
@@ -90,6 +117,44 @@ async function computeSecurityHeadersFix(repo: RepoHandle, changedFiles: FixedFi
 
   setChangedFile(changedFiles, configFile, computed.newContent);
   return { checkId, files: [configFile], applied: true, skipped: false };
+}
+
+async function computeNetlifyHeadersFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const checkId = "security.missing-headers";
+
+  if ((await repo.readFile("netlify.toml")) === undefined) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no netlify.toml found" };
+  }
+
+  const hasPublicDir = (await repo.glob(["public/**"])).length > 0;
+  const target = hasPublicDir ? "public/_headers" : "_headers";
+
+  const existingContent = await currentContent(repo, changedFiles, target);
+  const computed = computeNetlifyHeadersInsertion(existingContent);
+  if (!computed.applicable) {
+    return { checkId, files: [target], applied: false, skipped: true, reason: computed.reason };
+  }
+
+  setChangedFile(changedFiles, target, computed.newContent);
+  return { checkId, files: [target], applied: true, skipped: false };
+}
+
+async function computeVercelHeadersFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {
+  const checkId = "security.missing-headers";
+  const target = "vercel.json";
+
+  const originalContent = await currentContent(repo, changedFiles, target);
+  if (originalContent === undefined) {
+    return { checkId, files: [], applied: false, skipped: true, reason: "no vercel.json found" };
+  }
+
+  const computed = computeVercelHeadersInsertion(originalContent);
+  if (!computed.applicable) {
+    return { checkId, files: [target], applied: false, skipped: true, reason: computed.reason };
+  }
+
+  setChangedFile(changedFiles, target, computed.newContent);
+  return { checkId, files: [target], applied: true, skipped: false };
 }
 
 async function computeErrorBoundaryFix(repo: RepoHandle, changedFiles: FixedFile[]): Promise<FixResult> {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { CheckInput, LiveHandle } from "@readiness/core";
+import type { CheckInput, LiveHandle, RepoHandle } from "@readiness/core";
 import { missingHeadersCheck } from "./missingHeaders.js";
 
 function fakeLive(headers: Record<string, string>): LiveHandle {
@@ -12,7 +12,29 @@ function fakeLive(headers: Record<string, string>): LiveHandle {
   };
 }
 
-function baseInput(live: LiveHandle, detectedFramework?: "next" | "unknown"): CheckInput {
+function fakeRepo(files: Record<string, string>): RepoHandle {
+  return {
+    rootDir: "/repo",
+    async readFile(path: string) {
+      return files[path];
+    },
+    async glob() {
+      return [];
+    },
+    packageJson: {},
+    resolvedDependencyVersions: new Map(),
+    pythonRequirements: new Map(),
+    mavenDependencies: new Map(),
+    mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),
+  };
+}
+
+function baseInput(live: LiveHandle, detectedFramework?: "next" | "unknown", repo?: RepoHandle): CheckInput {
   return {
     ctx: {
       target: { hasRepo: false },
@@ -21,6 +43,7 @@ function baseInput(live: LiveHandle, detectedFramework?: "next" | "unknown"): Ch
       flags: { fix: false, dryRun: false, yes: true, format: "table", sort: "risk" },
     },
     live,
+    repo,
   };
 }
 
@@ -68,10 +91,44 @@ describe("missingHeadersCheck", () => {
     expect(findings[0].remediation.guidance).toContain("next.config.js");
   });
 
-  it("does not claim an auto-fix for a non-Next.js stack — regression for a real complaint: a Vite + React SPA on nginx was told to run --fix to edit a next.config.js that would never exist for that stack", async () => {
+  it("does not claim an auto-fix for a non-Next.js stack with no known repo config — regression for a real complaint: a Vite + React SPA on nginx was told to run --fix to edit a next.config.js that would never exist for that stack", async () => {
     const findings = await missingHeadersCheck.run(baseInput(fakeLive({})));
     expect(findings[0].remediationTier).toBe("yellow");
     expect(findings[0].remediation.fixAvailable).toBe(false);
     expect(findings[0].remediation.guidance).not.toContain("next.config.js");
+  });
+
+  it("gives concrete nginx and Apache header snippets for the no-known-platform case", async () => {
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({})));
+    expect(findings[0].remediation.guidance).toContain("add_header Content-Security-Policy");
+    expect(findings[0].remediation.guidance).toContain("Header always set Content-Security-Policy");
+  });
+
+  it("claims a real auto-fix (green) when netlify.toml is found in the repo", async () => {
+    const repo = fakeRepo({ "netlify.toml": "[build]\n" });
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({}), undefined, repo));
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].remediation.guidance).toContain("_headers");
+  });
+
+  it("claims a real auto-fix (green) when vercel.json is found in the repo", async () => {
+    const repo = fakeRepo({ "vercel.json": "{}" });
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({}), undefined, repo));
+    expect(findings[0].remediationTier).toBe("green");
+    expect(findings[0].remediation.fixAvailable).toBe(true);
+    expect(findings[0].remediation.guidance).toContain("vercel.json");
+  });
+
+  it("prefers Next.js detection over repo-based Netlify/Vercel config when both are somehow present", async () => {
+    const repo = fakeRepo({ "netlify.toml": "[build]\n", "vercel.json": "{}" });
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({}), "next", repo));
+    expect(findings[0].remediation.guidance).toContain("next.config.js");
+  });
+
+  it("stays yellow/generic when no repo was provided at all (URL-only scan)", async () => {
+    const findings = await missingHeadersCheck.run(baseInput(fakeLive({}), undefined, undefined));
+    expect(findings[0].remediationTier).toBe("yellow");
+    expect(findings[0].remediation.fixAvailable).toBe(false);
   });
 });

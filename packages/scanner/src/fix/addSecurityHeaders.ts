@@ -3,6 +3,11 @@ import { join } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 import { unifiedDiff } from "./diffUtil.js";
 import { resolveConfigObjectLiteral } from "./braceMatch.js";
+import { applyNetlifyHeadersFix } from "./addNetlifyHeaders.js";
+import { applyVercelHeadersFix } from "./addVercelHeaders.js";
+import { SECURITY_HEADER_ENTRIES } from "./securityHeaderEntries.js";
+
+export { SECURITY_HEADER_ENTRIES } from "./securityHeaderEntries.js";
 
 const NEXT_CONFIG_CANDIDATES = ["next.config.js", "next.config.mjs", "next.config.ts"];
 
@@ -17,19 +22,45 @@ const HEADERS_PROPERTY = `  async headers() {
       {
         source: "/(.*)",
         headers: [
-          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" },
-          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+${SECURITY_HEADER_ENTRIES.map((h) => `          { key: "${h.key}", value: "${h.value}" },`).join("\n")}
         ],
       },
     ];
   },
 `;
 
+/**
+ * Tries each known way to set response headers, in order, and stops at the
+ * first one that's actually applicable to this repo — never guesses which
+ * platform a repo is deployed to beyond what's already checked into it
+ * (an existing next.config.js, netlify.toml, or vercel.json), same "only
+ * touch what's already there" rule every target here follows individually.
+ * A target with files.length === 0 in its skip result means "wrong
+ * platform, not even attempted" (try the next one); a non-empty files
+ * array means the right platform was found but couldn't be safely
+ * auto-applied (e.g. a _headers file that already has content) — that's
+ * the final word, not a signal to keep guessing at other platforms.
+ */
 export async function applySecurityHeadersFix(opts: ApplyFixesOptions): Promise<FixResult> {
+  const nextResult = await applyNextHeadersFix(opts);
+  if (nextResult.files.length > 0 || !nextResult.skipped) return nextResult;
+
+  const netlifyResult = await applyNetlifyHeadersFix(opts);
+  if (netlifyResult.files.length > 0 || !netlifyResult.skipped) return netlifyResult;
+
+  const vercelResult = await applyVercelHeadersFix(opts);
+  if (vercelResult.files.length > 0 || !vercelResult.skipped) return vercelResult;
+
+  return {
+    checkId: "security.missing-headers",
+    files: [],
+    applied: false,
+    skipped: true,
+    reason: "no next.config.js/.mjs, netlify.toml, or vercel.json found — set these headers manually at wherever this app is served from",
+  };
+}
+
+async function applyNextHeadersFix(opts: ApplyFixesOptions): Promise<FixResult> {
   const checkId = "security.missing-headers";
 
   const configFile = await findExistingFile(opts.repoRoot, NEXT_CONFIG_CANDIDATES);

@@ -1,4 +1,5 @@
 import type { Check, CheckInput, Finding, Severity } from "@readiness/core";
+import { SECURITY_HEADER_ENTRIES } from "../../fix/securityHeaderEntries.js";
 
 // Per-header severity, not one flat number for "at least one is missing" —
 // these aren't equally impactful. CSP/X-Frame-Options guard against active
@@ -20,6 +21,14 @@ const RECOMMENDED_HEADERS: Array<{ name: string; label: string; severity: Severi
   { name: "permissions-policy", label: "Permissions-Policy", severity: 3 },
 ];
 
+// Concrete, copy-pasteable snippets for the case where no in-repo config
+// file gives us anything to auto-fix (plain nginx/Apache/VPS hosting) —
+// built from the same SECURITY_HEADER_ENTRIES list the real auto-fixes use,
+// so the manual guidance and the automated fixes never drift apart.
+const NGINX_SNIPPET = SECURITY_HEADER_ENTRIES.map((h) => `add_header ${h.key} "${h.value}" always;`).join("\n");
+const APACHE_SNIPPET = SECURITY_HEADER_ENTRIES.map((h) => `Header always set ${h.key} "${h.value}"`).join("\n");
+const GENERIC_GUIDANCE = `Set these directly wherever your app is served from. For nginx, inside your server block:\n${NGINX_SNIPPET}\n\nFor Apache, inside your VirtualHost or .htaccess:\n${APACHE_SNIPPET}\n\nOr add them via your CDN's edge headers config or your web framework's own response-header middleware.`;
+
 export const missingHeadersCheck: Check = {
   id: "security.missing-headers",
   domain: "security",
@@ -35,15 +44,41 @@ export const missingHeadersCheck: Check = {
 
     const severity = missing.reduce((max, h) => (h.severity > max ? h.severity : max), missing[0].severity);
 
-    // The scaffold fix (addSecurityHeaders.ts) only knows how to write
-    // Next.js's next.config.js headers() export — claiming green/auto-fix
-    // for every framework was misleading. Found live: a Vite + React SPA
-    // served by nginx got told to run --fix to edit a next.config.js that
-    // was never going to exist for that stack; the real fix already
-    // detects this and skips harmlessly (no next.config.js found), but the
-    // finding itself shouldn't claim a green auto-fix it can't deliver for
-    // a framework it was never going to help.
+    // The scaffold fix (addSecurityHeaders.ts) only knows how to edit an
+    // already-present next.config.js, netlify.toml/_headers, or
+    // vercel.json — claiming green/auto-fix beyond what it can actually
+    // deliver was misleading. Found live: a Vite + React SPA served by
+    // nginx got told to run --fix to edit a next.config.js that was never
+    // going to exist for that stack. Detection order mirrors the fix
+    // orchestrator's own try-order (Next.js, then Netlify, then Vercel);
+    // repo-based detection only runs when a repo was actually provided.
     const isNext = input.ctx.passiveSignals.detectedFramework === "next";
+    const hasNetlifyConfig = !isNext && (await input.repo?.readFile("netlify.toml")) !== undefined;
+    const hasVercelConfig = !isNext && !hasNetlifyConfig && (await input.repo?.readFile("vercel.json")) !== undefined;
+
+    const remediation = isNext
+      ? {
+          summary: "Adds the missing security headers via your framework's headers() config.",
+          fixAvailable: true,
+          guidance: "Run with --fix --repo <path> to add a headers() export to next.config.js.",
+        }
+      : hasNetlifyConfig
+        ? {
+            summary: "Adds the missing security headers via a Netlify _headers file.",
+            fixAvailable: true,
+            guidance: "Run with --fix --repo <path> to write a _headers file (also honored by Cloudflare Pages).",
+          }
+        : hasVercelConfig
+          ? {
+              summary: "Adds the missing security headers via vercel.json's headers config.",
+              fixAvailable: true,
+              guidance: "Run with --fix --repo <path> to add a headers rule to vercel.json.",
+            }
+          : {
+              summary: "Add the missing security headers at your server, reverse proxy, or CDN.",
+              fixAvailable: false,
+              guidance: GENERIC_GUIDANCE,
+            };
 
     return [
       {
@@ -55,19 +90,8 @@ export const missingHeadersCheck: Check = {
         severity,
         confidence: 0.9,
         applicability: 1,
-        remediationTier: isNext ? "green" : "yellow",
-        remediation: isNext
-          ? {
-              summary: "Adds the missing security headers via your framework's headers() config.",
-              fixAvailable: true,
-              guidance: "Run with --fix --repo <path> to add a headers() export to next.config.js.",
-            }
-          : {
-              summary: "Add the missing security headers at your server, reverse proxy, or CDN.",
-              fixAvailable: false,
-              guidance:
-                "Set these directly wherever your app is served from — e.g. an nginx server block, a CDN's edge headers config, or your web framework's own response-header middleware.",
-            },
+        remediationTier: remediation.fixAvailable ? "green" : "yellow",
+        remediation,
         locator: { url: input.live.baseUrl },
       },
     ];

@@ -50,12 +50,16 @@ describe("applySecurityHeadersFix", () => {
     expect(mjsContent).toBe("export default {};\n");
   });
 
-  it("skips with a reason when no next.config file exists", async () => {
+  it("skips with a reason when no next.config, netlify.toml, or vercel.json exists", async () => {
     dir = await mkdtemp(join(tmpdir(), "readiness-headers-"));
 
     const result = await applySecurityHeadersFix({ repoRoot: dir, dryRun: false });
 
-    expect(result).toMatchObject({ applied: false, skipped: true, reason: "no next.config.js/.mjs found" });
+    expect(result).toMatchObject({
+      applied: false,
+      skipped: true,
+      reason: "no next.config.js/.mjs, netlify.toml, or vercel.json found — set these headers manually at wherever this app is served from",
+    });
   });
 
   it("skips with a reason when a headers key already exists", async () => {
