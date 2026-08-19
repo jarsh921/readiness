@@ -60,6 +60,21 @@ describe("detectEcosystems", () => {
     expect(eco).toContain("gradle");
   });
 
+  it("detects ios from a Podfile and a Package.resolved (fixtures/sample-ios)", async () => {
+    const eco = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-ios")));
+    expect(eco).toContain("ios");
+  });
+
+  it("detects ios from just an .xcodeproj, with no Podfile/Package.swift at all", async () => {
+    const eco = await detectEcosystems(fakeReader(["MyApp.xcodeproj/project.pbxproj"]));
+    expect(eco).toContain("ios");
+  });
+
+  it("detects ios from just an .xcworkspace", async () => {
+    const eco = await detectEcosystems(fakeReader(["MyApp.xcworkspace/contents.xcworkspacedata"]));
+    expect(eco).toContain("ios");
+  });
+
   it("DI parity: fake in-memory reader over the same npm fixture shape matches the local reader", async () => {
     const local = await detectEcosystems(createLocalRepoReader(join(FIXTURES, "sample-app")));
     const fake = await detectEcosystems(fakeReader(["package.json"]));

@@ -24,6 +24,9 @@ function fakeRepo(files: Record<string, string>, mavenAllCoordinates: Set<string
     gradleDependencies: new Map(),
     gradleHasLockfile: false,
     gradleAllCoordinates,
+    iosDependencies: new Map(),
+    iosHasLockfile: false,
+    iosAllCoordinates: new Set(),
   };
 }
 

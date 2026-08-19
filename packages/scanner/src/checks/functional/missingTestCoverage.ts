@@ -25,6 +25,13 @@ const ANY_TEST_GLOBS: Record<Exclude<Ecosystem, "cargo">, string[]> = {
   // src/test's local/unit tests, so it's included as an alternative, not a
   // replacement.
   gradle: ["**/src/test/{java,kotlin}/**/*.{java,kt}", "**/src/androidTest/{java,kotlin}/**/*.{java,kt}"],
+  // XCTest's own naming convention: a *Tests.swift file under an
+  // Xcode-generated *Tests/ target (unit tests) or *UITests.swift under a
+  // *UITests/ target (on-device UI tests) — same "presence by naming
+  // convention" posture as dotnet's *Tests.cs, and the same
+  // distinct-not-substitutable relationship as Gradle's src/test vs.
+  // src/androidTest above.
+  ios: ["**/*Tests.swift", "**/*UITests.swift"],
 };
 
 // Integration tests (tests/*.rs, each compiled as its own crate) ARE
@@ -47,6 +54,7 @@ const NO_TESTS_GUIDANCE: Record<Ecosystem, string> = {
   dotnet: "Add a *.Tests project (dotnet new xunit) with *Tests.cs files using xUnit, NUnit, or MSTest; start with the highest-risk business logic, not 100% coverage.",
   cargo: "Add a #[cfg(test)] mod tests block alongside the code it covers, or a tests/*.rs integration test for the crate's public API; start with the highest-risk business logic, not 100% coverage.",
   gradle: "Add JUnit/Kotest test classes under src/test/java or src/test/kotlin; start with the highest-risk business logic, not 100% coverage.",
+  ios: "Add XCTestCase subclasses (named <ClassUnderTest>Tests.swift) under your app's test target; start with the highest-risk business logic, not 100% coverage.",
 };
 
 export const missingTestCoverageCheck: Check = {

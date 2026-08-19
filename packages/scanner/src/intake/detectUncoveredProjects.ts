@@ -14,24 +14,27 @@ const NON_NPM_ECOSYSTEMS: EcosystemSignature[] = [
   { label: "Python", files: ["requirements.txt", "pyproject.toml", "setup.py", "Pipfile"] },
   { label: "Java (Maven)", files: ["pom.xml"] },
   { label: "Java (Gradle)", files: ["build.gradle", "build.gradle.kts"] },
+  { label: "iOS (Swift)", files: ["Podfile", "Package.swift"] },
   { label: "Go", files: ["go.mod"] },
   { label: "Ruby", files: ["Gemfile"] },
   { label: "Rust", files: ["Cargo.toml"] },
   { label: "PHP", files: ["composer.json"] },
 ];
 
-// Labels that now have real checks (npm/pip/maven/dotnet/cargo/gradle) — a
-// sibling with one of these is "not included in THIS run," not
+// Labels that now have real checks (npm/pip/maven/dotnet/cargo/gradle/ios) —
+// a sibling with one of these is "not included in THIS run," not
 // "unsupported." Keep this in sync with the ecosystems
-// dependencyCves/errorMonitoring/etc. actually handle. .NET, Rust, and
-// Gradle coverage is all partial (dependency CVEs, error-monitoring,
+// dependencyCves/errorMonitoring/etc. actually handle. .NET, Rust, Gradle,
+// and iOS coverage is all partial (dependency CVEs, error-monitoring,
 // missing-tests, CI presence — Gradle additionally gets the Spring-specific
 // exception-handler/CSRF/rate-limit/N+1 pattern checks when a Spring
-// dependency is present, same as Maven; no automated Sentry/CI scaffold
-// yet, unlike npm/pip/maven), same as every other ecosystem here already
-// has some gaps; this set is about "worth scanning at all," not "100%
-// covered."
-const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)", ".NET", "Rust", "Java (Gradle)"]);
+// dependency is present, same as Maven; iOS's dependency-CVE coverage is
+// itself partial — Swift Package Manager only, CocoaPods pods can't be
+// checked against OSV at all; no automated Sentry/CI scaffold yet for
+// either Gradle or iOS, unlike npm/pip/maven), same as every other
+// ecosystem here already has some gaps; this set is about "worth scanning
+// at all," not "100% covered."
+const SUPPORTED_LABELS = new Set(["Node.js/JS project", "Python", "Java (Maven)", ".NET", "Rust", "Java (Gradle)", "iOS (Swift)"]);
 
 const IGNORED_DIR_NAMES = new Set([
   "node_modules",
@@ -132,6 +135,8 @@ async function detectEcosystemAt(dirPath: string): Promise<string | undefined> {
   }
 
   if (entries.some((e) => e.endsWith(".csproj") || e.endsWith(".sln"))) return ".NET";
+
+  if (entries.some((e) => e.endsWith(".xcodeproj") || e.endsWith(".xcworkspace"))) return "iOS (Swift)";
 
   if (entrySet.has("manifest.json") && (entrySet.has("background.js") || entrySet.has("popup.html"))) {
     return "Browser extension";

@@ -1,0 +1,22 @@
+PODS:
+  - Alamofire (5.8.0)
+  - SDWebImage (5.18.0):
+    - SDWebImage/Core (= 5.18.0)
+  - SDWebImage/Core (5.18.0)
+
+DEPENDENCIES:
+  - Alamofire
+  - SDWebImage
+
+SPEC REPOS:
+  trunk:
+    - Alamofire
+    - SDWebImage
+
+SPEC CHECKSUMS:
+  Alamofire: 1c39ed54e2ba48d097c30d0a2e57e28f8fa17466
+  SDWebImage: a7f831e1a65280db78f6d81730f42fd1442f6112
+
+PODFILE CHECKSUM: 5f5b3a5c5b5d5e5f5a5b5c5d5e5f5a5b5c5d5e5f
+
+COCOAPODS: 1.14.3

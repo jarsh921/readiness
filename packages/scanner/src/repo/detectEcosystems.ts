@@ -26,7 +26,7 @@ import type { Ecosystem, RepoReader } from "@readiness/core";
 export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]> {
   const ecosystems: Ecosystem[] = [];
 
-  const [npmMatch, pipMatch, pyprojectMatch, mavenMatch, dotnetMatch, cargoMatch, gradleMatch] = await Promise.all([
+  const [npmMatch, pipMatch, pyprojectMatch, mavenMatch, dotnetMatch, cargoMatch, gradleMatch, iosMatch] = await Promise.all([
     reader.glob(["package.json"]),
     reader.glob(["**/requirements*.txt"]),
     // A pyproject.toml-only project (PEP 621, Poetry, uv — no
@@ -38,6 +38,15 @@ export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]>
     reader.glob(["**/*.csproj"]),
     reader.glob(["**/Cargo.toml"]),
     reader.glob(["**/build.gradle.kts", "**/build.gradle"]),
+    // Podfile/Package.swift catch a Swift project even with no Xcode
+    // project file committed (rare, but some SPM-only libraries have
+    // neither an .xcodeproj nor .xcworkspace at all). .xcodeproj/.xcworkspace
+    // are directory bundles, not files — matching "**/*.xcodeproj" directly
+    // against a files-only glob (every real RepoReader backend is
+    // files-only, confirmed against globby's own default) matches nothing
+    // at all, since there's no literal file by that name, only a directory.
+    // Matching a real file that's always present INSIDE the bundle instead.
+    reader.glob(["**/Podfile", "**/Package.swift", "**/*.xcodeproj/project.pbxproj", "**/*.xcworkspace/contents.xcworkspacedata"]),
   ]);
 
   if (npmMatch.length > 0) ecosystems.push("npm");
@@ -46,6 +55,7 @@ export async function detectEcosystems(reader: RepoReader): Promise<Ecosystem[]>
   if (dotnetMatch.length > 0) ecosystems.push("dotnet");
   if (cargoMatch.length > 0) ecosystems.push("cargo");
   if (gradleMatch.length > 0) ecosystems.push("gradle");
+  if (iosMatch.length > 0) ecosystems.push("ios");
 
   return ecosystems;
 }

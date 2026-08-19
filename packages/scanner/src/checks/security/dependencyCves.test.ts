@@ -33,6 +33,9 @@ function fakeRepo(overrides: Partial<RepoHandle> = {}): RepoHandle {
     gradleDependencies: new Map(),
     gradleHasLockfile: false,
     gradleAllCoordinates: new Set(),
+    iosDependencies: new Map(),
+    iosHasLockfile: false,
+    iosAllCoordinates: new Set(),
     ...overrides,
   };
 }
@@ -258,5 +261,69 @@ describe("dependencyCvesCheck", () => {
     });
 
     expect(findings.some((f) => f.id === "security.dependency-cves:gradle-coverage-note")).toBe(false);
+  });
+
+  it("queries SwiftURL for a Package.resolved-pinned SPM dependency, keyed by its git-source id rather than a short name", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "github.com/apple/swift-nio", version: "2.41.0", vulnerabilities: [{ id: "GHSA-7fj7-39wj-c64f", severity: "MODERATE" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        iosDependencies: new Map([["github.com/apple/swift-nio", "2.41.0"]]),
+      }),
+    });
+
+    expect(queryOsvForDependenciesMock).toHaveBeenCalledWith(expect.anything(), "SwiftURL");
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("security.dependency-cves:SwiftURL:github.com/apple/swift-nio@2.41.0");
+    expect(findings[0].confidence).toBe(0.85);
+  });
+
+  it("emits an ios-coverage-note explaining CocoaPods pods aren't checkable at all, even when zero SPM dependencies exist", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        iosAllCoordinates: new Set(["Alamofire", "SDWebImage"]),
+      }),
+    });
+
+    const note = findings.find((f) => f.id === "security.dependency-cves:ios-coverage-note");
+    expect(note).toBeDefined();
+    expect(note?.detail).toContain("CocoaPods pods");
+    expect(note?.detail).toContain("no CocoaPods ecosystem");
+  });
+
+  it("emits an ios-coverage-note when an SPM pin has no resolved version (pinned to a branch/revision)", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        iosDependencies: new Map(),
+        iosAllCoordinates: new Set(["github.com/example/branch-pinned"]),
+        iosResolutionCoverage: { resolved: 0, total: 1 },
+      }),
+    });
+
+    const note = findings.find((f) => f.id === "security.dependency-cves:ios-coverage-note");
+    expect(note).toBeDefined();
+  });
+
+  it("does not emit an ios-coverage-note when every iOS dependency resolved (SPM-only, no CocoaPods)", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({
+        resolvedDependencyVersions: new Map(),
+        iosDependencies: new Map([["github.com/apple/swift-nio", "2.41.0"]]),
+        iosAllCoordinates: new Set(["github.com/apple/swift-nio"]),
+      }),
+    });
+
+    expect(findings.some((f) => f.id === "security.dependency-cves:ios-coverage-note")).toBe(false);
   });
 });

@@ -36,6 +36,9 @@ function fakeRepo(
     gradleDependencies: new Map(),
     gradleHasLockfile: false,
     gradleAllCoordinates: new Set(),
+    iosDependencies: new Map(),
+    iosHasLockfile: false,
+    iosAllCoordinates: new Set(),
   };
 }
 

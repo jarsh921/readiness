@@ -24,6 +24,9 @@ function fakeRepo(packageJson: Record<string, unknown>): RepoHandle {
     gradleDependencies: new Map(),
     gradleHasLockfile: false,
     gradleAllCoordinates: new Set(),
+    iosDependencies: new Map(),
+    iosHasLockfile: false,
+    iosAllCoordinates: new Set(),
   };
 }
 

@@ -14,7 +14,7 @@ export const dependencyCvesCheck: Check = {
   domain: "security",
   title: "dependencies with known vulnerabilities",
   description:
-    "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, Cargo.lock/Cargo.toml, or Gradle build.gradle(.kts)/version catalog).",
+    "Queries the public OSV.dev API against resolved dependency versions (npm lockfile, Python requirements pins, Maven pom.xml, NuGet PackageReference/Directory.Packages.props, Cargo.lock/Cargo.toml, Gradle build.gradle(.kts)/version catalog, or Swift Package Manager's Package.resolved — CocoaPods pods can't be checked at all, OSV.dev has no CocoaPods ecosystem).",
   requires: ["repo"],
   async run(input: CheckInput): Promise<Finding[]> {
     if (!input.repo) return [];
@@ -98,6 +98,16 @@ export const dependencyCvesCheck: Check = {
       );
       findings.push(...gradleCoverageNote(repo));
     }
+
+    if (repo.iosDependencies.size > 0) {
+      findings.push(
+        ...(await findingsFor(repo.iosDependencies, "SwiftURL", {
+          confidence: 0.85,
+          locatorFile: "Package.resolved",
+        })),
+      );
+    }
+    findings.push(...iosCoverageNote(repo));
 
     return findings;
   },
@@ -252,6 +262,30 @@ function gradleCoverageNote(repo: RepoHandle): Finding[] {
         fixAvailable: false,
       },
       locator: { file: "build.gradle.kts" },
+    },
+  ];
+}
+
+function iosCoverageNote(repo: RepoHandle): Finding[] {
+  const total = repo.iosAllCoordinates.size;
+  const resolved = repo.iosDependencies.size;
+  if (total === 0 || resolved >= total) return [];
+
+  return [
+    {
+      id: "security.dependency-cves:ios-coverage-note",
+      checkId: "security.dependency-cves",
+      domain: "security",
+      title: "iOS dependency scan has partial coverage",
+      detail: `Checked ${resolved} of ${total} iOS dependencies against OSV.dev. CocoaPods pods (Podfile.lock) can't be checked at all — OSV.dev has no CocoaPods ecosystem to query them against. A Swift Package Manager dependency (Package.resolved) pinned to a branch/revision instead of a version tag also isn't checkable, since there's no version to query.`,
+      severity: 2,
+      confidence: 1,
+      applicability: 1,
+      remediationTier: "yellow",
+      remediation: {
+        summary: "For CocoaPods dependencies, use a dedicated third-party vulnerability scanner — OSV.dev itself has no CocoaPods coverage to fall back on.",
+        fixAvailable: false,
+      },
     },
   ];
 }

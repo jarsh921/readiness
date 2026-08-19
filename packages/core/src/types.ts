@@ -2,7 +2,7 @@ export type Severity = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type Domain = "security" | "reliability" | "observability" | "functional" | "accessibility";
 export type RemediationTier = "green" | "yellow" | "red";
 /** Ecosystems this scanner can actually parse dependencies/checks for */
-export type Ecosystem = "npm" | "pip" | "maven" | "dotnet" | "cargo" | "gradle";
+export type Ecosystem = "npm" | "pip" | "maven" | "dotnet" | "cargo" | "gradle" | "ios";
 
 export interface Finding {
   /** stable per-instance id: `${checkId}:${locatorHash}` */
@@ -182,6 +182,23 @@ export interface RepoHandle {
   gradleResolutionCoverage?: { resolved: number; total: number };
   /** ALL "group:artifact" coordinates seen across every build.gradle(.kts) in the repo, resolved or not — for presence checks (e.g. Spring Boot detection) */
   gradleAllCoordinates: Set<string>;
+  /**
+   * Swift Package Manager dependencies ONLY (from Package.resolved) — keyed
+   * by OSV's "SwiftURL" ecosystem package-name format (the git source URL
+   * with scheme/.git stripped, e.g. "github.com/Alamofire/Alamofire"), not
+   * the package's short name. CocoaPods pods (Podfile.lock) are deliberately
+   * excluded here: OSV.dev has no CocoaPods ecosystem at all (confirmed
+   * live — querying it returns "invalid ecosystem"), so there's no CVE
+   * source to resolve a pod name/version against. Pods still show up in
+   * iosAllCoordinates for presence checks, just never in this map.
+   */
+  iosDependencies: Map<string, string>;
+  /** true when a Package.resolved or Podfile.lock was found — unlike Cargo/npm, both of these ARE the lockfile (there's no unresolved-manifest-only fallback state for either), so this is really "was any real dependency data found at all" */
+  iosHasLockfile: boolean;
+  /** for Swift Package Manager: how many resolved pins had a real version (vs. pinned to a branch/revision with no version) */
+  iosResolutionCoverage?: { resolved: number; total: number };
+  /** ALL dependency identifiers seen — both SPM's SwiftURL-format ids AND CocoaPods pod names (e.g. "Alamofire") — for presence checks like "is Sentry a dependency", where either package manager is a valid signal */
+  iosAllCoordinates: Set<string>;
 }
 
 /** Minimal contract every repo parser (Python/Maven/ecosystem detection) needs — local-fs, zip-backed, and (future) GitHub-backed readers all implement just this. */

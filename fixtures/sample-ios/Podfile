@@ -1,0 +1,7 @@
+platform :ios, '15.0'
+
+target 'SampleApp' do
+  use_frameworks!
+  pod 'Alamofire'
+  pod 'SDWebImage'
+end

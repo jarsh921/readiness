@@ -1,0 +1,23 @@
+{
+  "pins" : [
+    {
+      "identity" : "swift-nio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-nio.git",
+      "state" : {
+        "revision" : "abcdef1234567890abcdef1234567890abcdef12",
+        "version" : "2.41.0"
+      }
+    },
+    {
+      "identity" : "branch-pinned-example",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/example/branch-pinned-example.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "1234567890abcdef1234567890abcdef12345678"
+      }
+    }
+  ],
+  "version" : 2
+}

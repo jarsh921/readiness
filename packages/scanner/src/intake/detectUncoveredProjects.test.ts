@@ -23,6 +23,12 @@ describe("detectUncoveredProjects", () => {
     expect(selfEntry).toBeUndefined();
   });
 
+  it("does NOT flag an iOS target as uncovered/unsupported now that dependency-CVE/error-monitoring/test-coverage checks run for it", async () => {
+    const results = await detectUncoveredProjects(join(FIXTURES, "sample-ios"));
+    const selfEntry = results.find((p) => p.isTarget);
+    expect(selfEntry).toBeUndefined();
+  });
+
   it("still flags a genuinely unsupported ecosystem (e.g. Go) as uncovered — regression guard for the SUPPORTED_LABELS addition above", async () => {
     const results = await detectUncoveredProjects(join(FIXTURES, "sample-go-stub"));
     const selfEntry = results.find((p) => p.isTarget);

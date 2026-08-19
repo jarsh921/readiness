@@ -5,6 +5,7 @@ import { parseMavenDependencies } from "./mavenManifest.js";
 import { parseNugetDependencies } from "./nugetManifest.js";
 import { parseCargoDependencies } from "./cargoManifest.js";
 import { parseGradleDependencies } from "./gradleManifest.js";
+import { parseIosDependencies } from "./iosManifest.js";
 
 /** The one place that assembles a full RepoHandle from any RepoReader — local fs, zip upload, or (future) GitHub. */
 export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: string): Promise<RepoHandle> {
@@ -39,6 +40,12 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     coverage: gradleResolutionCoverage,
     allCoordinates: gradleAllCoordinates,
   } = await parseGradleDependencies(reader);
+  const {
+    dependencies: iosDependencies,
+    hasLockfile: iosHasLockfile,
+    coverage: iosResolutionCoverage,
+    allCoordinates: iosAllCoordinates,
+  } = await parseIosDependencies(reader);
 
   return {
     ...reader,
@@ -60,6 +67,10 @@ export async function buildRepoHandleFromReader(reader: RepoReader, rootDir: str
     gradleHasLockfile,
     gradleResolutionCoverage,
     gradleAllCoordinates,
+    iosDependencies,
+    iosHasLockfile,
+    iosResolutionCoverage,
+    iosAllCoordinates,
   };
 }
 

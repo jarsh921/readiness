@@ -10,8 +10,14 @@ const MAX_DETAIL_LOOKUPS = 50;
  * live against a known-vulnerable NuGet package (Newtonsoft.Json < 13.0.1,
  * GHSA-5crp-9r3c-p9vr) before adding "NuGet" here — not assumed. Same for
  * "crates.io" (confirmed against `time` < 0.2.23, RUSTSEC-2020-0071 /
- * GHSA-wcg3-cvx6-7396) before adding it. */
-export type OsvEcosystem = "npm" | "PyPI" | "Maven" | "NuGet" | "crates.io";
+ * GHSA-wcg3-cvx6-7396) before adding it. "SwiftURL" is keyed by the
+ * package's git source URL with scheme/.git stripped (e.g.
+ * "github.com/apple/swift-nio"), NOT a short package name — confirmed
+ * live against a known-vulnerable Swift package (apple/swift-nio < 2.42.0,
+ * GHSA-7fj7-39wj-c64f) before adding it. There is deliberately no
+ * "CocoaPods" entry — confirmed live that OSV.dev has no CocoaPods
+ * ecosystem at all (querying it returns "invalid ecosystem"). */
+export type OsvEcosystem = "npm" | "PyPI" | "Maven" | "NuGet" | "crates.io" | "SwiftURL";
 
 export interface OsvVulnerability {
   id: string;
