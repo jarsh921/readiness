@@ -1,7 +1,10 @@
 import type { Check, CheckInput, Finding, RepoHandle } from "@readiness/core";
 
-// iOS's equivalent (UserDefaults vs. Keychain) isn't covered — there's no
-// iOS ecosystem support in this scanner yet, only Gradle/Kotlin.
+// iOS's equivalent (UserDefaults vs. Keychain, Realm without an
+// encryptionKey) is covered separately by iosInsecureStorage.ts — kept as
+// its own check rather than merged into this one since the two ecosystems
+// share no code (different languages, different APIs) and are gated on
+// different Ecosystem values.
 
 const SOURCE_GLOBS = ["**/src/main/**/*.kt", "**/src/main/**/*.java", "!**/build/**"];
 
@@ -25,13 +28,21 @@ const SHARED_PREFS_EDIT = /\.edit\s*\(\s*\)|\.edit\s*\{/;
 // the Editor is the implicit receiver, so real code calls putString(...)
 // with no explicit receiver/dot at all — found live, this exact form.
 //
-// The key argument can be a literal string OR a bare identifier — Kotlin
-// code idiomatically declares preference keys as named constants
-// (private const val KEY_AUTH_TOKEN = "auth_token") rather than inlining
-// the literal at every call site; found live in a real app that did
-// exactly this. An identifier match is resolved against CONST_DECL below
-// before being checked for a sensitive-looking value.
-const SENSITIVE_KEY_PUT = /\.?\bput(?:String|Int|Long|Boolean|Float)\s*\(\s*(?:["']([^"']*)["']|([A-Za-z_]\w*))/g;
+// The key argument can be a literal string OR an identifier — Kotlin code
+// idiomatically declares preference keys as named constants (private const
+// val KEY_AUTH_TOKEN = "auth_token") rather than inlining the literal at
+// every call site; found live in a real app that did exactly this. An
+// identifier match is resolved against CONST_DECL below before being
+// checked for a sensitive-looking value.
+//
+// The identifier can also be dotted (Keys.authToken) — Kotlin commonly
+// namespaces preference keys inside an object (object Keys { const val
+// authToken = "auth_token" }). CONST_DECL doesn't track which namespace a
+// constant is nested in, so resolution below matches on just the last path
+// segment against any const declared anywhere in the file — a best-effort
+// heuristic mirroring the same fix in iosInsecureStorage.ts, not real scope
+// resolution.
+const SENSITIVE_KEY_PUT = /\.?\bput(?:String|Int|Long|Boolean|Float)\s*\(\s*(?:["']([^"']*)["']|([A-Za-z_][\w.]*))/g;
 const SENSITIVE_KEYWORDS = /(?:password|token|secret|auth|session|credential|\bpin\b|api[_-]?key|credit[_-]?card|ssn)/i;
 // Kotlin `(private )?(const )?val NAME(: String)? = "value"` and Java
 // `static final String NAME = "value";` — covers both languages' idiomatic
@@ -82,7 +93,7 @@ async function checkSharedPreferences(repo: RepoHandle): Promise<Finding[]> {
     while ((match = SENSITIVE_KEY_PUT.exec(content))) {
       const literalKey = match[1];
       const identifierKey = match[2];
-      const resolvedKey = literalKey !== undefined ? literalKey : constants.get(identifierKey);
+      const resolvedKey = literalKey !== undefined ? literalKey : constants.get(identifierKey?.split(".").pop() ?? identifierKey);
       if (resolvedKey !== undefined && SENSITIVE_KEYWORDS.test(resolvedKey)) keys.add(resolvedKey);
     }
     if (keys.size === 0) continue;

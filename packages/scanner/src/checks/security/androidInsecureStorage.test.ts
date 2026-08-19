@@ -100,6 +100,26 @@ describe("androidInsecureStorageCheck — SharedPreferences", () => {
     expect(finding?.detail).toContain("auth_token");
   });
 
+  it("resolves a namespaced key constant (Keys.authToken) referenced via dotted access, not just a bare identifier — mirrors a real gap found live in iosInsecureStorage.ts against duckduckgo/iOS", async () => {
+    const content = `
+      object Keys {
+        const val authToken = "auth_token"
+      }
+      object AuthManager {
+        fun saveToken(context: Context, token: String) {
+          context.getSharedPreferences("auth", Context.MODE_PRIVATE).edit {
+            putString(Keys.authToken, token)
+          }
+        }
+      }
+    `;
+    const repo = fakeRepo({ "app/src/main/kotlin/AuthManager.kt": content });
+    const findings = await androidInsecureStorageCheck.run(baseInput(repo));
+    const finding = findings.find((f) => f.id.includes("shared-preferences"));
+    expect(finding).toBeDefined();
+    expect(finding?.detail).toContain("auth_token");
+  });
+
   it("does not flag a named key constant that resolves to a non-sensitive value (e.g. a plain user id)", async () => {
     const content = `
       object AuthManager {
