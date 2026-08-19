@@ -87,6 +87,11 @@ describe("scanForSecrets — generic high-entropy fallback", () => {
     expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
   });
 
+  it("does not flag a custom ID/short-code character-set constant — regression for a real false positive found live against babyphone.online", () => {
+    const matches = scanForSecrets(`const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // zonder 0/O/1/I`);
+    expect(matches).toEqual([]);
+  });
+
   const csrfValue = "aB3xQ9mK2pL7vN4wR8tY1uI6oP5sD0fGhJ7kL2mN9pQ4rS8tU1vW3xY6zA";
 
   it("does not flag Django's csrfmiddlewaretoken hidden field", () => {

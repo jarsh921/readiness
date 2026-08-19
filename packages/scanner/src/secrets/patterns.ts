@@ -67,8 +67,19 @@ const KNOWN_PATTERNS: KnownPattern[] = [
 // vendor tags appear often enough that a name-by-name list would always be
 // one step behind. Confirmed live against a real Next.js site
 // (seoloupe.com) false-positiving on GridinSoft's "gridinsoft-key" tag.
+//
+// alphabet/charset: a custom short-code/ID-generation character set (e.g.
+// `const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'` — deliberately
+// excluding visually-confusable characters like 0/O/1/I) is high-entropy
+// by the same coincidental-looking-random measure as a real secret, but is
+// a public specification of allowed symbols, not something meant to be
+// hidden — same reasoning as the base64-alphabet prefix already excluded
+// below, just an arbitrary custom variant instead of the standard
+// sequential one, so it has to be caught by nearby variable-name context
+// instead of a fixed prefix. Confirmed live against a real site
+// (babyphone.online) false-positiving on exactly this.
 const ALLOWLIST_CONTEXT =
-  /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry|csrf|xsrf|authenticity_token|requestverificationtoken|<meta[^>]*\bcontent\s*=)/i;
+  /(data:image\/|\.map["'\s]|integrity=|sha256-|sha384-|sha512-|__next_f|_next\/static|sentry|csrf|xsrf|authenticity_token|requestverificationtoken|<meta[^>]*\bcontent\s*=|alphabet|charset)/i;
 
 // Platform-issued resource IDs that are identifiers, not secrets: Vercel
 // deployment/project/team IDs (dpl_/prj_/team_), and similarly-shaped IDs
