@@ -31,6 +31,13 @@ describe("scanForSecrets — pre-existing patterns (regression)", () => {
     const matches = scanForSecrets(`AIza${"A".repeat(35)}`);
     expect(matches.some((m) => m.type === "google_api_key")).toBe(true);
   });
+
+  it("does not also flag a known-pattern value (e.g. google_api_key) as a second, duplicate generic_high_entropy_string finding — regression found live against trippymate.ai, where every Google Maps key was reported twice", () => {
+    const value = "AIzaa1jYFrm5B4ZnwunGn3LYEe2bLtCWC3p2n0o";
+    const matches = scanForSecrets(`const key: string = "${value}";`);
+    expect(matches.filter((m) => m.redacted === "AIza...2n0o")).toHaveLength(1);
+    expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
+  });
 });
 
 describe("scanForSecrets — AI-provider keys", () => {

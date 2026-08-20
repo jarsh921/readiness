@@ -141,12 +141,20 @@ const GENERIC_TOKEN = /["'`]([A-Za-z0-9+/_-]{32,})["'`]/g;
 export function scanForSecrets(text: string): SecretMatch[] {
   const matches: SecretMatch[] = [];
   const seen = new Set<string>();
+  // Values already classified by a KNOWN_PATTERNS entry — checked again in
+  // the generic fallback below so the same value never produces two
+  // findings (once as e.g. "google_api_key", once as
+  // "generic_high_entropy_string"). Found live: trippymate.ai's Google
+  // Maps/Places keys each triggered both, doubling the finding count for
+  // no new information.
+  const knownValues = new Set<string>();
 
   for (const pattern of KNOWN_PATTERNS) {
     pattern.regex.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = pattern.regex.exec(text))) {
       const value = m[0];
+      knownValues.add(value);
       const key = `${pattern.type}:${value}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -165,6 +173,7 @@ export function scanForSecrets(text: string): SecretMatch[] {
     const value = m[1];
     if (value.length < GENERIC_MIN_LENGTH) continue;
     if (VALUE_PREFIX_ALLOWLIST.test(value)) continue;
+    if (knownValues.has(value)) continue;
 
     const context = text.slice(Math.max(0, m.index - 40), m.index + value.length + 40);
     if (ALLOWLIST_CONTEXT.test(context)) continue;
