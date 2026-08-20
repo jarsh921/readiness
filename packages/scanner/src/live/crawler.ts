@@ -188,17 +188,26 @@ export async function crawlSite(
       // networkidle wait below).
       currentUrl = url;
       const navTimeout = Math.min(15_000, deadline - Date.now());
+      // If the crawl's own budget is already gone, we never actually
+      // attempt navigation at all — so there's no evidence this page is
+      // broken, only that we ran out of time before checking it. Recording
+      // a synthetic status:0 here used to feed straight into brokenLinks
+      // below as if a real request had failed, which is misleading: found
+      // live on devnotes.page, where /privacy (the last link discovered,
+      // in the footer) was reported as "no response (timeout/connection
+      // error)" even though it loads fine in under 50ms — every one of the
+      // 14 pages ahead of it in the queue loaded fine too, the crawl's
+      // fixed ~25s total budget just ran out first. Skipping the page
+      // entirely (not pushed to `pages`) means it's correctly treated as
+      // "not checked," not "checked and failed."
+      if (navTimeout <= 0) continue;
       const navStart = Date.now();
       let status: number;
-      if (navTimeout <= 0) {
-        status = 0;
-      } else {
-        try {
-          const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });
-          status = response?.status() ?? 0;
-        } catch {
-          status = 0; // navigation failure (timeout, connection refused, etc.)
-        }
+      try {
+        const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: navTimeout });
+        status = response?.status() ?? 0;
+      } catch {
+        status = 0; // navigation failure (timeout, connection refused, etc.)
       }
       // Diagnostic only — TEMPORARY, see the matching comment above.
       console.error(`[crawlSite] nav ${url} took ${Date.now() - navStart}ms (budget was ${navTimeout}ms), status=${status}`);
