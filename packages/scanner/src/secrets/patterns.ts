@@ -12,6 +12,12 @@ interface KnownPattern {
   envVarName: string;
   regex: RegExp;
   confidence: number;
+  // Checked in a window around the matched value; if it matches, the value
+  // is excluded entirely (not reported under this type OR the generic
+  // fallback) — for values that are only sometimes safe to expose,
+  // depending on surrounding context, unlike VALUE_PREFIX_ALLOWLIST's
+  // values below (which are unconditionally safe by their prefix alone).
+  contextAllowlist?: RegExp;
 }
 
 const KNOWN_PATTERNS: KnownPattern[] = [
@@ -24,7 +30,29 @@ const KNOWN_PATTERNS: KnownPattern[] = [
   // of confidence, so a "possible exposed secret" for something Stripe
   // requires you to expose was actively misleading).
   { type: "aws_access_key_id", envVarName: "AWS_ACCESS_KEY_ID", regex: /AKIA[0-9A-Z]{16}/g, confidence: 0.95 },
-  { type: "google_api_key", envVarName: "GOOGLE_API_KEY", regex: /AIza[0-9A-Za-z\-_]{35}/g, confidence: 0.9 },
+  {
+    type: "google_api_key",
+    envVarName: "GOOGLE_API_KEY",
+    regex: /AIza[0-9A-Za-z\-_]{35}/g,
+    confidence: 0.9,
+    // An AIza-prefixed value inside a Firebase Web SDK config object
+    // (recognizable by its sibling fields — authDomain/messagingSenderId
+    // are essentially unique to Firebase, and firebaseapp.com/
+    // firebasestorage.app are Firebase's own fixed domains) is Firebase's
+    // "apiKey", not a general Google Cloud API key sharing the same AIza
+    // format. Firebase's own docs are explicit this is meant to ship in
+    // client code — the real security boundary is Firebase Security
+    // Rules and Auth settings, not secrecy of this value. Different from
+    // (and a stronger case than) a Google Maps Platform key, whose safety
+    // depends on an HTTP referrer restriction actually being configured —
+    // confirmed live against file-flow.up.railway.app: the Maps/Geocoding
+    // API wasn't even enabled on the project (so the key can't be used for
+    // that regardless), and Firebase's own signUp endpoint independently
+    // rejected the request with ADMIN_ONLY_OPERATION, showing the site's
+    // real access control is enforced by Firebase itself, not by hiding
+    // this value.
+    contextAllowlist: /authDomain|messagingSenderId|firebaseapp\.com|firebasestorage\.app|firebaseio\.com|firebaseConfig/i,
+  },
   // Order matters: the more specific prefixes must be tried before the bare
   // "sk-" fallback excludes them via negative lookahead, so a single key
   // value only ever matches one pattern/type, never two.
@@ -155,6 +183,12 @@ export function scanForSecrets(text: string): SecretMatch[] {
     while ((m = pattern.regex.exec(text))) {
       const value = m[0];
       knownValues.add(value);
+
+      if (pattern.contextAllowlist) {
+        const context = text.slice(Math.max(0, m.index - 60), m.index + value.length + 150);
+        if (pattern.contextAllowlist.test(context)) continue;
+      }
+
       const key = `${pattern.type}:${value}`;
       if (seen.has(key)) continue;
       seen.add(key);

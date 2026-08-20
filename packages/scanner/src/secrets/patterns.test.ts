@@ -38,6 +38,25 @@ describe("scanForSecrets — pre-existing patterns (regression)", () => {
     expect(matches.filter((m) => m.redacted === "AIza...2n0o")).toHaveLength(1);
     expect(matches.some((m) => m.type === "generic_high_entropy_string")).toBe(false);
   });
+
+  it("does not flag a Firebase Web SDK apiKey (identified by its sibling authDomain/messagingSenderId fields) — Firebase's own docs say this is meant to ship in client code, the real security boundary is Security Rules/Auth settings, not secrecy — regression found live against file-flow.up.railway.app", () => {
+    const matches = scanForSecrets(`
+      const firebaseConfig = {
+        apiKey: "AIzafRoZh3op7RLYkEBWMpZb0CmiWMvCUdQWjRc",
+        authDomain: "file-flow-bc351.firebaseapp.com",
+        projectId: "file-flow-bc351",
+        storageBucket: "file-flow-bc351.firebasestorage.app",
+        messagingSenderId: "604758452946",
+        appId: "1:604758452946:web:9a9ae93ffe261e57af5b0b",
+      };
+    `);
+    expect(matches).toEqual([]);
+  });
+
+  it("still flags a bare AIza-shaped value with no Firebase config context (e.g. an unrestricted Google Maps Platform key) — regression: the Firebase allowlist above must not swallow every google_api_key match", () => {
+    const matches = scanForSecrets(`const key = "AIzaa1jYFrm5B4ZnwunGn3LYEe2bLtCWC3p2n0o";`);
+    expect(matches.some((m) => m.type === "google_api_key")).toBe(true);
+  });
 });
 
 describe("scanForSecrets — AI-provider keys", () => {
