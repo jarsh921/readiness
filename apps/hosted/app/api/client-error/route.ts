@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { logError } from "../../lib/log";
+import { checkRateLimit, getClientIp } from "../../lib/rateLimit";
 
 // error.tsx is a Client Component — logError() called from inside it only
 // reaches the browser's own console, never our server logs, so a real
@@ -10,6 +11,14 @@ import { logError } from "../../lib/log";
 const MAX_REQUEST_BYTES = 20 * 1024;
 
 export async function POST(request: NextRequest) {
+  // Unauthenticated by design (it exists to catch crashes even for
+  // anonymous visitors) — the one real abuse vector is someone spamming
+  // this to flood server logs, which a per-IP limit directly addresses.
+  const rateLimit = checkRateLimit(`client-error:${getClientIp(request)}`, { limit: 20, windowMs: 60_000 });
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ ok: false }, { status: 429 });
+  }
+
   const contentLength = request.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
     return NextResponse.json({ ok: false }, { status: 413 });

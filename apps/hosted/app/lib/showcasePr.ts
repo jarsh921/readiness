@@ -200,6 +200,7 @@ export async function fetchShowcasePr(): Promise<ShowcasePr | undefined> {
     const res = await fetch(`https://api.github.com/repos/${SHOWCASE_OWNER}/${SHOWCASE_REPO}/pulls?state=all&sort=created&direction=desc&per_page=10`, {
       headers: { Accept: "application/vnd.github+json" },
       next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       logWarn("lib/showcasePr", `GitHub pulls list returned ${res.status}`);

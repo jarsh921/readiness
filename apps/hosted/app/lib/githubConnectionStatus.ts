@@ -45,6 +45,7 @@ export async function getGithubConnectionStatus(cookieValue: string | undefined)
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!reposResponse.ok) {
       logWarn("lib/githubConnectionStatus", "installation repositories fetch failed", `GET /installation/repositories -> ${reposResponse.status}`);

@@ -95,7 +95,9 @@ export function HomeClient({ initialShowcasePr, initialGithubStatus }: HomeClien
       if (params.githubRepo) body.append("githubRepo", params.githubRepo);
       body.append("intake", JSON.stringify(params.intake));
 
-      const response = await fetch("/api/scan", { method: "POST", body });
+      // The route's own maxDuration is 60s — sit just above it so the
+      // client never cuts off a request the server was still going to finish.
+      const response = await fetch("/api/scan", { method: "POST", body, signal: AbortSignal.timeout(70_000) });
 
       const data = await response.json();
       if (!response.ok) {
@@ -132,10 +134,13 @@ export function HomeClient({ initialShowcasePr, initialGithubStatus }: HomeClien
       body.append("attested", String(params.agentTestAttested));
 
       const bypassKey = window.localStorage.getItem(OWNER_BYPASS_STORAGE_KEY);
+      // The route's own maxDuration is 120s — sit just above it, same
+      // reasoning as the scan request above.
       const response = await fetch("/api/agent-test", {
         method: "POST",
         body,
         headers: bypassKey ? { "x-owner-bypass-key": bypassKey } : undefined,
+        signal: AbortSignal.timeout(130_000),
       });
       const data = await response.json();
 
@@ -191,6 +196,7 @@ export function HomeClient({ initialShowcasePr, initialGithubStatus }: HomeClien
           method: wasDismissed ? "DELETE" : "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ owner, repo, findingId }),
+          signal: AbortSignal.timeout(10_000),
         }).catch(() => {});
       }
       return next;

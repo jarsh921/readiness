@@ -61,10 +61,15 @@ export function CreateFixPrPanel({
     setResult(undefined);
 
     try {
+      // The route's own maxDuration is 300s (a large repo with AI fixes can
+      // genuinely take that long) — this timeout sits just above it so the
+      // client never cuts off a request the server was still going to
+      // finish, only a genuinely hung one.
       const response = await fetch("/api/github/create-fix-pr", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo, includeLlmFixes }),
+        signal: AbortSignal.timeout(310_000),
       });
 
       // A platform-level failure (function timeout, gateway error) returns

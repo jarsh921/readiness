@@ -33,10 +33,12 @@ export function OpenFixPrButton({ owner, repo }: { owner: string; repo: string }
     setStatus({ state: "loading" });
 
     try {
+      // Same route/maxDuration reasoning as CreateFixPrPanel.tsx.
       const response = await fetch("/api/github/create-fix-pr", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo, includeLlmFixes: false }),
+        signal: AbortSignal.timeout(310_000),
       });
 
       // Same non-JSON-response guard as CreateFixPrPanel.tsx — a platform-

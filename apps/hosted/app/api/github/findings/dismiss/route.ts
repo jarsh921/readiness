@@ -4,6 +4,7 @@ import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../../lib/
 import { createDismissal, removeDismissal } from "../../../../lib/dismissedFindings";
 import { assertRepoAccess } from "../../../../lib/repoAccess";
 import { logError, logWarn } from "../../../../lib/log";
+import { checkRateLimit, getClientIp } from "../../../../lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -25,6 +26,13 @@ async function handle(request: NextRequest, action: "dismiss" | "undo"): Promise
   const installState = parseGithubInstall(request.cookies.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
   if (!installState) {
     return NextResponse.json({ error: "GitHub isn't connected (or the connection expired) — reconnect and try again." }, { status: 400 });
+  }
+
+  // assertRepoAccess below spends a real call against the shared GitHub
+  // App's own rate limit — bound how fast one client can burn through it.
+  const rateLimit = checkRateLimit(`github-findings-dismiss:${getClientIp(request)}`, { limit: 30, windowMs: 60_000 });
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: "Too many requests — try again shortly." }, { status: 429 });
   }
 
   let body: DismissRequestBody;

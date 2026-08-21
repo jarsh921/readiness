@@ -65,6 +65,7 @@ export async function GET(request: NextRequest) {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+      signal: AbortSignal.timeout(10_000),
     });
     const tokenData = (await tokenResponse.json()) as OAuthTokenResponse;
     if (!tokenData.access_token) return redirectError("oauth-failed", "no access_token in response");
@@ -85,6 +86,7 @@ export async function GET(request: NextRequest) {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!installationsResponse.ok) return redirectError("verify-failed", `GET /user/installations -> ${installationsResponse.status}`);
     const data = (await installationsResponse.json()) as { installations: UserInstallation[] };
@@ -127,6 +129,7 @@ export async function GET(request: NextRequest) {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
       },
+      signal: AbortSignal.timeout(10_000),
     });
     if (userResponse.ok) {
       const user = (await userResponse.json()) as GitHubUser;

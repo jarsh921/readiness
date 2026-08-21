@@ -14,6 +14,7 @@ export function CheckoutButton({ tier, label }: { tier: "pro" | "team"; label: s
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ tier }),
+        signal: AbortSignal.timeout(15_000),
       });
       const data = await response.json();
       if (!response.ok || !data.url) {

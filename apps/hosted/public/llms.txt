@@ -1,0 +1,13 @@
+# SlopStopper
+
+> Production-readiness scanner for AI-assisted apps. Point it at a live URL and/or a GitHub repo, and it checks security, reliability, observability, accessibility, and functional issues — the kind of production-hardening work that's easy to skip when shipping fast with AI coding tools.
+
+SlopStopper runs a set of automated checks (missing security headers, exposed secrets, dependency CVEs, missing rate limiting, accessibility violations, missing CI, missing error/uptime monitoring, and more) and returns a readiness score with prioritized, actionable findings. Findings can be auto-fixed where safe, or opened as a pull request against a connected GitHub repo.
+
+## Key pages
+
+- [Home](https://theslopstopper.com/): run a scan and see the readiness report.
+- [Demo report](https://theslopstopper.com/report/demo): example scan output.
+- [Pricing / sales policy](https://theslopstopper.com/sales-policy)
+- [Privacy policy](https://theslopstopper.com/privacy)
+- [Terms of service](https://theslopstopper.com/terms)

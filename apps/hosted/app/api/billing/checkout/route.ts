@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME, getSessionAccount } from "../../../lib/accounts";
 import { stripe, TIER_PRICE_ENV_VARS } from "../../../lib/stripe";
 import { logError, logWarn } from "../../../lib/log";
+import { checkRateLimit, getClientIp } from "../../../lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -9,6 +10,13 @@ export async function POST(request: NextRequest) {
   const account = await getSessionAccount(request.cookies.get(SESSION_COOKIE_NAME)?.value);
   if (!account) {
     return NextResponse.json({ error: "Sign in by connecting a GitHub repo first." }, { status: 401 });
+  }
+
+  // Each call creates a real Stripe Checkout Session — bound how fast a
+  // single signed-in account can mint these.
+  const rateLimit = checkRateLimit(`billing-checkout:${getClientIp(request)}`, { limit: 10, windowMs: 60_000 });
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: "Too many requests — try again shortly." }, { status: 429 });
   }
 
   let body: { tier?: unknown };

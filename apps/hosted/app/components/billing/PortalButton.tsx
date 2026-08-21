@@ -10,7 +10,7 @@ export function PortalButton() {
     setLoading(true);
     setError(undefined);
     try {
-      const response = await fetch("/api/billing/portal", { method: "POST" });
+      const response = await fetch("/api/billing/portal", { method: "POST", signal: AbortSignal.timeout(15_000) });
       const data = await response.json();
       if (!response.ok || !data.url) {
         setError(data.error ?? "Couldn't open the billing portal.");

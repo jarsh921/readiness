@@ -23,7 +23,7 @@ function LiveUrlSettings({ githubRepo, homepage }: LiveUrlSettingsProps) {
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    fetch(`/api/github/live-url?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`)
+    fetch(`/api/github/live-url?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`, { signal: AbortSignal.timeout(10_000) })
       .then((res) => res.json())
       .then((data: { liveUrl?: string | null; error?: string }) => {
         if (cancelled) return;
@@ -56,6 +56,7 @@ function LiveUrlSettings({ githubRepo, homepage }: LiveUrlSettingsProps) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo, liveUrl: trimmed }),
+        signal: AbortSignal.timeout(10_000),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -75,6 +76,7 @@ function LiveUrlSettings({ githubRepo, homepage }: LiveUrlSettingsProps) {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo }),
+        signal: AbortSignal.timeout(10_000),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -157,7 +159,7 @@ function FixModeSettings({ githubRepo }: FixModeSettingsProps) {
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    fetch(`/api/github/fix-mode?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`)
+    fetch(`/api/github/fix-mode?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`, { signal: AbortSignal.timeout(10_000) })
       .then((res) => res.json())
       .then((data: { mode?: FixMode; error?: string }) => {
         if (cancelled) return;
@@ -184,6 +186,7 @@ function FixModeSettings({ githubRepo }: FixModeSettingsProps) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ owner, repo, mode }),
+        signal: AbortSignal.timeout(10_000),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -252,7 +255,7 @@ export function GithubRepoSettings({ initialStatus }: GithubRepoSettingsProps = 
 
   useEffect(() => {
     if (initialStatus) return; // already have server-provided data (homepage) — nothing to fetch
-    fetch("/api/github/repos")
+    fetch("/api/github/repos", { signal: AbortSignal.timeout(10_000) })
       .then((res) => res.json())
       .then((data: GithubConnectionStatus) => {
         setGithubStatus(data);

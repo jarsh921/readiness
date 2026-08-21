@@ -252,7 +252,7 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{ color: GH_ACCENT }}
-                className="hover:underline"
+                className="underline"
               >
                 SlopStopper
               </a>{" "}
@@ -331,7 +331,7 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
                           {item.nudge && (
                             <>
                               {" — "}
-                              <a href={item.nudge.url} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
+                              <a href={item.nudge.url} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="underline">
                                 {item.nudge.text}
                               </a>
                             </>
@@ -345,7 +345,7 @@ function GithubPrCard({ pr }: { pr: ShowcasePrData }) {
             </details>
             <p className="mt-3">
               📊{" "}
-              <a href={SHOWCASE_REPORT_PATH} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="hover:underline">
+              <a href={SHOWCASE_REPORT_PATH} target="_blank" rel="noopener noreferrer" style={{ color: GH_ACCENT }} className="underline">
                 View the full report
               </a>
             </p>

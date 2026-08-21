@@ -16,6 +16,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
         digest: error.digest,
         url: window.location.href,
       }),
+      signal: AbortSignal.timeout(5000),
     }).catch(() => {});
   }, [error]);
 

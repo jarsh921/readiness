@@ -3,6 +3,7 @@ import { mintInstallationToken, githubApiRequest, GitHubPullRequestError } from 
 import { GITHUB_INSTALL_COOKIE_NAME, parseGithubInstall } from "../../../lib/githubInstallCookie";
 import { getFixMode, setFixMode, type FixMode } from "../../../lib/repoFixModes";
 import { logError, logWarn } from "../../../lib/log";
+import { checkRateLimit, getClientIp } from "../../../lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,13 @@ export async function GET(request: NextRequest) {
   const installState = parseGithubInstall(request.cookies.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
   if (!installState) {
     return NextResponse.json({ error: "GitHub isn't connected (or the connection expired) — reconnect and try again." }, { status: 400 });
+  }
+
+  // assertRepoAccess below spends a real call against the shared GitHub
+  // App's own rate limit — bound how fast one client can burn through it.
+  const rateLimit = checkRateLimit(`github-fix-mode:${getClientIp(request)}`, { limit: 30, windowMs: 60_000 });
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: "Too many requests — try again shortly." }, { status: 429 });
   }
 
   const owner = request.nextUrl.searchParams.get("owner")?.trim();
@@ -62,6 +70,11 @@ export async function POST(request: NextRequest) {
   const installState = parseGithubInstall(request.cookies.get(GITHUB_INSTALL_COOKIE_NAME)?.value);
   if (!installState) {
     return NextResponse.json({ error: "GitHub isn't connected (or the connection expired) — reconnect and try again." }, { status: 400 });
+  }
+
+  const rateLimit = checkRateLimit(`github-fix-mode:${getClientIp(request)}`, { limit: 30, windowMs: 60_000 });
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: "Too many requests — try again shortly." }, { status: 429 });
   }
 
   let body: SetFixModeBody;
