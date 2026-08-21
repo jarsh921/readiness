@@ -1,7 +1,8 @@
-import { access, readFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import type { RepoHandle, RepoReader, ResolvedDependencyVersion } from "@readiness/core";
 import { parseLockfileResolvedVersions } from "./lockfile.js";
+import { findGitRoot } from "../util/findGitRoot.js";
 import { parsePythonRequirements } from "./pythonManifest.js";
 import { parseMavenDependencies } from "./mavenManifest.js";
 import { parseNugetDependencies } from "./nugetManifest.js";
@@ -114,28 +115,21 @@ function safeJsonParse(raw: string): Record<string, unknown> {
 // monorepo: the "next" CVE finding cited ~30 GHSAs all patched by 15.5.21,
 // while the real lockfile-pinned version was 15.5.22 — already safe.
 //
-// Walks up looking for a lockfile, but only as far as the nearest `.git`
-// boundary (inclusive) — same reasoning as the CI-fix scaffolder's
-// findGitRoot: a zip upload or GitHub-fetched repo extracted to a fresh
+// Looks for the lockfile at the git root — npm/yarn workspaces keep
+// exactly one, there, by convention. Bounded to the nearest `.git`
+// ancestor (via the shared findGitRoot) rather than searching upward
+// without limit: a zip upload or GitHub-fetched repo extracted to a fresh
 // temp directory has no real `.git` ancestry above it at all, so this
 // safely no-ops there instead of risking picking up an unrelated lockfile
 // from whatever directory a temp extraction happened to land in.
 async function resolveVersionsFromWorkspaceRoot(rootDir: string, packageJson: Record<string, unknown>): Promise<Map<string, ResolvedDependencyVersion[]>> {
-  let dir = rootDir;
-  for (;;) {
-    const lockfilePath = join(dir, "package-lock.json");
-    if (dir !== rootDir && (await pathExists(lockfilePath))) {
-      const content = await readFile(lockfilePath, "utf-8").catch(() => undefined);
-      if (content) {
-        const workspaceRelativePath = relative(dir, rootDir).split("\\").join("/");
-        return filterToWorkspaceMember(parseLockfileResolvedVersions(content), workspaceRelativePath);
-      }
-      break;
+  const gitRoot = await findGitRoot(rootDir);
+  if (gitRoot && gitRoot !== rootDir) {
+    const content = await readFile(join(gitRoot, "package-lock.json"), "utf-8").catch(() => undefined);
+    if (content) {
+      const workspaceRelativePath = relative(gitRoot, rootDir).split("\\").join("/");
+      return filterToWorkspaceMember(parseLockfileResolvedVersions(content), workspaceRelativePath);
     }
-    if (await pathExists(join(dir, ".git"))) break; // don't search past the git root
-    const parent = dirname(dir);
-    if (parent === dir) break; // hit the filesystem root
-    dir = parent;
   }
   return fallbackVersionsFromPackageJson(packageJson);
 }
@@ -168,13 +162,4 @@ function filterToWorkspaceMember(versions: Map<string, ResolvedDependencyVersion
     if (hoisted.length > 0) filtered.set(name, hoisted);
   }
   return filtered;
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -1,4 +1,7 @@
+import { readdir, readFile as fsReadFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Check, CheckInput, Finding } from "@readiness/core";
+import { findGitRoot } from "../../util/findGitRoot.js";
 
 export const CI_CONFIG_GLOBS = [
   ".github/workflows/*.yml",
@@ -25,12 +28,33 @@ export const ciPipelineCheck: Check = {
     if (!input.repo) return [];
     const repo = input.repo;
 
-    const found = await repo.glob(CI_CONFIG_GLOBS);
+    let found = await repo.glob(CI_CONFIG_GLOBS);
+    let readContent = (file: string) => repo.readFile(file);
+
+    // GitHub Actions only ever discovers workflows under the git ROOT's
+    // own .github/workflows/ — repo.glob() is scoped to repo.rootDir, so a
+    // monorepo scan (--repo pointed at a member package like apps/hosted)
+    // misses a real CI config that lives one or more directories up.
+    // Found live dogfooding this scanner against its own monorepo: a real,
+    // just-added .github/workflows/ci.yml at the true git root was
+    // invisible to this check, which kept reporting "no CI pipeline"
+    // regardless. Raw fs, not repo.glob/readFile, since both are scoped to
+    // repo.rootDir and can't reach outside it.
+    if (found.length === 0) {
+      const gitRoot = await findGitRoot(repo.rootDir);
+      if (gitRoot && gitRoot !== repo.rootDir) {
+        const atGitRoot = await findCiConfigAtGitRoot(gitRoot);
+        if (atGitRoot.length > 0) {
+          found = atGitRoot;
+          readContent = (file: string) => fsReadFile(join(gitRoot, file), "utf-8").catch(() => undefined);
+        }
+      }
+    }
     if (found.length === 0) return [noCiFinding()];
 
     let mentionsTests = false;
     for (const file of found) {
-      const content = await repo.readFile(file);
+      const content = await readContent(file);
       if (content && TEST_KEYWORD.test(content)) {
         mentionsTests = true;
         break;
@@ -40,6 +64,30 @@ export const ciPipelineCheck: Check = {
     return mentionsTests ? [] : [ciWithoutTestsFinding(found)];
   },
 };
+
+// Raw-fs equivalent of CI_CONFIG_GLOBS's wildcard/static entries — used
+// only for the git-root fallback above, where repo.glob() can't reach.
+async function findCiConfigAtGitRoot(gitRoot: string): Promise<string[]> {
+  const found: string[] = [];
+
+  try {
+    const entries = await readdir(join(gitRoot, ".github", "workflows"));
+    for (const name of entries) {
+      if (name.endsWith(".yml") || name.endsWith(".yaml")) found.push(join(".github", "workflows", name).split("\\").join("/"));
+    }
+  } catch {
+    // no .github/workflows directory — fine, other CI providers checked below
+  }
+
+  for (const staticPath of CI_CONFIG_GLOBS.filter((g) => !g.includes("*"))) {
+    const exists = await fsReadFile(join(gitRoot, staticPath), "utf-8")
+      .then(() => true)
+      .catch(() => false);
+    if (exists) found.push(staticPath);
+  }
+
+  return found;
+}
 
 function noCiFinding(): Finding {
   return {

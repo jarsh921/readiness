@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
-import { join, relative, dirname } from "node:path";
+import { join, relative } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
+import { findGitRoot } from "../util/findGitRoot.js";
 
 const STATIC_CI_PATHS = [".gitlab-ci.yml", ".circleci/config.yml", "azure-pipelines.yml", "Jenkinsfile"];
 
@@ -170,19 +171,6 @@ export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixRe
   // wherever it was actually written (gitRoot) — reporting it unqualified
   // is correct even when that's not the same directory as opts.repoRoot.
   return { checkId, files: [workflow.path], applied: !opts.dryRun, skipped: false };
-}
-
-// Walks up from `start` looking for a `.git` entry (a directory in a normal
-// checkout, a file in a worktree — access() works for either). Returns
-// undefined if none is found before hitting the filesystem root.
-async function findGitRoot(start: string): Promise<string | undefined> {
-  let dir = start;
-  for (;;) {
-    if (await exists(join(dir, ".git"))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
-  }
 }
 
 async function hasCiConfig(repoRoot: string): Promise<boolean> {

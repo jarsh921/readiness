@@ -1,6 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CheckInput, RepoHandle } from "@readiness/core";
 import { ciPipelineCheck } from "./ciPipeline.js";
+import { createLocalRepoReader } from "../../repo/localRepoReader.js";
 
 function fakeRepo(files: Record<string, string>): RepoHandle {
   return {
@@ -18,6 +22,29 @@ function fakeRepo(files: Record<string, string>): RepoHandle {
         }),
       );
     },
+    packageJson: {},
+    resolvedDependencyVersions: new Map(),
+    pythonRequirements: new Map(),
+    mavenDependencies: new Map(),
+    mavenAllCoordinates: new Set(),
+    nugetDependencies: new Map(),
+    nugetAllCoordinates: new Set(),
+    cargoDependencies: new Map(),
+    cargoHasLockfile: false,
+    cargoAllCoordinates: new Set(),
+    gradleDependencies: new Map(),
+    gradleHasLockfile: false,
+    gradleAllCoordinates: new Set(),
+    iosDependencies: new Map(),
+    iosHasLockfile: false,
+    iosAllCoordinates: new Set(),
+  };
+}
+
+function realRepo(rootDir: string): RepoHandle {
+  return {
+    ...createLocalRepoReader(rootDir),
+    rootDir,
     packageJson: {},
     resolvedDependencyVersions: new Map(),
     pythonRequirements: new Map(),
@@ -98,5 +125,56 @@ describe("ciPipelineCheck", () => {
       baseInput(fakeRepo({ ".github/workflows/ci.yml": "jobs:\n  build:\n    steps:\n      - run: cargo test --locked" })),
     );
     expect(findings).toEqual([]);
+  });
+});
+
+describe("ciPipelineCheck — monorepo git-root fallback (real disk)", () => {
+  let dir: string | undefined;
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  it("finds a CI config at the git root when the scanned --repo is a member package with none of its own — regression: found live dogfooding this scanner against its own monorepo, where a real .github/workflows/ci.yml one level above apps/hosted was invisible to this check, which kept reporting 'no CI pipeline' regardless", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-check-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".github", "workflows", "ci.yml"), "jobs:\n  npm:\n    steps:\n      - run: npm test", "utf-8");
+    const memberDir = join(dir, "apps", "hosted");
+    await mkdir(memberDir, { recursive: true });
+    await writeFile(join(memberDir, "package.json"), "{}", "utf-8");
+
+    const findings = await ciPipelineCheck.run(baseInput(realRepo(memberDir)));
+
+    expect(findings).toEqual([]);
+  });
+
+  it("still flags 'no CI pipeline' when none exists at the git root either", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-check-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    const memberDir = join(dir, "apps", "hosted");
+    await mkdir(memberDir, { recursive: true });
+    await writeFile(join(memberDir, "package.json"), "{}", "utf-8");
+
+    const findings = await ciPipelineCheck.run(baseInput(realRepo(memberDir)));
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("reliability.missing-ci-pipeline:none");
+  });
+
+  it("flags the no-tests-detected variant when the git-root CI config doesn't mention tests", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-check-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".github", "workflows", "ci.yml"), "jobs:\n  deploy:\n    steps:\n      - run: vercel deploy --prod", "utf-8");
+    const memberDir = join(dir, "apps", "hosted");
+    await mkdir(memberDir, { recursive: true });
+    await writeFile(join(memberDir, "package.json"), "{}", "utf-8");
+
+    const findings = await ciPipelineCheck.run(baseInput(realRepo(memberDir)));
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("reliability.missing-ci-pipeline:no-tests-detected");
   });
 });
