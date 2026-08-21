@@ -23,7 +23,6 @@ export const dependencyCvesCheck: Check = {
     const findings: Finding[] = [];
 
     if (repo.resolvedDependencyVersions.size > 0) {
-      const hasLockfile = (await repo.readFile("package-lock.json")) !== undefined;
       const pairs: Array<[string, string]> = [];
       const resolvedPaths = new Map<string, string>();
       for (const [name, versions] of repo.resolvedDependencyVersions) {
@@ -32,6 +31,19 @@ export const dependencyCvesCheck: Check = {
           if (entry.path) resolvedPaths.set(`${name}@${entry.version}`, entry.path);
         }
       }
+      // A path is only ever set when a version came from actually parsing a
+      // real lockfile (buildRepoHandle's fallbackVersionsFromPackageJson
+      // never sets one) — every entry gets one or none consistently within
+      // a single scan, so any entry having a path is an accurate proxy for
+      // "resolved from a real lockfile" without re-reading a local
+      // package-lock.json directly. That direct re-read used to miss a
+      // workspace-root lockfile entirely (--repo pointed at a monorepo
+      // member with no lockfile of its own) even after buildRepoHandle
+      // started walking up to find one — the resolved versions were
+      // already correct, but this check still claimed "no lockfile found,
+      // confidence is lower" regardless. Found live dogfooding against
+      // this scanner's own monorepo (apps/hosted).
+      const hasLockfile = resolvedPaths.size > 0;
       findings.push(
         ...(await findingsFor(pairs, "npm", {
           confidence: hasLockfile ? 0.9 : 0.5,

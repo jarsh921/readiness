@@ -1,5 +1,5 @@
 import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, dirname } from "node:path";
 import type { ApplyFixesOptions, FixResult } from "./index.js";
 
 const STATIC_CI_PATHS = [".gitlab-ci.yml", ".circleci/config.yml", "azure-pipelines.yml", "Jenkinsfile"];
@@ -19,6 +19,20 @@ export interface ComputeCiWorkflowInput {
   dotnetProjectPath?: string;
   /** First Cargo.toml found (recursive, same reasoning as dotnetProjectPath — a workspace root works fine as --manifest-path regardless of which member ends up being the "real" entry point, unlike the Sentry-scaffold fix's stricter posture). Undefined means no Rust project detected. */
   cargoTomlPath?: string;
+  /**
+   * Path from the git root to the scanned project, e.g. "apps/hosted" —
+   * undefined when the scanned directory IS the git root. GitHub Actions
+   * only ever discovers workflows under the git root's own
+   * .github/workflows/, never a subdirectory's — so when this is set, each
+   * job needs a `working-directory` default pointing back at the scanned
+   * project, since every other path here (npm scripts, requirementsPath,
+   * pomPath, etc.) was detected relative to it, not the git root. Found
+   * live dogfooding this scanner against its own monorepo
+   * (theslopstopper.com/apps/hosted): the workflow got written to
+   * apps/hosted/.github/workflows/ci.yml, which GitHub Actions never reads
+   * at all, since the real git root is the monorepo root one level up.
+   */
+  workingDirectory?: string;
 }
 
 export interface CiWorkflowFile {
@@ -34,14 +48,25 @@ export interface CiWorkflowFile {
 export function computeCiWorkflowFile(input: ComputeCiWorkflowInput): CiWorkflowFile | undefined {
   const jobs: string[] = [];
   if (input.hasNpm) jobs.push(buildNpmJob(input));
-  if (input.requirementsPath) jobs.push(buildPipJob(input.requirementsPath, input.pipHasPytest));
-  if (input.pomPath) jobs.push(buildMavenJob(input.pomPath));
-  if (input.dotnetProjectPath) jobs.push(buildDotnetJob(input.dotnetProjectPath));
-  if (input.cargoTomlPath) jobs.push(buildCargoJob(input.cargoTomlPath));
+  if (input.requirementsPath) jobs.push(buildPipJob(input.requirementsPath, input.pipHasPytest, input.workingDirectory));
+  if (input.pomPath) jobs.push(buildMavenJob(input.pomPath, input.workingDirectory));
+  if (input.dotnetProjectPath) jobs.push(buildDotnetJob(input.dotnetProjectPath, input.workingDirectory));
+  if (input.cargoTomlPath) jobs.push(buildCargoJob(input.cargoTomlPath, input.workingDirectory));
   if (jobs.length === 0) return undefined;
 
   const content = `name: CI\n\non:\n  push:\n    branches: [main, master]\n  pull_request:\n\njobs:\n${jobs.join("\n")}\n`;
   return { path: ".github/workflows/ci.yml", content };
+}
+
+// A job header, with an optional `defaults.run.working-directory` when the
+// scanned project isn't at the git root — every command below (npm/pip/
+// mvn/dotnet/cargo) then resolves relative to the project, matching how
+// npmScripts/requirementsPath/pomPath/etc. were themselves detected.
+function jobHeader(name: string, workingDirectory: string | undefined): string[] {
+  const lines = [`  ${name}:`, "    runs-on: ubuntu-latest"];
+  if (workingDirectory) lines.push("    defaults:", "      run:", `        working-directory: ${workingDirectory}`);
+  lines.push("    steps:");
+  return lines;
 }
 
 function buildNpmJob(input: ComputeCiWorkflowInput): string {
@@ -51,10 +76,10 @@ function buildNpmJob(input: ComputeCiWorkflowInput): string {
   if (input.npmScripts.typecheck) steps.push("      - run: npm run typecheck");
   if (input.npmScripts.test) steps.push("      - run: npm test");
   if (input.npmScripts.build) steps.push("      - run: npm run build");
-  return ["  npm:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+  return [...jobHeader("npm", input.workingDirectory), ...steps].join("\n");
 }
 
-function buildPipJob(requirementsPath: string, hasPytest: boolean): string {
+function buildPipJob(requirementsPath: string, hasPytest: boolean, workingDirectory: string | undefined): string {
   const steps = [
     "      - uses: actions/checkout@v4",
     "      - uses: actions/setup-python@v5",
@@ -63,10 +88,10 @@ function buildPipJob(requirementsPath: string, hasPytest: boolean): string {
     `      - run: pip install -r ${requirementsPath}`,
   ];
   if (hasPytest) steps.push("      - run: pytest");
-  return ["  python:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+  return [...jobHeader("python", workingDirectory), ...steps].join("\n");
 }
 
-function buildMavenJob(pomPath: string): string {
+function buildMavenJob(pomPath: string, workingDirectory: string | undefined): string {
   const steps = [
     "      - uses: actions/checkout@v4",
     "      - uses: actions/setup-java@v4",
@@ -75,10 +100,10 @@ function buildMavenJob(pomPath: string): string {
     "          java-version: 21",
     `      - run: mvn -B -f ${pomPath} test`,
   ];
-  return ["  maven:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+  return [...jobHeader("maven", workingDirectory), ...steps].join("\n");
 }
 
-function buildDotnetJob(projectPath: string): string {
+function buildDotnetJob(projectPath: string, workingDirectory: string | undefined): string {
   const steps = [
     "      - uses: actions/checkout@v4",
     "      - uses: actions/setup-dotnet@v4",
@@ -88,23 +113,32 @@ function buildDotnetJob(projectPath: string): string {
     `      - run: dotnet build ${projectPath} --no-restore`,
     `      - run: dotnet test ${projectPath} --no-build`,
   ];
-  return ["  dotnet:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+  return [...jobHeader("dotnet", workingDirectory), ...steps].join("\n");
 }
 
-export function buildCargoJob(cargoTomlPath: string): string {
+export function buildCargoJob(cargoTomlPath: string, workingDirectory: string | undefined): string {
   const steps = [
     "      - uses: actions/checkout@v4",
     "      - uses: dtolnay/rust-toolchain@stable",
     `      - run: cargo build --locked --manifest-path ${cargoTomlPath}`,
     `      - run: cargo test --locked --manifest-path ${cargoTomlPath}`,
   ];
-  return ["  cargo:", "    runs-on: ubuntu-latest", "    steps:", ...steps].join("\n");
+  return [...jobHeader("cargo", workingDirectory), ...steps].join("\n");
 }
 
 export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixResult> {
   const checkId = "reliability.missing-ci-pipeline";
 
-  if (await hasCiConfig(opts.repoRoot)) {
+  // GitHub Actions only ever discovers workflows under the git ROOT's own
+  // .github/workflows/ — a monorepo scan (--repo pointed at a subdirectory
+  // like apps/hosted) needs the workflow written there instead, with a
+  // working-directory default pointing back at the scanned project. Falls
+  // back to repoRoot itself when no .git is found at all (a plain folder,
+  // or a zip-extracted temp dir with no git history).
+  const gitRoot = (await findGitRoot(opts.repoRoot)) ?? opts.repoRoot;
+  const workingDirectory = gitRoot === opts.repoRoot ? undefined : relative(gitRoot, opts.repoRoot).split("\\").join("/");
+
+  if (await hasCiConfig(gitRoot)) {
     // Matches ciPipeline.ts's own "found but no tests" finding — that one
     // has no automated fix (editing an unknown, arbitrary existing CI file
     // safely isn't something a template can do), so this fix only ever
@@ -122,17 +156,33 @@ export async function applyCiPipelineFix(opts: ApplyFixesOptions): Promise<FixRe
   const dotnetProjectPath = (await findFirst(opts.repoRoot, (name) => name.endsWith(".sln"))) ?? (await findFirst(opts.repoRoot, (name) => name.endsWith(".csproj")));
   const cargoTomlPath = await findFirst(opts.repoRoot, (name) => name === "Cargo.toml");
 
-  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath, cargoTomlPath });
+  const workflow = computeCiWorkflowFile({ hasNpm, hasNpmLockfile, npmScripts, requirementsPath, pipHasPytest, pomPath, dotnetProjectPath, cargoTomlPath, workingDirectory });
   if (!workflow) {
     return { checkId, files: [], applied: false, skipped: true, reason: "no supported ecosystem (npm/pip/Maven/.NET/Rust) detected" };
   }
 
   if (!opts.dryRun) {
-    await mkdir(join(opts.repoRoot, ".github", "workflows"), { recursive: true });
-    await writeFile(join(opts.repoRoot, workflow.path), workflow.content, "utf-8");
+    await mkdir(join(gitRoot, ".github", "workflows"), { recursive: true });
+    await writeFile(join(gitRoot, workflow.path), workflow.content, "utf-8");
   }
 
+  // workflow.path (".github/workflows/ci.yml") is already relative to
+  // wherever it was actually written (gitRoot) — reporting it unqualified
+  // is correct even when that's not the same directory as opts.repoRoot.
   return { checkId, files: [workflow.path], applied: !opts.dryRun, skipped: false };
+}
+
+// Walks up from `start` looking for a `.git` entry (a directory in a normal
+// checkout, a file in a worktree — access() works for either). Returns
+// undefined if none is found before hitting the filesystem root.
+async function findGitRoot(start: string): Promise<string | undefined> {
+  let dir = start;
+  for (;;) {
+    if (await exists(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
 }
 
 async function hasCiConfig(repoRoot: string): Promise<boolean> {

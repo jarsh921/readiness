@@ -69,6 +69,18 @@ describe("missingRateLimitCheck", () => {
     expect(findings).toEqual([]);
   });
 
+  it("does not flag a Stripe webhook route that verifies the signature via constructEvent — regression: found live dogfooding this scanner against its own repo, where api/billing/webhook was flagged despite already rejecting any request without a valid Stripe signature before doing anything else", async () => {
+    const content = `export async function POST(request) {\n  const event = stripe().webhooks.constructEvent(rawBody, signature, webhookSecret);\n  return Response.json({ ok: true });\n}`;
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "app/api/billing/webhook/route.ts": content })));
+    expect(findings).toEqual([]);
+  });
+
+  it("does not flag a GitHub webhook route that verifies the signature via a custom helper — regression: found live, api/github/marketplace-webhook was flagged despite verifyGithubWebhookSignature already rejecting unsigned requests", async () => {
+    const content = `export async function POST(request) {\n  if (!verifyGithubWebhookSignature(rawBody, signature, secret)) {\n    return new Response("invalid", { status: 401 });\n  }\n  return Response.json({ ok: true });\n}`;
+    const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "app/api/github/marketplace-webhook/route.ts": content })));
+    expect(findings).toEqual([]);
+  });
+
   it("does not flag an App Router file with only a GET export", async () => {
     const getOnly = `export async function GET() { return Response.json({}); }`;
     const findings = await missingRateLimitCheck.run(baseInput(fakeRepo({ "app/api/public-data/route.ts": getOnly })));

@@ -11,6 +11,21 @@ const PAGES_ROUTER_GLOBS = ["pages/api/**/*.ts", "pages/api/**/*.js"];
 const MUTATING_EXPORT = /export\s+(async\s+)?function\s+(POST|PUT|DELETE|PATCH)\b/;
 const RATE_LIMIT_MARKER = /rate-limiter-flexible|express-rate-limit|@upstash\/ratelimit|@vercel\/firewall|ratelimit|rateLimit/i;
 
+// A route that verifies a webhook's cryptographic signature (Stripe's
+// constructEvent, GitHub's HMAC-SHA256 signature header, svix, or a
+// hand-rolled createHmac/timingSafeEqual check) already rejects any request
+// it didn't come from the real provider before doing anything else —
+// unlike a plain mutating endpoint, an attacker without the shared secret
+// can't get past the first line of the handler, so traditional per-IP rate
+// limiting adds little here and risks rejecting the provider's own bursty
+// retry behavior instead. Confirmed live dogfooding this scanner against
+// its own repo: api/billing/webhook (Stripe) and
+// api/github/marketplace-webhook (GitHub) both flagged despite already
+// being signature-verified — the real gap this check should be about
+// (auth) was already closed, "no rate-limit library" just wasn't the right
+// question for these two.
+const WEBHOOK_SIGNATURE_MARKER = /constructEvent|verify\w*Signature|timingSafeEqual|createHmac|\bsvix\b|x-hub-signature|stripe-signature/i;
+
 // benchmark/**, benchmarks/**: these commonly contain scripts that
 // *generate* synthetic fixture repos by writing out route-decorator-shaped
 // text as Python string literals (e.g. a benchmark harness scaffolding a
@@ -63,7 +78,7 @@ export const missingRateLimitCheck: Check = {
         if (!raw) continue;
         const content = stripCStyleComments(raw);
         if (!MUTATING_EXPORT.test(content)) continue;
-        if (RATE_LIMIT_MARKER.test(content)) continue;
+        if (RATE_LIMIT_MARKER.test(content) || WEBHOOK_SIGNATURE_MARKER.test(content)) continue;
         findings.push(rateLimitFinding(file));
       }
 
@@ -72,7 +87,7 @@ export const missingRateLimitCheck: Check = {
         const raw = await repo.readFile(file);
         if (!raw) continue;
         const content = stripCStyleComments(raw);
-        if (RATE_LIMIT_MARKER.test(content)) continue;
+        if (RATE_LIMIT_MARKER.test(content) || WEBHOOK_SIGNATURE_MARKER.test(content)) continue;
         findings.push(rateLimitFinding(file));
       }
     }
@@ -103,7 +118,7 @@ async function findRateLimitFindings(
     if (!raw) continue;
     const content = stripComments(raw);
     if (!mutatingRoute.test(content)) continue;
-    if (rateLimitMarker.test(content)) continue;
+    if (rateLimitMarker.test(content) || WEBHOOK_SIGNATURE_MARKER.test(content)) continue;
     findings.push(rateLimitFinding(file));
   }
   return findings;

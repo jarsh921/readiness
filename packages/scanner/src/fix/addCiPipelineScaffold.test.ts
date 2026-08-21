@@ -201,4 +201,48 @@ describe("applyCiPipelineFix (real disk)", () => {
     expect(result.files).toEqual([".github/workflows/ci.yml"]);
     expect(await exists(join(dir, ".github", "workflows", "ci.yml"))).toBe(false);
   });
+
+  it("writes the workflow at the git root, not the scanned subdirectory, when --repo points at a monorepo package — regression: found live dogfooding this scanner against its own monorepo, where the workflow landed at apps/hosted/.github/workflows/ci.yml, a path GitHub Actions never reads at all since the real git root is one level up", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-"));
+    await mkdir(join(dir, ".git"), { recursive: true }); // marks `dir` as the git root
+    const pkgDir = join(dir, "apps", "hosted");
+    await mkdir(pkgDir, { recursive: true });
+    await writeFile(join(pkgDir, "package.json"), JSON.stringify({ name: "hosted", scripts: { build: "next build" } }), "utf-8");
+
+    const result = await applyCiPipelineFix({ repoRoot: pkgDir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: true, skipped: false, files: [".github/workflows/ci.yml"] });
+    // Written at the git root, not inside apps/hosted.
+    expect(await exists(join(pkgDir, ".github", "workflows", "ci.yml"))).toBe(false);
+    const content = await readFile(join(dir, ".github", "workflows", "ci.yml"), "utf-8");
+    expect(content).toContain("working-directory: apps/hosted");
+    expect(content).toContain("npm run build");
+  });
+
+  it("checks for an existing CI config at the git root, not the scanned subdirectory", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".github", "workflows", "deploy.yml"), "jobs: {}", "utf-8");
+    const pkgDir = join(dir, "apps", "hosted");
+    await mkdir(pkgDir, { recursive: true });
+    await writeFile(join(pkgDir, "package.json"), JSON.stringify({ name: "hosted" }), "utf-8");
+
+    const result = await applyCiPipelineFix({ repoRoot: pkgDir, dryRun: false });
+
+    expect(result).toMatchObject({ applied: false, skipped: true });
+    expect(result.reason).toContain("already exists");
+  });
+
+  it("does not add a working-directory default when the scanned directory IS the git root", async () => {
+    dir = await mkdtemp(join(tmpdir(), "readiness-ci-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name: "app", scripts: { test: "vitest run" } }), "utf-8");
+
+    const result = await applyCiPipelineFix({ repoRoot: dir, dryRun: false });
+
+    expect(result.applied).toBe(true);
+    const content = await readFile(join(dir, ".github", "workflows", "ci.yml"), "utf-8");
+    expect(content).not.toContain("working-directory");
+  });
 });

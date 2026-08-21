@@ -53,7 +53,7 @@ describe("dependencyCvesCheck", () => {
     const findings = await dependencyCvesCheck.run({ repo: fakeRepo() });
 
     expect(findings).toHaveLength(1);
-    expect(findings[0].detail).toBe("OSV.dev lists: GHSA-28wg-ghj8-5hjv (patched in 5.1.16).");
+    expect(findings[0].detail).toContain("OSV.dev lists: GHSA-28wg-ghj8-5hjv (patched in 5.1.16).");
     expect(findings[0].remediation.guidance).toContain("GHSA-28wg-ghj8-5hjv (patched in 5.1.16)");
   });
 
@@ -64,7 +64,7 @@ describe("dependencyCvesCheck", () => {
 
     const findings = await dependencyCvesCheck.run({ repo: fakeRepo() });
 
-    expect(findings[0].detail).toBe("OSV.dev lists: GHSA-unknown-fix.");
+    expect(findings[0].detail).toContain("OSV.dev lists: GHSA-unknown-fix.");
   });
 
   it("notes the resolved node_modules path in detail/guidance when the version came from a transitive/nested copy", async () => {
@@ -127,7 +127,33 @@ describe("dependencyCvesCheck", () => {
 
     const findings = await dependencyCvesCheck.run({ repo: fakeRepo() });
 
-    expect(findings[0].detail).toBe("OSV.dev lists: GHSA-known (patched in 5.1.16), GHSA-unknown.");
+    expect(findings[0].detail).toContain("OSV.dev lists: GHSA-known (patched in 5.1.16), GHSA-unknown.");
+  });
+
+  it("reports npm findings at confidence 0.9 when resolved versions came from a real lockfile (any entry has a path)", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "nanoid", version: "5.1.5", vulnerabilities: [{ id: "GHSA-28wg-ghj8-5hjv", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({ resolvedDependencyVersions: new Map([["nanoid", [{ version: "5.1.5", path: "node_modules/nanoid" }]]]) }),
+    });
+
+    expect(findings[0].confidence).toBe(0.9);
+    expect(findings[0].detail).not.toContain("No package-lock.json found");
+  });
+
+  it("lowers npm confidence and adds a note when no resolved entry has a path — regression: this used to re-read package-lock.json directly from the scanned repo root, which missed a workspace-root lockfile buildRepoHandle had already resolved versions from, producing a stale 'no lockfile found' note even when the versions themselves were accurate", async () => {
+    queryOsvForDependenciesMock.mockResolvedValue([
+      { packageName: "nanoid", version: "5.1.5", vulnerabilities: [{ id: "GHSA-28wg-ghj8-5hjv", severity: "HIGH" }] },
+    ]);
+
+    const findings = await dependencyCvesCheck.run({
+      repo: fakeRepo({ resolvedDependencyVersions: new Map([["nanoid", [{ version: "5.1.5" }]]]) }),
+    });
+
+    expect(findings[0].confidence).toBe(0.5);
+    expect(findings[0].detail).toContain("No package-lock.json found");
   });
 
   it("queries crates.io for a Cargo.lock-resolved dependency at confidence 0.9", async () => {
