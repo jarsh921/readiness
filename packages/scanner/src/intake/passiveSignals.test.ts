@@ -106,6 +106,49 @@ describe("detectPassiveSignals", () => {
     expect(signals.hasSentryDep).toBe(true);
   });
 
+  it("detects Sentry inside a same-origin bundled JS chunk the homepage references, even though the homepage's own HTML has no Sentry signature at all — regression: found live against theslopstopper.com's own production build, a real Sentry setup whose Sentry.init()/DSN only ever appear inside /_next/static/chunks/*.js, never in the raw homepage document, which a URL-only scan used to miss entirely", async () => {
+    const homepageHtml = '<html><body><script src="/_next/static/chunks/683-abc123.js"></script></body></html>';
+    const signals = await detectPassiveSignals({
+      live: {
+        fetchPage: async (path: string) => {
+          if (path === "/") return fakePage(homepageHtml);
+          if (path === "/_next/static/chunks/683-abc123.js") return fakePage('some.minified.code;t.exports=require("@sentry/nextjs")');
+          throw new Error(`unexpected path: ${path}`);
+        },
+      },
+    });
+    expect(signals.hasSentryDep).toBe(true);
+  });
+
+  it("does not flag a site whose referenced scripts have no Sentry signature either", async () => {
+    const homepageHtml = '<html><body><script src="/_next/static/chunks/main-abc123.js"></script></body></html>';
+    const signals = await detectPassiveSignals({
+      live: {
+        fetchPage: async (path: string) => {
+          if (path === "/") return fakePage(homepageHtml);
+          if (path === "/_next/static/chunks/main-abc123.js") return fakePage("some.other.minified.code;");
+          throw new Error(`unexpected path: ${path}`);
+        },
+      },
+    });
+    expect(signals.hasSentryDep).toBe(false);
+  });
+
+  it("never fetches a cross-origin script while checking for a Sentry signature", async () => {
+    const homepageHtml = '<html><body><script src="https://evil-tracker.example/analytics.js"></script></body></html>';
+    const fetchedPaths: string[] = [];
+    const signals = await detectPassiveSignals({
+      live: {
+        fetchPage: async (path: string) => {
+          fetchedPaths.push(path);
+          return fakePage(homepageHtml);
+        },
+      },
+    });
+    expect(signals.hasSentryDep).toBe(false);
+    expect(fetchedPaths).toEqual(["/"]);
+  });
+
   it("does not flag a site that merely mentions the word/brand 'Sentry' with no real SDK signature — regression for a real false positive found live against sentrysafe.com", async () => {
     const signals = await detectPassiveSignals({
       live: {

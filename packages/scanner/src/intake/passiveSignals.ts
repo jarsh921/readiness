@@ -17,6 +17,15 @@ import { allDependencyNames } from "../repo/allDependencyNames.js";
 // finding under the old bare-substring check.
 const SENTRY_SDK_SIGNATURE = /sentry-cdn\.com|ingest\.(?:[a-z]{2}\.)?sentry\.io|Sentry\.init\s*\(|@sentry\//i;
 
+// Same-origin <script src="/..."> references from the homepage — the ones
+// a bundler (Next.js's /_next/static/chunks/*.js, Vite's /assets/*.js,
+// etc.) actually ships the app's own code through. Third-party/cross-origin
+// scripts (analytics, ads) are deliberately excluded: fetching arbitrary
+// external hosts during passive-signal collection is slow and unrelated to
+// whether THIS app has Sentry wired up.
+const SAME_ORIGIN_SCRIPT_SRC = /<script[^>]+src=["'](\/[^"']+\.js)["']/gi;
+const MAX_SCRIPTS_TO_CHECK = 8;
+
 export interface PassiveSignalInput {
   repo?: RepoHandle;
   live?: { fetchPage(path: string): Promise<FetchedPage> };
@@ -50,7 +59,7 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
         signals.detectedFramework = "next";
       }
       if (signals.hasSentryDep === undefined) {
-        signals.hasSentryDep = SENTRY_SDK_SIGNATURE.test(home.body);
+        signals.hasSentryDep = SENTRY_SDK_SIGNATURE.test(home.body) || (await scriptsContainSentrySignature(home.body, input.live));
       }
     } catch {
       // live target unreachable during intake; live checks will surface this separately
@@ -59,4 +68,34 @@ export async function detectPassiveSignals(input: PassiveSignalInput): Promise<P
 
   signals.detectedFramework ??= "unknown";
   return signals;
+}
+
+// Sentry's browser SDK never appears in the raw homepage document itself
+// for a bundled SPA/SSR app (Next.js, Vite, CRA, etc.) — Sentry.init() and
+// the DSN live inside a separately-loaded JS chunk, not inlined into the
+// initial HTML. Checking only home.body (as this used to) meant a
+// perfectly-real Sentry setup on any bundled app read as "no error
+// monitoring" on a URL-only scan. Confirmed live against
+// theslopstopper.com's own production build: zero Sentry markers in the
+// homepage HTML, a real "@sentry/" match inside
+// /_next/static/chunks/683-*.js, one of the scripts the homepage itself
+// references.
+async function scriptsContainSentrySignature(homeBody: string, live: { fetchPage(path: string): Promise<FetchedPage> }): Promise<boolean> {
+  SAME_ORIGIN_SCRIPT_SRC.lastIndex = 0;
+  const scriptPaths = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = SAME_ORIGIN_SCRIPT_SRC.exec(homeBody))) {
+    scriptPaths.add(match[1]);
+    if (scriptPaths.size >= MAX_SCRIPTS_TO_CHECK) break;
+  }
+
+  for (const path of scriptPaths) {
+    try {
+      const script = await live.fetchPage(path);
+      if (SENTRY_SDK_SIGNATURE.test(script.body)) return true;
+    } catch {
+      // one unreachable/failed chunk fetch shouldn't abort checking the rest
+    }
+  }
+  return false;
 }
