@@ -94,14 +94,14 @@ describe("detectPassiveSignals", () => {
 
   it("detects Sentry from a live page's CDN loader script when there's no repo at all", async () => {
     const signals = await detectPassiveSignals({
-      live: { fetchPage: async () => fakePage('<script src="https://js.sentry-cdn.com/abc123.min.js" crossorigin="anonymous"></script>') },
+      live: { baseUrl: "https://example.com", fetchPage: async () => fakePage('<script src="https://js.sentry-cdn.com/abc123.min.js" crossorigin="anonymous"></script>') },
     });
     expect(signals.hasSentryDep).toBe(true);
   });
 
   it("detects Sentry from a live page's Sentry.init(...) call", async () => {
     const signals = await detectPassiveSignals({
-      live: { fetchPage: async () => fakePage('Sentry.init({dsn: "https://abc@o123.ingest.us.sentry.io/456"})') },
+      live: { baseUrl: "https://example.com", fetchPage: async () => fakePage('Sentry.init({dsn: "https://abc@o123.ingest.us.sentry.io/456"})') },
     });
     expect(signals.hasSentryDep).toBe(true);
   });
@@ -110,6 +110,7 @@ describe("detectPassiveSignals", () => {
     const homepageHtml = '<html><body><script src="/_next/static/chunks/683-abc123.js"></script></body></html>';
     const signals = await detectPassiveSignals({
       live: {
+        baseUrl: "https://example.com",
         fetchPage: async (path: string) => {
           if (path === "/") return fakePage(homepageHtml);
           if (path === "/_next/static/chunks/683-abc123.js") return fakePage('some.minified.code;t.exports=require("@sentry/nextjs")');
@@ -124,6 +125,7 @@ describe("detectPassiveSignals", () => {
     const homepageHtml = '<html><body><script src="/_next/static/chunks/main-abc123.js"></script></body></html>';
     const signals = await detectPassiveSignals({
       live: {
+        baseUrl: "https://example.com",
         fetchPage: async (path: string) => {
           if (path === "/") return fakePage(homepageHtml);
           if (path === "/_next/static/chunks/main-abc123.js") return fakePage("some.other.minified.code;");
@@ -139,6 +141,7 @@ describe("detectPassiveSignals", () => {
     const fetchedPaths: string[] = [];
     const signals = await detectPassiveSignals({
       live: {
+        baseUrl: "https://example.com",
         fetchPage: async (path: string) => {
           fetchedPaths.push(path);
           return fakePage(homepageHtml);
@@ -152,6 +155,7 @@ describe("detectPassiveSignals", () => {
   it("does not flag a site that merely mentions the word/brand 'Sentry' with no real SDK signature — regression for a real false positive found live against sentrysafe.com", async () => {
     const signals = await detectPassiveSignals({
       live: {
+        baseUrl: "https://example.com",
         fetchPage: async () =>
           fakePage(
             "<title>SentrySafe | Fire Safes & Security Safes</title><p>Sentry has been protecting families since 1930. Shop SentrySafe fire safes.</p>",

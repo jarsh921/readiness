@@ -65,7 +65,7 @@ export async function runScan(options: RunScanOptions): Promise<ScanResult> {
 
   const { intake, passiveSignals } = await runIntake({
     repo,
-    live: live ? { fetchPage: live.fetchPage } : undefined,
+    live: live ? { baseUrl: live.baseUrl, fetchPage: live.fetchPage } : undefined,
     yes: options.yes,
     providedAnswers: options.intakeAnswers,
   });

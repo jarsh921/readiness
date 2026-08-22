@@ -21,7 +21,7 @@ export interface IntakeResult {
  */
 export async function runIntake(input: {
   repo?: RepoHandle;
-  live?: { fetchPage(path: string): Promise<FetchedPage> };
+  live?: { baseUrl: string; fetchPage(path: string): Promise<FetchedPage> };
   yes: boolean;
   providedAnswers?: IntakeAnswers;
 }): Promise<IntakeResult> {

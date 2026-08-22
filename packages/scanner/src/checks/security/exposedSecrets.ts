@@ -1,8 +1,8 @@
 import type { Check, CheckInput, Finding } from "@readiness/core";
 import { scanForSecrets, type SecretMatch } from "../../secrets/patterns.js";
+import { fetchSameOriginScripts } from "../../live/sameOriginScripts.js";
 
 const MAX_SCRIPTS_TO_SCAN = 20;
-const SCRIPT_SRC = /<script[^>]+src=["']([^"']+)["']/gi;
 
 export const exposedSecretsCheck: Check = {
   id: "security.exposed-secrets",
@@ -20,15 +20,10 @@ export const exposedSecretsCheck: Check = {
       sourceUrl: input.live!.baseUrl,
     }));
 
-    const scriptSrcs = extractSameOriginScriptSrcs(home.body, input.live.baseUrl).slice(0, MAX_SCRIPTS_TO_SCAN);
-    for (const src of scriptSrcs) {
-      try {
-        const script = await input.live.fetchPage(src);
-        for (const match of scanForSecrets(script.body)) {
-          matches.push({ match, sourceUrl: new URL(src, input.live.baseUrl).toString() });
-        }
-      } catch {
-        // unreachable script, skip
+    const scripts = await fetchSameOriginScripts(home.body, input.live.baseUrl, input.live.fetchPage, MAX_SCRIPTS_TO_SCAN);
+    for (const script of scripts) {
+      for (const match of scanForSecrets(script.body)) {
+        matches.push({ match, sourceUrl: new URL(script.src, input.live!.baseUrl).toString() });
       }
     }
 
@@ -62,19 +57,3 @@ export const exposedSecretsCheck: Check = {
     return findings;
   },
 };
-
-function extractSameOriginScriptSrcs(html: string, baseUrl: string): string[] {
-  const origin = new URL(baseUrl).origin;
-  const srcs: string[] = [];
-  SCRIPT_SRC.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = SCRIPT_SRC.exec(html))) {
-    try {
-      const resolved = new URL(m[1], baseUrl);
-      if (resolved.origin === origin) srcs.push(resolved.pathname + resolved.search);
-    } catch {
-      // ignore malformed script src
-    }
-  }
-  return srcs;
-}
